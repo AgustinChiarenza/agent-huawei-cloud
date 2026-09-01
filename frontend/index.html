@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Huawei IaC Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=36">
+  <link rel="stylesheet" href="/static/style.css?v=37">
   <script>
     // Theme anti-FOUC: aplicar antes del primer paint.
     (function () {
@@ -132,6 +132,7 @@
         <div class="topbar-title">
           <span id="current-agent-name">Terraform Assistant</span>
         </div>
+        <div class="cmd-chips" id="cmd-chips" aria-label="Contexto de la sesión"></div>
         <span class="topbar-spacer"></span>
         <button class="icon-btn bell-btn" id="insights-bell" title="Alertas del agente IA">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
@@ -164,6 +165,10 @@
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.56-.98 1.15C5.54 15.35 8.03 17.59 11 17.93V20c0 .55.45 1 1 1s1-.45 1-1v-2.07c2.97-.34 5.46-2.58 5.89-5.78.11-.59-.37-1.15-.98-1.15z"/></svg>
             </button>
             <button id="send-btn">Enviar</button>
+          </div>
+          <div class="composer-meta" id="composer-meta">
+            <span class="context-chip" id="context-chip"></span>
+            <span class="char-count" id="char-count" aria-live="polite">0</span>
           </div>
         </footer>
         <audio id="tts-audio" style="display:none"></audio>
@@ -265,6 +270,6 @@
   </div>
 
   <script src="/static/vendor/jszip.min.js"></script>
-  <script type="module" src="/static/app.js?v=36"></script>
+  <script type="module" src="/static/app.js?v=37"></script>
 </body>
 </html>
