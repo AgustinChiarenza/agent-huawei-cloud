@@ -6,8 +6,9 @@
 const S = (size, inner, opts = {}) => {
   const cls = opts.class ? ` class="${opts.class}"` : "";
   const fill = opts.fill ? ` fill="${opts.fill}"` : ' fill="none"';
-  const sw = opts.strokeWidth ? ` stroke-width="${opts.strokeWidth}"` : ' stroke-width="1.8"';
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"${fill} stroke="currentColor"${sw} stroke-linecap="round" stroke-linejoin="round"${cls}>${inner}</svg>`;
+  const sw = opts.strokeWidth ? ` stroke-width="${opts.strokeWidth}"` : ' stroke-width="1.75"';
+  // Decorativos: aria-hidden + no foco. Icon buttons llevan aria-label en el botón.
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"${fill} stroke="currentColor"${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"${cls}>${inner}</svg>`;
 };
 
 // Mark Terraform: dos chevrons apilados (señal de capas/infra).
