@@ -4,8 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Huawei IaC Studio</title>
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="/static/style.css?v=34">
+  <link rel="stylesheet" href="/static/style.css?v=36">
+  <script>
+    // Theme anti-FOUC: aplicar antes del primer paint.
+    (function () {
+      try {
+        var t = localStorage.getItem("hiacs-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <!-- ===== Login (AK/SK + región) — panel de marca + form ===== -->
@@ -256,7 +264,7 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"></script>
-  <script type="module" src="/static/app.js?v=35"></script>
+  <script src="/static/vendor/jszip.min.js"></script>
+  <script type="module" src="/static/app.js?v=36"></script>
 </body>
 </html>
