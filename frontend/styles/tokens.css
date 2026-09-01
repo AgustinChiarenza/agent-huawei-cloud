@@ -56,9 +56,9 @@
   --surface-1: var(--surface-sunken);
   --surface-2: var(--surface);
   --surface-3: var(--surface-alt);
-  --border-1: oklch(0.28 0.005 250);
-  --border-2: oklch(0.34 0.005 250);
-  --border-3: oklch(0.42 0.006 250);
+  --border-1: oklch(0.28 0.005 250);   /* hairline decorativo (no funcional) */
+  --border-2: oklch(0.50 0.006 250);   /* cards / inputs — 3:1 sobre surface */
+  --border-3: oklch(0.55 0.007 250);   /* foco / énfasis — 3:1 sobre surface */
   --elev-1: 0 1px 0 var(--border-1);
   --elev-2: 0 1px 0 var(--border-2), 0 4px 14px oklch(0.02 0 0 / 0.35);
   --elev-3: 0 1px 0 var(--border-3), 0 18px 48px oklch(0.02 0 0 / 0.55);
@@ -66,7 +66,7 @@
   /* --- Texto -------------------------------------------------------------- */
   --text-strong:     oklch(0.93 0.004 250);
   --text-secondary:  oklch(0.70 0.010 250);
-  --text-placeholder: oklch(0.50 0.010 250);
+  --text-placeholder: oklch(0.62 0.010 250);  /* 4.5:1 sobre surface-2 */
   --text-on-brand:   oklch(0.98 0 0);
 
   /* --- Bordes (aliases deprecated → nueva escala) -------------------------- */
