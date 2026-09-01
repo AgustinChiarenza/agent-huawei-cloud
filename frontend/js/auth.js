@@ -78,6 +78,8 @@ async function handleLogin(e) {
     }
 
     sessionStorage.removeItem(SS_KEY);
+    // Contexto cloud para el command bar (región + project_id).
+    state.cloud = { region: verify.region || res.region || null, projectId: verify.project_id || null };
     hideLogin();
     updateCredBadge(res);
     window.dispatchEvent(new CustomEvent("iac:login"));
