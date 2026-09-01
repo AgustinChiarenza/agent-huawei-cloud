@@ -58,16 +58,35 @@ export function renderContentWithFiles(rawText) {
     return { html: renderContent(rawText), files: {} };
   }
 
+  // >3 archivos → tab bar en vez de apilar N bloques de código (anti-tell:
+  // dashboard-by-numbers). ≤3 → cards inline como antes.
+  const fileSegs = segments.filter((s) => s.type === "file");
+  const useTabs = fileSegs.length > 3;
+
   let html = "";
+  let tabsEmitted = false;
   for (const seg of segments) {
     if (seg.type === "text") {
       html += renderContent(seg.content);
+    } else if (useTabs) {
+      if (!tabsEmitted) { html += renderFileTabs(fileSegs); tabsEmitted = true; }
     } else {
       html += renderFileCard(seg.filename, seg.content);
     }
   }
 
   return { html, files };
+}
+
+/** Tab bar + paneles para >3 archivos TF. Cada panel guarda la card completa
+ *  (id + .tf-file-code + botones) para que editTfFile/downloadTfFile sigan
+ *  encontrándola por id; sólo el panel activo se muestra. */
+function renderFileTabs(fileSegs) {
+  const tabs = fileSegs.map((s, i) =>
+    `<button class="tf-file-tab${i === 0 ? " active" : ""}" data-tf-tab="${esc(s.filename)}" type="button">${esc(s.filename)}</button>`).join("");
+  const panels = fileSegs.map((s, i) =>
+    `<div class="tf-file-panel${i === 0 ? " active" : ""}" data-tf-panel="${esc(s.filename)}">${renderFileCard(s.filename, s.content)}</div>`).join("");
+  return `<div class="tf-file-tabbed"><div class="tf-file-tabs">${tabs}</div><div class="tf-file-tab-panels">${panels}</div></div>`;
 }
 
 /** Tarjeta de archivo con sintaxis HCL + botones descargar/editar. */
