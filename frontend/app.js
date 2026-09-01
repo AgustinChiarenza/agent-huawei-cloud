@@ -92,10 +92,12 @@ function bootApp() {
     appEl.classList.toggle("sidebar-open");
   });
 
-  // Theme toggle (dark ↔ light).
+  // Theme toggle (dark ↔ light) — persiste en localStorage.
   document.getElementById("theme-toggle").addEventListener("click", () => {
     const cur = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("hiacs-theme", next); } catch (e) {}
   });
 
   // Nuevo chat: resetea al welcome del agente actual.
