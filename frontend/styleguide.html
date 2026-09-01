@@ -102,10 +102,32 @@
   <script>
     const cs = getComputedStyle(document.documentElement);
     function v(name) { return cs.getPropertyValue(name).trim(); }
+    // oklch (y cualquier color CSS) → [r,g,b] 0-255. Chromium serializa
+    // getComputedStyle().color como oklch(...), así que convertimos a sRGB.
+    const _c = document.createElement('canvas').getContext('2d');
+    function oklchToRgb(L, C, H) {
+      const h = H * Math.PI / 180;
+      const a = C * Math.cos(h), b = C * Math.sin(h);
+      const l_ = L + 0.3963377776*a + 0.2158037573*b;
+      const m_ = L - 0.1055613458*a - 0.0638541728*b;
+      const s_ = L - 0.0894841775*a - 1.2914855480*b;
+      const l = l_**3, m = m_**3, s = s_**3;
+      let r = +4.0767416621*l - 3.3077115913*m + 0.2309699292*s;
+      let g = -1.2684380046*l + 2.6097574011*m - 0.3413193965*s;
+      let bl = -0.0041960863*l - 0.7034186147*m + 1.7076147010*s;
+      const enc = x => { x = Math.max(0, Math.min(1, x)); return x <= 0.0031308 ? 12.92*x : 1.055*Math.pow(x, 1/2.4) - 0.055; };
+      return [enc(r)*255, enc(g)*255, enc(bl)*255];
+    }
     function toRgb(c) {
-      const d = document.createElement('div'); d.style.color = c; document.body.appendChild(d);
-      const rgb = getComputedStyle(d).color; d.remove();
-      const m = rgb.match(/rgba?\(([^)]+)\)/)[1].split(',').map(Number);
+      c = c.trim();
+      const okl = c.match(/oklch\(([^)]+)\)/);
+      if (okl) {
+        const p = okl[1].split(/[ /]+/).map(Number); // L C H [A]
+        return oklchToRgb(p[0], p[1], p[2]);
+      }
+      // hex / rgb / hsl → canvas normaliza a rgb(...)
+      _c.fillStyle = '#000'; _c.fillStyle = c;
+      const m = _c.fillStyle.match(/rgba?\(([^)]+)\)/)[1].split(/[ ,]/).map(Number);
       return [m[0], m[1], m[2]];
     }
     function lum([r,g,b]) {
@@ -113,19 +135,26 @@
       return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b);
     }
     function ratio(a, b) { const l1 = lum(toRgb(a)), l2 = lum(toRgb(b)); const hi = Math.max(l1,l2), lo = Math.min(l1,l2); return ((hi+0.05)/(lo+0.05)).toFixed(2); }
-    function swatch(name, val, on) {
+    function swatch(name, val, on, need) {
       const r = on ? ratio(val, on) : null;
-      const bad = r && parseFloat(r) < (on === v('--surface-3') || on === v('--surface') ? 4.5 : 3);
-      return `<div class="sw"><div class="sw-chip" style="background:${val}"></div><div class="sw-meta"><b>${name}</b><span>${val}</span>${r?`<br><span class="cr ${bad?'bad':''}">CR ${r}:1</span>`:''}</div></div>`;
+      const bad = r && need && parseFloat(r) < need;
+      return `<div class="sw"><div class="sw-chip" style="background:${val}"></div><div class="sw-meta"><b>${name}</b><span>${val}</span>${r?`<br><span class="cr ${bad?'bad':''}">CR ${r}:1${need?` (need ${need})`:''}</span>`:''}</div></div>`;
     }
-    function fill(id, names, on) { document.getElementById(id).innerHTML = names.map(n => swatch(n, v(n), on)).join(''); }
-    fill('brand', ['--brand-primary','--brand-primary-hover','--brand-primary-active','--brand-primary-subtle','--brand-primary-border'], v('--surface-3'));
-    fill('cat', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'));
-    fill('cat-deut', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'));
+    function fill(id, names, on, need) { document.getElementById(id).innerHTML = names.map(n => swatch(n, v(n), on, need)).join(''); }
+    // Brand / categórica / datos / semánticos = iconos y fills → 3:1 (no son body text).
+    fill('brand', ['--brand-primary','--brand-primary-hover','--brand-primary-active','--brand-primary-subtle','--brand-primary-border'], v('--surface-3'), 3);
+    fill('cat', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'), 3);
+    fill('cat-deut', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'), 3);
     document.getElementById('cat-deut').classList.add('deut');
-    fill('data', ['--data-positive','--data-neutral','--data-warning','--data-negative'], v('--surface-3'));
-    fill('semantic', ['--semantic-error','--semantic-success','--semantic-warning','--semantic-info'], v('--surface-3'));
-    fill('surface', ['--surface-sunken','--surface','--surface-alt','--surface-hover','--border-1','--border-2','--border-3','--text-strong','--text-secondary','--text-placeholder','--text-on-brand'], v('--surface-sunken'));
+    fill('data', ['--data-positive','--data-neutral','--data-warning','--data-negative'], v('--surface-3'), 3);
+    fill('semantic', ['--semantic-error','--semantic-success','--semantic-warning','--semantic-info'], v('--surface-3'), 3);
+    // Superficies = informativo (sin umbral); texto sobre surface-2 → 4.5; bordes → 3; text-on-brand → 4.5.
+    const sRow = document.getElementById('surface');
+    const surfaces = ['--surface-sunken','--surface-1','--surface-2','--surface-3','--surface-hover'].map(n => swatch(n, v(n), null, null)).join('');
+    const texts = ['--text-strong','--text-secondary','--text-placeholder'].map(n => swatch(n, v(n), v('--surface-2'), 4.5)).join('');
+    const borders = swatch('--border-1', v('--border-1'), null, null) +
+      ['--border-2','--border-3'].map(n => swatch(n, v(n), v('--surface-2'), 3)).join('');
+    sRow.innerHTML = surfaces + texts + borders + swatch('--text-on-brand', v('--text-on-brand'), v('--brand-primary'), 4.5);
 
     const types = [
       ['--font-serif','--text-display','Display (serif)'],['--font-serif','--text-h1','H1 (serif)'],['--font-serif','--text-h2','H2 (serif)'],
