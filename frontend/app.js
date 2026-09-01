@@ -55,6 +55,10 @@ function bootApp() {
   document.getElementById("file-input").addEventListener("change", (e) => handleFileSelect(e.target));
   document.getElementById("file-remove").addEventListener("click", clearFileAttachment);
 
+  // Command bar chips (región · project) + composer meta (char count + context).
+  renderCmdChips();
+  initComposerMeta(input);
+
   // Delegación para botones dinámicos de tarjetas TF.
   document.getElementById("messages").addEventListener("click", (e) => {
     const editBtn = e.target.closest("[data-tf-edit]");
@@ -105,3 +109,48 @@ function bootApp() {
     if (state.selectedAgentId) selectAgent(state.selectedAgentId);
   });
 }
+
+// --- Command bar chips: región · project (contexto de la sesión cloud) ---
+function renderCmdChips() {
+  const box = document.getElementById("cmd-chips");
+  if (!box) return;
+  const chips = [];
+  if (state.cloud.region) {
+    chips.push(`<span class="cmd-chip">región<span class="cmd-chip-val">${esc(state.cloud.region)}</span></span>`);
+  }
+  if (state.cloud.projectId) {
+    chips.push(`<span class="cmd-chip">project<span class="cmd-chip-val">${esc(state.cloud.projectId)}</span></span>`);
+  }
+  box.innerHTML = chips.join("");
+}
+
+// --- Composer meta: char count (warn cerca del límite) + context chip ---
+const CHAR_WARN = 1000; // umbral de aviso para prompts largos.
+function initComposerMeta(input) {
+  const countEl = document.getElementById("char-count");
+  const ctxEl = document.getElementById("context-chip");
+  const update = () => {
+    const n = input.value.length;
+    if (countEl) {
+      countEl.textContent = String(n);
+      countEl.classList.toggle("warn", n >= CHAR_WARN);
+    }
+    if (ctxEl) {
+      // Contexto: archivo adjunto si lo hay, si no agente seleccionado.
+      const file = state.attachedFileName;
+      const agent = state.agents.find((a) => a.id === state.selectedAgentId);
+      const label = file ? `📎 ${file}` : (agent ? `agente: ${agent.name || agent.id}` : "");
+      ctxEl.textContent = label;
+      ctxEl.style.display = label ? "" : "none";
+    }
+  };
+  input.addEventListener("input", update);
+  // Repintar cuando cambia el adjunto o el agente (eventos de la app).
+  document.getElementById("file-input").addEventListener("change", update);
+  document.getElementById("file-remove").addEventListener("click", update);
+  window.addEventListener("iac:login", renderCmdChips);
+  update();
+}
+
+// esc local (app.js no importa dom.esc para no agregar dependencia innecesaria).
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
