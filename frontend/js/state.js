@@ -10,6 +10,10 @@ export const state = {
   // Auth (AK/SK Huawei Cloud)
   credentials: { configured: false },
 
+  // Contexto cloud resuelto vía IAM (verify): región + project_id.
+  // Lo consume el command bar (.cmd-chips) del topbar.
+  cloud: { region: null, projectId: null },
+
   // Terraform
   tfFiles: {},            // { "main.tf": "content...", ... }
   tfConversationId: null,
