@@ -1,4 +1,6 @@
-/* === Messages — burbujas sobre fondo pozo === */
+/* === Messages — burbujas sobre fondo pozo ===
+   Contrato: .claude/skills/design-system/SKILL.md
+   Rojo: ninguno (user bubble = surface, no brand). */
 .messages { display: flex; flex-direction: column; }
 
 .msg {
@@ -12,35 +14,39 @@
   margin-bottom: var(--space-3);
   animation: msgIn 0.24s var(--ease-out);
 }
-@keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes msgIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
+/* user bubble = superficie, no brand */
 .msg.user {
   margin-left: auto;
-  background: var(--brand-primary);
-  color: var(--text-on-brand);
+  background: var(--surface-3);
+  border: 1px solid var(--border-3);
+  color: var(--text-strong);
   border-bottom-right-radius: 4px;
-  box-shadow: 0 2px 10px rgba(230, 0, 18, 0.22);
+  box-shadow: var(--elev-1);
 }
 .msg.assistant {
   margin-right: auto;
-  background: var(--surface);
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--elev-2);
   color: var(--text-strong);
   border-bottom-left-radius: 4px;
 }
-.msg.assistant code {
-  background: var(--surface-sunken); padding: 2px 6px; border-radius: var(--radius-sm);
-  font-size: 13px; font-family: var(--font-mono); color: var(--text-strong);
-}
+/* header de agente + paso de pipeline (markup que agrega render.js/chat.js) */
+.msg-assistant-head { display: flex; align-items: center; gap: 6px; margin-bottom: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
+.msg-assistant-head .msg-agent { color: var(--text-strong); font-weight: 600; }
+.msg.assistant code { background: var(--surface-1); padding: 2px 6px; border-radius: var(--radius-sm); font-size: 13px; font-family: var(--font-mono); color: var(--text-strong); }
 .msg.assistant strong { color: var(--text-strong); font-weight: 700; }
 
+/* tool-info = log-line monoespaciada con timestamp */
 .msg.tool-info {
   margin-left: auto; margin-right: auto; max-width: 88%;
-  background: var(--brand-primary-subtle); border: 1px solid var(--brand-primary-border);
+  background: var(--surface-1); border: 1px solid var(--border-1);
   font-size: var(--text-sm); color: var(--text-secondary); border-radius: var(--radius-md);
   font-family: var(--font-mono);
 }
+.msg.tool-info .msg-tool-time { color: var(--text-placeholder); margin-right: 8px; }
 .msg.error {
   margin-left: auto; margin-right: auto; max-width: 88%;
   background: var(--semantic-error-bg); border: 1px solid var(--semantic-error);
@@ -48,12 +54,7 @@
 }
 
 /* === File preview (adjunto) === */
-.file-preview {
-  display: flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface); border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md); font-size: 13px;
-}
+.file-preview { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface-2); border: 1px solid var(--border-3); border-radius: var(--radius-md); font-size: 13px; }
 .file-name { flex: 1; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* === Typing indicator === */
