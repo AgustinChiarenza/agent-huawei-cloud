@@ -1,0 +1,180 @@
+/* AI Insights — agente FinOps/SRE proactivo.
+   Reusa tokens de obs.css / tokens.css. Paleta Huawei (rojo #C7000B = critical). */
+
+.insights-view {
+  padding: var(--space-6);
+  overflow-y: auto;
+  height: 100%;
+}
+
+.insights-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.insights-header h1 { margin: 0; font-size: var(--text-2xl); }
+.insights-sub { margin: var(--space-1) 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
+.insights-controls { display: flex; align-items: center; gap: var(--space-3); }
+
+.insights-loop-badge {
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+}
+.insights-loop-badge.ok { color: #4ade80; border-color: #4ade80; }
+.insights-loop-badge.warn { color: #fbbf24; border-color: #fbbf24; }
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+@media (max-width: 1100px) { .insights-grid { grid-template-columns: 1fr; } }
+
+.insights-panel {
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  min-height: 320px;
+}
+.insights-panel h2 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-lg);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.insights-alert-count {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+/* --- Daily report --- */
+.insights-report { line-height: 1.6; color: var(--text-strong); font-size: var(--text-base); }
+.insights-report h1, .insights-report h2, .insights-report h3 { color: var(--text-strong); margin: 1em 0 .4em; }
+.insights-report h1 { font-size: var(--text-xl); }
+.insights-report h2 { font-size: var(--text-lg); }
+.insights-report h3 { font-size: var(--text-md); }
+.insights-report strong { color: var(--brand-primary-active); }
+.insights-report code {
+  background: var(--surface-sunken);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+.insights-report ul, .insights-report ol { padding-left: 1.3em; margin: .4em 0; }
+.insights-report li { margin: .2em 0; }
+.insights-report p { margin: .4em 0; }
+.insights-report .muted { color: var(--text-secondary); }
+
+/* --- Alertas --- */
+.insights-alerts { display: flex; flex-direction: column; gap: var(--space-3); }
+.insight-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--text-secondary);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+}
+.insight-card.critical { border-left-color: #C7000B; }
+.insight-card.warn { border-left-color: #fbbf24; }
+.insight-card.info { border-left-color: #60a5fa; }
+.insight-card.acked { opacity: .55; }
+.insight-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.insight-title { font-weight: 600; color: var(--text-strong); font-size: var(--text-md); }
+.insight-sev {
+  font-size: var(--text-xs);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.insight-sev.critical { background: #C7000B; color: #fff; }
+.insight-sev.warn { background: #fbbf24; color: #1a1300; }
+.insight-sev.info { background: #60a5fa; color: #04233a; }
+.insight-body { color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; }
+.insight-body strong { color: var(--text-strong); }
+.insight-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+.insight-time { font-size: var(--text-xs); color: var(--text-placeholder); }
+.insight-ack {
+  font-size: var(--text-xs);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.insight-ack:hover { color: var(--text-strong); border-color: var(--text-strong); }
+
+/* --- Ask --- */
+.insights-ask {
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+}
+.insights-ask h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); }
+.insights-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  min-height: 60px;
+}
+.insights-bubble { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); line-height: 1.5; font-size: var(--text-base); }
+.insights-bubble.user { background: var(--surface-alt); align-self: flex-end; max-width: 80%; }
+.insights-bubble.assistant { background: var(--surface-sunken); border: 1px solid var(--border-color); align-self: flex-start; max-width: 90%; }
+.insights-bubble.assistant strong { color: var(--brand-primary-active); }
+.insights-bubble.assistant code { background: var(--surface); padding: 1px 5px; border-radius: var(--radius-sm); font-size: var(--text-sm); }
+.insights-bubble.pending { color: var(--text-placeholder); font-style: italic; }
+.insights-input-row { display: flex; gap: var(--space-3); }
+.insights-input {
+  flex: 1;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-strong);
+  font-size: var(--text-base);
+}
+.insights-input:focus { outline: none; border-color: var(--brand-primary-active); }
+
+/* --- Bell --- */
+.bell-btn { position: relative; }
+.bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: #C7000B;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+}
+.bell-btn.has-unread svg { color: var(--brand-primary-active); }

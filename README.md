@@ -1,0 +1,80 @@
+# Huawei IaC Studio
+
+Agente único de Terraform para Huawei Cloud. Genera IaC archivo por archivo y
+corre el pipeline `init → validate → plan → apply` con auto-curación.
+
+> Antes era un PoC multi-agente (General, Cloud Architect, Terraform, Gmail,
+> Multi-Agent Dashboard). Se redujo a un único agente Terraform y se rebrandeó
+> a **Huawei IaC Studio**.
+
+## Arquitectura
+
+```
+Usuario (navegador)
+  │  1. Login AK/SK + región
+  │  2. Pide infraestructura en lenguaje natural
+  ▼
+Frontend (HTML/CSS/JS) ── servido por FastAPI en /
+  │  HTTP
+  ▼
+Backend FastAPI ── /api/*
+  ├──► Huawei Cloud MaaS  (OpenAI-compatible)
+  ├──► MCP Terraform (registro de módulos, opcional)
+  └──► terraform CLI (subprocess, hereda TF_VAR_* del env)
+```
+
+- **Login**: el usuario carga su AK/SK y región. El backend los vuelca a
+  `TF_VAR_access_key` / `TF_VAR_secret_key` / `HUAWEI_DEFAULT_REGION` en el
+  entorno del proceso. Cuando el subprocess de `terraform` corre, hereda esas
+  vars. **El agente nunca escribe las credenciales en el código `.tf` ni en
+  `terraform.tfvars`** — el reconciliador las stripea de tfvars justamente para
+  que `TF_VAR_*` sea la única fuente.
+- **Agente**: un solo agente (`Terraform Assistant`). Genera los archivos con
+  marcadores `<<<FILE:main.tf>>> ... <<<ENDFILE>>>`, los escribe a disco y
+  corre el pipeline.
+- **Auto-curación**: si `validate` o `plan` fallan, el sistema le pasa el error
+  al modelo, regenera los archivos rotos y reintenta. Errores de credenciales
+  no se auto-curan (avisan al usuario).
+- **Sanitizadores deterministas** (defense in depth, porque el modelo igual falla):
+  - strip de argumentos inválidos (`delete_eip`, …)
+  - guarantee del provider block `huaweicloud` + vars `region`/`access_key`/`secret_key`
+  - auto-declarar `var.X` referenciadas pero no declaradas
+  - remapear keys huérfanas de `terraform.tfvars`
+
+## Levantar
+
+```bash
+docker compose up --build
+# → https://localhost
+```
+
+o local:
+
+```bash
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+## Configuración
+
+Copiar `.env.example` a `.env` y completar `MAAS_BASE_URL`, `MAAS_API_KEY`.
+Las credenciales de Huawei Cloud (AK/SK) **no van en `.env`**: se cargan desde
+el login del front. (Opcionalmente pueden ir en `.env` como fallback.)
+
+## Endpoints principales
+
+| Método | Path | Descripción |
+|--------|------|-------------|
+| POST | `/api/auth/login` | Login AK/SK + región |
+| GET  | `/api/auth/status` | Estado de credenciales (mascaradas) |
+| GET  | `/api/agents` | Lista el agente Terraform |
+| POST | `/api/chat` | Chat (genera .tf + pipeline) |
+| POST | `/api/chat/stream` | SSE streaming en vivo |
+| POST | `/api/tf/run` | init/validate/plan/apply/destroy |
+| POST | `/api/tf/pipeline` | init→validate→plan con auto-curación |
+
+## Seguridad
+
+PoC single-user. Las credenciales viven solo en la sesión del backend (no se
+persisten a disco). Para producción: HTTPS, auth real (JWT/OAuth), rotación de
+AK/SK, no exponer PostgreSQL, rate limiting.

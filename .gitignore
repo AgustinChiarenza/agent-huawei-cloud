@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.db
+*.tar.gz
+.env
+__pycache__/
+*.pyc
+vendor/

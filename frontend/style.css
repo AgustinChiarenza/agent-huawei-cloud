@@ -1,0 +1,16 @@
+/* =========================================================================
+   Huawei IaC Studio — entry de estilos.
+   Paleta corporativa Huawei Cloud (rojo #C7000B). Importa módulos en orden.
+   ========================================================================= */
+@import url("./styles/tokens.css");
+@import url("./styles/base.css");
+@import url("./styles/login.css");
+@import url("./styles/layout.css");
+@import url("./styles/sidebar.css");
+@import url("./styles/messages.css");
+@import url("./styles/buttons.css");
+@import url("./styles/mcp.css");
+@import url("./styles/terraform.css");
+@import url("./styles/obs.css");
+@import url("./styles/solution.css");
+@import url("./styles/insights.css");

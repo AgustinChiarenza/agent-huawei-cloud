@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    ports:
+      - "443:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://agent_huawei_cloud:agent_huawei_cloud@postgres:5432/agent_huawei_cloud
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: agent_huawei_cloud
+      POSTGRES_USER: agent_huawei_cloud
+      POSTGRES_PASSWORD: agent_huawei_cloud
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent_huawei_cloud"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pgdata:

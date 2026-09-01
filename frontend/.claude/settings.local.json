@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker compose *)",
+      "Bash(curl -s http://localhost/api/health)",
+      "Bash(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)",
+      "Bash(awk '{print $1}')",
+      "Bash(curl -s http://localhost/)",
+      "Bash(curl *)",
+      "WebSearch",
+      "WebFetch(domain:developers.deepgram.com)",
+      "Bash(python3 -m json.tool)",
+      "Bash(openssl req *)",
+      "Bash(docker exec agent-huawei-cloud-app-1 *)",
+      "Bash(docker port agent-huawei-cloud-app-1 *)",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'Chat: {d[\\\\\"answer\\\\\"][:50]}'\\)\")",
+      "Bash(python3 -c ' *)",
+      "Bash(python3 *)",
+      "Bash(pip install *)"
+    ]
+  }
+}

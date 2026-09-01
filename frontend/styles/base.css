@@ -1,0 +1,49 @@
+/* === Base / Reset === */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background: var(--surface-sunken);
+  color: var(--text-strong);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Atmosphere: sutil grano radial sobre el fondo del app */
+body::before {
+  content: "";
+  position: fixed; inset: 0;
+  background: radial-gradient(1200px 600px at 80% -10%, rgba(230, 0, 18, 0.06), transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+[data-theme="light"] body::before {
+  background:
+    radial-gradient(1100px 560px at 85% -12%, rgba(199, 0, 11, 0.05), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(14, 18, 19, 0.025), transparent 60%);
+}
+
+/* === Scrollbar === */
+::-webkit-scrollbar        { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--neutral-400); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--neutral-300); }
+
+.sidebar, .messages, .mcp-panel, .obs-view, .conversation-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--neutral-400) transparent;
+}
+
+/* === Tipografía utilitaria === */
+h1, h2, h3 { color: var(--text-strong); font-weight: 700; letter-spacing: -0.02em; }
+h1 { font-family: var(--font-display); }
+h2 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 1.4px; color: var(--text-secondary); margin-bottom: var(--space-3); font-weight: 600; }
+h3 { font-size: var(--text-base); margin-bottom: var(--space-2); font-family: var(--font-display); }
+hr { border: none; border-top: 1px solid var(--border-color); margin: var(--space-4) 0; }
+code { font-family: var(--font-mono); }
+
+.muted { color: var(--text-secondary); }

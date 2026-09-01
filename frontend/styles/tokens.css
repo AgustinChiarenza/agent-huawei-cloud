@@ -1,0 +1,133 @@
+/* =========================================================================
+   Design tokens — Huawei IaC Studio
+   Dirección: consola industrial dark. Surface neutro-frío, rojo Huawei como
+   señal/acento (no como baño de gradiente). Densidad técnica, monoespacio
+   para datos. Dark por defecto; light como alternativa.
+   ========================================================================= */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap");
+
+:root {
+  /* --- Brand (rojo corporativo Huawei) — usado como señal, no como campo --- */
+  --brand-primary: #E60012;
+  --brand-primary-hover: #FF1A2D;
+  --brand-primary-active: #C7000B;
+  --brand-primary-subtle: rgba(230, 0, 18, 0.14);
+  --brand-primary-border: rgba(230, 0, 18, 0.40);
+  --brand-gradient: linear-gradient(135deg, #E60012 0%, #C7000B 50%, #7A0007 100%);
+  --brand-gradient-deep: linear-gradient(155deg, #1A0508 0%, #4A0006 38%, #C7000B 100%);
+
+  /* --- Neutros fríos (zinc) --- */
+  --neutral-900: #0B0E0F;
+  --neutral-800: #111617;
+  --neutral-700: #161B1D;
+  --neutral-600: #1E2427;
+  --neutral-500: #2A3134;
+  --neutral-400: #384044;
+  --neutral-300: #525B5F;
+  --neutral-200: #757F83;
+  --neutral-100: #AEB4B6;
+
+  /* --- Superficies (dark por defecto) --- */
+  --surface: #111617;            /* sidebar / panels */
+  --surface-alt: #161B1D;        /* cards raised */
+  --surface-sunken: #0B0E0F;     /* app background / wells */
+  --surface-hover: #1E2427;
+
+  /* --- Estados semánticos --- */
+  --semantic-error: #FF5A5F;
+  --semantic-error-bg: rgba(255, 90, 95, 0.12);
+  --semantic-success: #34D399;
+  --semantic-success-bg: rgba(52, 211, 153, 0.12);
+  --semantic-warning: #FBBF24;
+  --semantic-warning-bg: rgba(251, 191, 36, 0.12);
+  --semantic-info: #60A5FA;
+
+  /* --- Texto --- */
+  --text-strong: #E8ECEC;
+  --text-secondary: #9BA3A6;
+  --text-placeholder: #5F686B;
+  --text-on-brand: #FFFFFF;
+
+  /* --- Bordes, radios, sombras --- */
+  --border-color: #232A2D;
+  --border-strong: #384044;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.6);
+  --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px rgba(230, 0, 18, 0.18);
+
+  /* --- Tipografía --- */
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-display: "Space Grotesk", "Inter", -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+
+  /* --- Marca --- */
+  --brand-name: "Huawei IaC Studio";
+  --brand-tagline: "Terraform · Huawei Cloud";
+
+  /* --- Espaciado --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  /* --- Layout --- */
+  --sidebar-w: 268px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 52px;
+
+  /* --- Movimiento --- */
+  --duration-fast: 140ms;
+  --duration-normal: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --transition-metric: 380ms;
+
+  /* --- Iconos --- */
+  --icon-sm: 16px;
+  --icon-md: 20px;
+}
+
+/* =========================================================================
+   Light theme (default) — consola industrial clara, carácter editorial.
+   ========================================================================= */
+[data-theme="light"] {
+  --surface: #FFFFFF;
+  --surface-alt: #F7F8F9;
+  --surface-sunken: #F2F4F5;
+  --surface-hover: #EEF1F2;
+
+  --text-strong: #0E1213;
+  --text-secondary: #4A5358;
+  --text-placeholder: #8A9296;
+
+  --border-color: #E4E8EA;
+  --border-strong: #CFD5D8;
+
+  --neutral-100: #525B5F;
+
+  --brand-primary: #C7000B;
+  --brand-primary-hover: #A00009;
+  --brand-primary-active: #7A0006;
+  --brand-primary-subtle: #FBE9EA;
+  --brand-primary-border: #E8AEB2;
+
+  --shadow-sm: 0 1px 2px rgba(14, 18, 19, 0.05);
+  --shadow-md: 0 4px 16px rgba(14, 18, 19, 0.07);
+  --shadow-lg: 0 20px 52px rgba(14, 18, 19, 0.10);
+  --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px rgba(199, 0, 11, 0.10);
+}

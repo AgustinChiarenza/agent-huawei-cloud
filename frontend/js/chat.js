@@ -1,0 +1,306 @@
+import { state, CONST } from "./state.js";
+import { api } from "./api.js";
+import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
+import { appendMessage, renderContentWithFiles } from "./render.js";
+import { showTfActionBar } from "./terraform.js";
+import { saveDraft } from "./draft.js";
+import { buildMessage } from "./files.js";
+import { loadConversations } from "./conversations.js";
+
+export async function sendMessage(textOverride) {
+  if (state.isSending) return;
+  const input = document.getElementById("user-input");
+  const rawText = textOverride || input.value.trim();
+  if (!rawText || !state.selectedAgentId) return;
+
+  const text = buildMessage(rawText);
+  if (!textOverride) input.value = "";
+  saveDraft("");
+  state.isSending = true;
+  const btn = document.getElementById("send-btn");
+  btn.disabled = true;
+
+  await sendSingleAgentMessage(rawText, text);
+
+  state.isSending = false;
+  btn.disabled = false;
+  scrollToBottom();
+}
+
+async function sendSingleAgentMessage(rawText, text) {
+  appendMessage("user", rawText);
+
+  const selectedAgent = state.agents.find((a) => a.id === state.selectedAgentId);
+  const isTerraform = selectedAgent && /terraform/i.test(selectedAgent.name);
+
+  if (isTerraform) {
+    await sendTerraformStream(rawText, text);
+    return;
+  }
+
+  const typingEl = appendMessage("assistant", "Pensando...");
+  typingEl.classList.add("typing-msg");
+
+  try {
+    const result = await api("/chat", {
+      method: "POST",
+      body: JSON.stringify({
+        agent_id: state.selectedAgentId,
+        message: text,
+        conversation_id: state.currentConversationId,
+      }),
+    });
+
+    typingEl.remove();
+
+    if (result.error) {
+      appendMessage("error", result.error);
+      saveDraft(rawText);
+    } else {
+      state.currentConversationId = result.conversation_id;
+      appendMessage("assistant", result.answer);
+
+      if (result.tool_used) {
+        const toolText = `Herramienta usada: ${result.agent} | Resultado: ${truncate(result.tool_result || "", 200)}`;
+        appendMessage("tool-info", toolText);
+      } else if (result.tool_result === null && needsToolHint(text)) {
+        appendMessage("tool-info", "No se ejecuto herramienta MCP (servidor no configurado o no disponible).");
+      }
+    }
+
+    loadConversations();
+  } catch (err) {
+    typingEl.remove();
+    const msg = err.name === "AbortError"
+      ? "La request demoro demasiado (timeout). Tu mensaje se guardo como borrador."
+      : `Error de conexion: ${err.message}`;
+    appendMessage("error", msg);
+    saveDraft(rawText);
+  }
+}
+
+/** SSE streaming para el TerraBot: muestra la generación en vivo. */
+async function sendTerraformStream(rawText, text) {
+  const bubble = appendMessage("assistant", "Pensando...");
+  bubble.classList.add("typing-msg", "tf-stream");
+
+  let accumulated = "";
+  let stageLabel = "";
+  let lastRender = 0;
+  const files = {};
+  // Track del pipeline server-side (corre durante el stream) para habilitar
+  // el botón Apply sin necesidad de correr el pipeline client-side de nuevo.
+  const pipelineOk = { init: false, validate: false, plan: false };
+
+  const renderLive = (force = false) => {
+    const now = performance.now();
+    if (!force && now - lastRender < 80) return;
+    lastRender = now;
+    const { html } = renderContentWithFiles(accumulated);
+    const stageHtml = stageLabel
+      ? `<div class="tf-stream-stage">${esc(stageLabel)}</div>`
+      : "";
+    bubble.innerHTML = stageHtml + html;
+    scrollToBottom();
+  };
+
+  try {
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent_id: state.selectedAgentId,
+        message: text,
+        conversation_id: state.currentConversationId,
+      }),
+    });
+
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sep;
+      while ((sep = buffer.indexOf("\n\n")) !== -1) {
+        const rawEvent = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        const dataLine = rawEvent.split("\n").find((l) => l.startsWith("data:"));
+        if (!dataLine) continue;
+        let ev;
+        try { ev = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
+
+        if (ev.type === "stage") {
+          stageLabel = ev.label || "";
+          renderLive(true);
+        } else if (ev.type === "token") {
+          accumulated += ev.delta;
+          renderLive();
+        } else if (ev.type === "file") {
+          files[ev.name] = true;
+        } else if (ev.type === "pipeline") {
+          if (ev.step && ev.label) stageLabel = ev.label;
+          if (ev.step && pipelineOk.hasOwnProperty(ev.step)) {
+            pipelineOk[ev.step] = !!ev.ok;
+          }
+        } else if (ev.type === "done") {
+          accumulated = ev.answer || accumulated;
+          state.currentConversationId = ev.conversation_id || state.currentConversationId;
+          renderLive(true);
+        } else if (ev.type === "error") {
+          bubble.classList.remove("typing-msg");
+          appendMessage("error", ev.error || "Error en stream");
+          saveDraft(rawText);
+          return;
+        }
+      }
+    }
+
+    bubble.classList.remove("typing-msg");
+    renderLive(true);
+    loadConversations();
+
+    // El path de streaming no pasa por appendMessage, así que la barra de
+    // acciones de Terraform (con el botón Apply) nunca se creaba. Acá la
+    // creamos a partir de los archivos parseados del answer, igual que hace
+    // appendMessage para el path no-streaming.
+    const { files: parsedFiles } = renderContentWithFiles(accumulated);
+    if (parsedFiles && Object.keys(parsedFiles).length > 0) {
+      state.tfFiles = { ...state.tfFiles, ...parsedFiles };
+      state.tfConversationId = state.currentConversationId;
+      showTfActionBar();
+
+      // Si el pipeline server-side ya pasó durante el stream, habilitamos
+      // directamente el botón Apply (y el rail) sin requerir que el usuario
+      // vuelva a correr Init+Validate+Plan client-side.
+      if (pipelineOk.init && pipelineOk.validate && pipelineOk.plan) {
+        const applyBtn = document.getElementById("tf-apply-btn");
+        const destroyBtn = document.getElementById("tf-destroy-btn");
+        if (applyBtn) applyBtn.disabled = false;
+        if (destroyBtn) destroyBtn.disabled = false;
+      }
+    }
+  } catch (err) {
+    bubble.classList.remove("typing-msg");
+    const msg = err.name === "AbortError"
+      ? "La request demoro demasiado (timeout). Tu mensaje se guardo como borrador."
+      : `Error de conexion: ${err.message}`;
+    appendMessage("error", msg);
+    saveDraft(rawText);
+  }
+}
+
+/** Chat con voz: envía texto y reproduce TTS del response. */
+export async function sendMessageWithVoice(text) {
+  if (state.isSending) return;
+  const fullText = buildMessage(text);
+  const btn = document.getElementById("send-btn");
+  const micBtn = document.getElementById("mic-btn");
+  state.isSending = true;
+  btn.disabled = true;
+  micBtn.disabled = true;
+
+  appendMessage("user", text);
+  const typingEl = appendMessage("assistant", "Pensando...");
+  typingEl.classList.add("typing-msg");
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CONST.API_TIMEOUT_MS);
+
+    const res = await fetch("/api/chat-voice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent_id: state.selectedAgentId,
+        message: fullText,
+        conversation_id: state.currentConversationId,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    }
+
+    const answer = atob(res.headers.get("X-Answer") || "");
+    const convId = res.headers.get("X-Conversation-Id");
+    const agent = res.headers.get("X-Agent") || "";
+    const toolUsed = res.headers.get("X-Tool-Used") === "True";
+    const toolResult = atob(res.headers.get("X-Tool-Result") || "");
+
+    const audioBlob = await res.blob();
+    typingEl.remove();
+
+    if (convId) state.currentConversationId = parseInt(convId);
+
+    const audioUrl = URL.createObjectURL(audioBlob);
+    const audio = document.getElementById("tts-audio");
+    audio.src = audioUrl;
+
+    const answerEl = appendMessage("assistant", "");
+    answerEl.classList.add("typing-msg");
+
+    audio.onplaying = () => {
+      answerEl.classList.remove("typing-msg");
+      answerEl.innerHTML = renderContent(answer);
+      scrollToBottom();
+    };
+    audio.onended = () => {
+      URL.revokeObjectURL(audioUrl);
+      if (!answerEl.innerHTML && answer) {
+        answerEl.classList.remove("typing-msg");
+        answerEl.innerHTML = renderContent(answer);
+        scrollToBottom();
+      }
+    };
+
+    await audio.play().catch(() => {
+      answerEl.classList.remove("typing-msg");
+      answerEl.innerHTML = renderContent(answer);
+      scrollToBottom();
+    });
+
+    setTimeout(() => {
+      if (answerEl.classList.contains("typing-msg")) {
+        answerEl.classList.remove("typing-msg");
+        answerEl.innerHTML = renderContent(answer);
+        scrollToBottom();
+      }
+    }, 3000);
+
+    if (toolUsed) {
+      const toolText = `Herramienta usada: ${agent} | Resultado: ${truncate(toolResult, 200)}`;
+      appendMessage("tool-info", toolText);
+    }
+
+    loadConversations();
+  } catch (err) {
+    typingEl.remove();
+    const msg = err.name === "AbortError"
+      ? "La request demoro demasiado (timeout). Tu mensaje se guardo como borrador."
+      : `Error de conexion: ${err.message}`;
+    appendMessage("error", msg);
+    saveDraft(text);
+  }
+
+  state.isSending = false;
+  btn.disabled = false;
+  micBtn.disabled = false;
+  scrollToBottom();
+}
+
+export function needsToolHint(text) {
+  const keywords = ["terraform", "infraestructura", "crear vm", "ecs", "vpc", "obs", "deploy", "gmail", "correo", "email", "mail", "bandeja", "inbox"];
+  const lower = text.toLowerCase();
+  return keywords.some((k) => lower.includes(k));
+}
