@@ -64,7 +64,18 @@ function bootApp() {
     const editBtn = e.target.closest("[data-tf-edit]");
     if (editBtn) { editTfFile(editBtn.dataset.tfEdit); return; }
     const dlBtn = e.target.closest("[data-tf-download]");
-    if (dlBtn) { downloadTfFile(dlBtn.dataset.tfDownload); }
+    if (dlBtn) { downloadTfFile(dlBtn.dataset.tfDownload); return; }
+    // Tabs de archivos TF (>3 archivos): activar panel correspondiente.
+    const tab = e.target.closest("[data-tf-tab]");
+    if (tab) {
+      const name = tab.dataset.tfTab;
+      const wrap = tab.closest(".tf-file-tabbed");
+      if (!wrap) return;
+      wrap.querySelectorAll(".tf-file-tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tfTab === name));
+      wrap.querySelectorAll(".tf-file-panel").forEach((p) =>
+        p.classList.toggle("active", p.dataset.tfPanel === name));
+    }
   });
 
   // Badge de credenciales → click vuelve a mostrar el login (reingresar).
