@@ -108,6 +108,16 @@ async function refreshAll() {
     if (!st.configured) { showNoCreds(); return; }
   } catch { /* sigue intentando */ }
 
+  // Skeleton inicial: sólo si las cards aún no se renderizaron (evita flash en refresh live).
+  const cardsEl = document.getElementById("obs-cards");
+  if (cardsEl && !cardsEl.querySelector(".obs-card")) {
+    cardsEl.innerHTML = skeletonCards(5);
+  }
+  const resEl = document.getElementById("obs-resources");
+  if (resEl && !resEl.querySelector("table")) {
+    resEl.innerHTML = skeletonCards(3);
+  }
+
   try {
     const [ov, bill] = await Promise.allSettled([
       api("/obs/overview?window_min=15"),
@@ -318,7 +328,7 @@ async function loadMetrics(type, id, name) {
     `Métricas — ${esc(name)} ${live ? '<span class="obs-live-dot">●</span> live' : ""}`;
   // Solo mostrar "Cargando" si no hay cards todavía (evita flash en cada tick).
   if (!box.querySelector(".obs-metric-card")) {
-    box.innerHTML = `<p class="muted">Cargando métricas live…</p>`;
+    box.innerHTML = skeletonCards(2);
   }
   try {
     const res = await api("/obs/resources/metrics", {
@@ -408,7 +418,7 @@ async function loadBilling(row) {
   const box = document.getElementById("obs-metrics");
   const title = document.getElementById("obs-metrics-title");
   title.innerHTML = `Facturación — ${esc(row.name || row.id)} <span class="obs-mode-chip obs-mode-${MODE_LABEL[row.charging_mode] || "pay_per_use"}">${esc(MODE_SHORT[row.charging_mode] || "ppu")}</span>`;
-  box.innerHTML = `<p class="muted">Calculando facturación (consultando horas encendida vía CES)…</p>`;
+  box.innerHTML = skeletonCards(2);
   try {
     const res = await api("/obs/ecs/billing", {
       method: "POST",
@@ -608,3 +618,9 @@ function updateSpark(svg, points) {
 
 function fmt(n) { return Number(n).toLocaleString("es", { maximumFractionDigits: 2 }); }
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+/** Skeleton de carga coherente con las superficies (shimmer sobre .obs-card-val). */
+function skeletonCards(n) {
+  return Array.from({ length: n }, () =>
+    '<div class="obs-skeleton"><div class="obs-card-val">000</div></div>').join("");
+}
