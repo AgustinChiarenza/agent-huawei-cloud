@@ -3,7 +3,8 @@
 // =========================================================================
 import { EXAMPLES, loadExample } from "./agents.js";
 import { esc } from "./dom.js";
-import { tfMark, bolt, shield, cloud, refresh } from "./icons.js";
+import { highlightHcl } from "./render.js";
+import { tfMark, bolt, shield, cloud, refresh, file as fileIcon } from "./icons.js";
 
 let built = false;
 
@@ -63,6 +64,12 @@ function build() {
       </section>
 
       <section class="sol-block">
+        <div class="sol-head"><span class="sol-ico">${fileIcon(20)}</span><h2>Ejemplo de configuración</h2></div>
+        <p>El agente genera un archivo por recurso. Así se ve una salida típica para un ECS con security group — tres archivos, navegables por tabs:</p>
+        ${codeTabsHtml()}
+      </section>
+
+      <section class="sol-block">
         <div class="sol-head"><h2>Ejemplos de ejecución</h2></div>
         <div class="example-grid">${examples}</div>
       </section>
@@ -76,7 +83,57 @@ function build() {
       if (iacBtn) iacBtn.click();
     });
   });
+  // Tabs de code-block: activar panel de código correspondiente.
+  root.querySelectorAll("[data-sol-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const name = tab.dataset.solTab;
+      const wrap = tab.closest(".sol-code-tabbed");
+      if (!wrap) return;
+      wrap.querySelectorAll("[data-sol-tab]").forEach((t) =>
+        t.classList.toggle("active", t.dataset.solTab === name));
+      wrap.querySelectorAll(".sol-code-panel").forEach((p) =>
+        p.classList.toggle("active", p.dataset.solPanel === name));
+    });
+  });
   built = true;
+}
+
+/** Bloque de código tabbed (main.tf / variables.tf / outputs.tf) con sintaxis HCL. */
+function codeTabsHtml() {
+  const files = [
+    { name: "main.tf", code: `resource "huaweicloud_compute_instance" "web" {
+  name              = "web-01"
+  image_id          = data.huaweicloud_images_image.default.id
+  flavor_id         = "s6.large.1"
+  security_group_ids = [huaweicloud_security_group.web.id]
+  subnet_id         = huaweicloud_vpc_subnet.web.id
+}
+
+resource "huaweicloud_security_group" "web" {
+  name = "sg-web"
+}` },
+    { name: "variables.tf", code: `variable "region" {
+  type    = string
+  default = "la-south-2"
+}
+
+variable "instance_count" {
+  type    = number
+  default = 1
+}` },
+    { name: "outputs.tf", code: `output "instance_id" {
+  value = huaweicloud_compute_instance.web.id
+}
+
+output "security_group_id" {
+  value = huaweicloud_security_group.web.id
+}` },
+  ];
+  const tabs = files.map((f, i) =>
+    `<button class="sol-code-tab${i === 0 ? " active" : ""}" data-sol-tab="${esc(f.name)}" type="button">${esc(f.name)}</button>`).join("");
+  const panels = files.map((f, i) =>
+    `<div class="sol-code-panel${i === 0 ? " active" : ""}" data-sol-panel="${esc(f.name)}"><pre class="sol-code"><code>${highlightHcl(f.code)}</code></pre></div>`).join("");
+  return `<div class="sol-code-tabbed"><div class="sol-code-tabs">${tabs}</div><div class="sol-code-panels">${panels}</div></div>`;
 }
 
 export function showSolutionView() {
