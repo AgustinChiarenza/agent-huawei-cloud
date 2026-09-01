@@ -2,6 +2,13 @@
 // Daily report + feed de alertas (SSE) + ask al agente con datos live.
 import { api } from "./api.js";
 import { esc } from "./dom.js";
+import DOMPurify from "../vendor/dompurify.js";
+
+// Allowlist estricto para el markdown del daily report / ask.
+const MD_ALLOWED = {
+  ALLOWED_TAGS: ["h1", "h2", "h3", "p", "strong", "code", "ul", "ol", "li", "br", "blockquote", "span"],
+  ALLOWED_ATTR: [],
+};
 
 let bellSSE = null;
 let feedPoll = null;
@@ -123,13 +130,20 @@ async function loadAlerts() {
   });
 }
 
+function sevIcon(sev) {
+  // severity no se comunica sólo por color: ícono + barra + label.
+  if (sev === "critical") return `<svg class="insight-sev-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>`;
+  if (sev === "warn") return `<svg class="insight-sev-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>`;
+  return `<svg class="insight-sev-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>`;
+}
+
 function alertCardHtml(a) {
   const sev = a.severity || "info";
   const time = (a.created_at || "").replace("T", " ").slice(0, 16);
   return `
     <div class="insight-card ${esc(sev)} ${a.acknowledged ? "acked" : ""}">
       <div class="insight-card-head">
-        <span class="insight-title">${esc(a.title)}</span>
+        <span class="insight-title">${sevIcon(sev)}${esc(a.title)}</span>
         <span class="insight-sev ${esc(sev)}">${esc(sev)}</span>
       </div>
       <div class="insight-body">${renderMarkdown(a.body || "")}</div>
@@ -225,5 +239,5 @@ function renderMarkdown(text) {
   html = html.replace(/\n/g, "<br>");
   // limpiar <br> entre elementos de lista
   html = html.replace(/<li><br>/g, "<li>").replace(/<br><\/li>/g, "</li>");
-  return html;
+  return DOMPurify.sanitize(html, MD_ALLOWED);
 }
