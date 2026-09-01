@@ -92,9 +92,9 @@ lee; es secundaria.
 --surface-2: var(--surface);          /* panels / sidebar */
 --surface-3: var(--surface-alt);      /* cards raised    */
 
---border-1: oklch(0.28 0.005 250);   /* sutil, entre surface-1 y 2 */
---border-2: oklch(0.34 0.005 250);   /* cards                      */
---border-3: oklch(0.42 0.005 250);   /* foco / énfasis             */
+--border-1: oklch(0.28 0.005 250);   /* hairline decorativo (no funcional) */
+--border-2: oklch(0.50 0.006 250);   /* cards / inputs — 3:1 sobre surface */
+--border-3: oklch(0.55 0.007 250);   /* foco / enfasis — 3:1 sobre surface */
 
 --elev-1: 0 1px 0 var(--border-1);                     /* hairline */
 --elev-2: 0 1px 0 var(--border-2), 0 4px 14px rgba(0,0,0,0.35);
