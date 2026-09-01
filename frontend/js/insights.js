@@ -71,7 +71,7 @@ async function loadLoopStatus() {
 async function loadDailyReport() {
   const box = document.getElementById("insights-report");
   if (!box) return;
-  box.innerHTML = '<p class="muted">Cargando reporte…</p>';
+  box.innerHTML = reportSkeleton();
   try {
     const r = await api("/insights/report");
     lastReportDate = r.date;
@@ -89,7 +89,7 @@ async function loadDailyReport() {
 
 async function generateReport() {
   const box = document.getElementById("insights-report");
-  if (box) box.innerHTML = '<p class="muted">Generando reporte con el agente… (puede tardar ~30s)</p>';
+  if (box) box.innerHTML = reportSkeleton();
   const btn = document.getElementById("insights-gen-report");
   if (btn) { btn.disabled = true; btn.textContent = "Generando…"; }
   try {
@@ -107,6 +107,10 @@ async function generateReport() {
 async function loadAlerts() {
   const box = document.getElementById("insights-alerts");
   if (!box) return;
+  // Skeleton sólo en la primera carga (sin cards aún) → evita flash en poll.
+  if (!box.querySelector(".insight-card") && !box.querySelector(".muted")) {
+    box.innerHTML = alertsSkeleton();
+  }
   let items = [];
   try {
     const r = await api("/insights/feed");
@@ -220,6 +224,22 @@ async function sendAsk() {
     pending.innerHTML = `<p class="muted">Error: ${esc(String(err)).slice(0, 200)}</p>`;
   }
   box.scrollTop = box.scrollHeight;
+}
+
+// --- Skeletons de carga (shimmer sobre .insights-skeleton) ---
+function reportSkeleton() {
+  // Párrafos + líneas de ancho variado para simular prosa del daily report.
+  const line = (w) => `<div class="insights-skeleton" style="height:10px;width:${w}%"></div>`;
+  return [
+    '<div class="insights-skeleton" style="height:20px;width:55%"></div>',
+    line(95), line(88), line(92), line(40),
+    '<div style="height:8px"></div>',
+    line(95), line(70),
+  ].join("");
+}
+function alertsSkeleton() {
+  return Array.from({ length: 3 }, () =>
+    `<div class="insights-skeleton" style="height:64px;margin-bottom:8px"></div>`).join("");
 }
 
 // --- Markdown mínimo y seguro (escape primero) ---
