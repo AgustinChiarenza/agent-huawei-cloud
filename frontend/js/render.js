@@ -114,43 +114,12 @@ export function renderFileCard(filename, content) {
   `;
 }
 
-/** Sintaxis HCL/Terraform básica.
- *
- * Un solo pase con regex combinada: cada token se consume una vez y se escapa
- * al emitirlo. Los pases encadenados de antes se pisaban entre sí — el pase de
- * strings matcheaba las comillas del `class="hcl-comment"` que acababa de emitir
- * el pase de comentarios y escupía markup roto:
- *   `<span class=<span class="hcl-string">"hcl-comment"</span>>#…</span>`
- */
-const HCL_KEYWORDS = new Set([
-  "resource", "data", "provider", "module", "variable", "output", "locals",
-  "terraform", "required_providers", "required_version", "default",
-  "description", "type", "value", "source", "version",
-]);
-
-const HCL_TOKEN = new RegExp(
-  [
-    "(?://|#)[^\\n]*",                                             // comentario
-    '"(?:[^"\\\\]|\\\\.)*"',                                 // string
-    "\\b(?:" + [...HCL_KEYWORDS].join("|") + ")\\b",             // keyword
-    "\\b(?:huaweicloud_[a-z_]+|aws_[a-z_]+|google_[a-z_]+|azurerm_[a-z_]+)\\b",  // recurso
-  ].join("|"),
-  "g",
-);
-
+/** Sintaxis HCL/Terraform básica. */
 export function highlightHcl(code) {
-  let out = "";
-  let last = 0;
-  for (const m of code.matchAll(HCL_TOKEN)) {
-    const tok = m[0];
-    out += esc(code.slice(last, m.index));
-    let cls;
-    if (tok.startsWith("//") || tok.startsWith("#")) cls = "hcl-comment";
-    else if (tok.startsWith('"')) cls = "hcl-string";
-    else if (HCL_KEYWORDS.has(tok)) cls = "hcl-keyword";
-    else cls = "hcl-resource";
-    out += `<span class="${cls}">${esc(tok)}</span>`;
-    last = m.index + tok.length;
-  }
-  return out + esc(code.slice(last));
+  let html = esc(code);
+  html = html.replace(/(\/\/|#).*$/gm, '<span class="hcl-comment">$&</span>');
+  html = html.replace(/"([^"\\]|\\.)*"/g, '<span class="hcl-string">$&</span>');
+  html = html.replace(/\b(resource|data|provider|module|variable|output|locals|terraform|required_providers|required_version|default|description|type|value|source|version)\b/g, '<span class="hcl-keyword">$&</span>');
+  html = html.replace(/\b(huaweicloud_[a-z_]+|aws_[a-z_]+|google_[a-z_]+|azurerm_[a-z_]+)\b/g, '<span class="hcl-resource">$&</span>');
+  return html;
 }

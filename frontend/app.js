@@ -135,11 +135,6 @@ function bootApp() {
     appEl.classList.toggle("sidebar-open");
   });
 
-  // Cerrar sesión: tira el JWT y vuelve al login. No toca las credenciales
-  // Huawei guardadas (para eso está "Desconectar Huawei" en el modal de login).
-  const logoutBtn = document.getElementById("logout-btn");
-  if (logoutBtn) logoutBtn.addEventListener("click", () => logout());
-
   // Theme toggle (dark ↔ light) — persiste en localStorage.
   document.getElementById("theme-toggle").addEventListener("click", () => {
     const cur = document.documentElement.getAttribute("data-theme");

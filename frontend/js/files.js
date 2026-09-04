@@ -1,6 +1,5 @@
 import { state } from "./state.js";
 import { appendMessage } from "./render.js";
-import { authHeaders } from "./api.js";
 
 export function handleFileSelect(input) {
   const file = input.files[0];
@@ -21,7 +20,7 @@ export function handleFileSelect(input) {
 
   appendMessage("tool-info", `Extrayendo texto de ${file.name}...`);
 
-  fetch("/api/extract", { method: "POST", headers: authHeaders(), body: formData })
+  fetch("/api/extract", { method: "POST", body: formData })
     .then((res) => {
       if (!res.ok) return res.text().then((t) => { throw new Error(t.slice(0, 200)); });
       return res.json();

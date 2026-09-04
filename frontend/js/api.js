@@ -8,25 +8,15 @@ import { state, CONST } from "./state.js";
  *   Sin esto, el fetch aborta a los 180s y se reporta como "network error".
  * opts.retryCount: reintentos explícitos (0 = sin reintentos). Default CONST.MAX_RETRIES.
  */
-/** Headers de autenticación para CUALQUIER llamada a /api/*.
- *
- * Todo fetch crudo (streams SSE, upload de archivos, STT) tiene que usar esto:
- * sin el bearer el middleware de auth responde 401 y el endpoint nunca funciona.
- */
-export function authHeaders(extra = {}) {
-  const headers = { ...extra };
+export async function api(path, opts = {}) {
+  const url = `/api${path}`;
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   // JWT bearer: si hay token en localStorage, lo adjuntamos a toda llamada /api/*.
   const token = localStorage.getItem("hwc_jwt");
   if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
   // Multi-cuenta: si hay credential id seleccionado, lo mandamos como header.
   const credId = localStorage.getItem("hwc_credential_id");
   if (credId && !headers["X-Credential-Id"]) headers["X-Credential-Id"] = credId;
-  return headers;
-}
-
-export async function api(path, opts = {}) {
-  const url = `/api${path}`;
-  const headers = authHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) });
   const { retryCount = -1, timeoutMs = CONST.API_TIMEOUT_MS, ...fetchOpts } = opts;
   const maxRetries = retryCount >= 0 ? retryCount : CONST.MAX_RETRIES;
 
