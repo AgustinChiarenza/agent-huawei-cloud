@@ -859,7 +859,13 @@ async def _run_sync(fn, *args, **kwargs):
 async def obs_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """¿Hay creds y se puede resolver project_id? Sin lanzar si falta login.
     Único endpoint /obs/* que NO exige creds: su respuesta es justamente si las hay."""
-    creds = credential_store.load_credentials(db, user.id)
+    # Respeta X-Credential-Id como el resto de /obs/*: si no, el selector de
+    # cuenta del topbar mostraba el estado de la cuenta activa, no de la elegida.
+    cred_id = credentials.get_request_credential_id()
+    if cred_id is not None:
+        creds = credential_store.load_credential_by_id(db, user.id, cred_id)
+    else:
+        creds = credential_store.load_credentials(db, user.id)
     if creds is not None:
         credentials.set_request_creds(creds)
     if not credentials.is_configured():
