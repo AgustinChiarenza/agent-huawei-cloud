@@ -73,6 +73,10 @@ function showHwConnectForm() {
   const regionEl = document.getElementById("login-region");
   if (regionEl && !regionEl.value) regionEl.value = "la-south-2";
   form.onsubmit = handleHwConnect;
+  // "Desconectar Huawei" sólo tiene sentido si ya hay cuentas guardadas.
+  wireDisconnectButton();
+  const dbtn = document.getElementById("disconnect-hwc-btn");
+  if (dbtn) dbtn.style.display = state.credentials?.configured ? "" : "none";
 }
 
 async function handleAppLogin(e) {
@@ -254,9 +258,29 @@ export async function logout() {
   showLogin();
 }
 
-/** Desconecta Huawei: borra TODAS las creds del usuario. Destructivo y explícito. */
+/** Desconecta Huawei: borra TODAS las creds del usuario. Destructivo y explícito.
+ *  Vive en el modal de conexión (botón fantasma), separado del logout de la app. */
 export async function disconnectHuawei() {
   try { await api("/auth/logout", { method: "POST" }); } catch { /* ignore */ }
   localStorage.removeItem(CRED_ID_KEY);
   state.credentials = { configured: false };
+  updateCredBadge(state.credentials);
+}
+
+/** Muestra el botón de desconectar sólo si hay algo que desconectar. */
+export function wireDisconnectButton() {
+  const btn = document.getElementById("disconnect-hwc-btn");
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = "1";
+  btn.addEventListener("click", async () => {
+    if (!window.confirm("Esto borra TODAS las cuentas Huawei guardadas. ¿Seguro?")) return;
+    btn.disabled = true;
+    try {
+      await disconnectHuawei();
+      showLoginError("Cuentas Huawei desconectadas.");
+    } finally {
+      btn.disabled = false;
+      btn.style.display = "none";
+    }
+  });
 }
