@@ -14,12 +14,6 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
 os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
 os.environ.setdefault("INSIGHTS_ENABLED", "0")
 
-# insights_service PRIMERO: insights_service e insights_detectors se importan
-# mutuamente y sólo resuelve si arranca insights_service (igual que
-# observability_service ↔ obs_billing). Un `import x` va antes que los
-# `from x import` para isort, así que el orden sobrevive a `ruff --fix`.
-import app.insights_service  # noqa: F401
-import app.observability_service  # noqa: F401
 from app import credentials, insights_report, obs_signals
 
 

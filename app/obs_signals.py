@@ -13,17 +13,8 @@ import time
 
 from . import credentials, obs_client
 from .obs_client import ObsError, require_creds
-from .observability_service import (
-    _TYPE_DIM_KEY,
-    # `health_signals._pull` las usaba sin importarlas: cada worker moría con
-    # NameError, el error se tragaba en el `except` a nivel debug y la función
-    # devolvía [] siempre. Los detectores de disco lleno / CPU alta nunca vieron
-    # una sola señal.
-    _TYPE_NAMESPACE,
-    _safe,
-    get_metric,
-    list_resources,
-)
+from .obs_metric_maps import _TYPE_DIM_KEY, _TYPE_NAMESPACE
+from .observability_service import _safe, get_metric, list_resources
 
 logger = logging.getLogger(__name__)
 

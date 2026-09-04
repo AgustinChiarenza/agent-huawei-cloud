@@ -21,11 +21,6 @@ os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC
 
 import pytest
 
-# observability_service PRIMERO: obs_billing y observability_service se importan
-# mutuamente, y sólo funciona si el que arranca la cadena es observability_service.
-# (Un `import x` va antes que los `from x import` para isort, así que el orden
-# aguanta un `ruff --fix`.)
-import app.observability_service  # noqa: F401
 from app import credentials, obs_billing, obs_client
 
 AK_A, SK_A = "AKTENANTA0001", "sk-tenant-a"

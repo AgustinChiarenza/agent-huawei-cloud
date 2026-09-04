@@ -140,8 +140,9 @@ def set_budget(amount: float | None, user_id: int | None = None) -> dict:
 
 
 # --- Persistencia de insights (feed, ack, reportes) -------------------------
-# Finding se importa de insights_detectors (split) para el type hint de _persist_finding.
-from .insights_detectors import Finding  # noqa: E402
+# Finding vive en insights_types (módulo hoja): importarlo de insights_detectors
+# cerraba el ciclo con este módulo y la cadena sólo resolvía si arrancaba acá.
+from .insights_types import Finding  # noqa: E402
 
 
 def list_insights(
@@ -285,41 +286,57 @@ def _persist_finding(db: Session, f: Finding, body: str, user_id: int | None = N
     return row
 
 
-# --- Re-exports del split (facade) -----------------------------------------
-# Detectores, reporte/ask y loop se extrajeron a sus módulos por tamaño.
-# Se re-exportan acá para preservar la API pública (insights_service.X).
-from .insights_detectors import (  # noqa: E402,F401
-    _ip_baseline,
-    det_cce_cpu_high,
-    det_cost_anomaly,
-    det_cost_projection,
-    det_cpu_spike,
-    det_cts_disabled,
-    det_cts_security,
-    det_disk_full,
-    det_elb_5xx_spike,
-    det_elb_no_backends,
-    det_evs_unused,
-    det_iam_disabled,
-    det_idle_running,
-    det_rds_cpu_high,
-    det_sg_open,
-    det_stopped_billable,
-    gather_snapshot,
-    run_detectors,
-)
-from .insights_loop import (  # noqa: E402,F401
-    loop_status,
-    start_proactive_loop,
-    stop_proactive_loop,
-)
-from .insights_report import (  # noqa: E402,F401
-    _build_narrative_prompt,
-    _fallback_narrative,
-    ask,
-    ask_stream,
-    build_cost_trend,
-    build_report_struct,
-    craft_insight,
-    generate_daily_report,
-)
+# --- Re-exports del split (facade perezoso) --------------------------------
+# Detectores, reporte/ask y loop se extrajeron a sus módulos por tamaño y se
+# re-exportan acá para preservar la API pública (insights_service.X).
+#
+# Resolución PEREZOSA: esos módulos importan config de acá, así que un
+# `from .insights_detectors import (...)` en este punto cerraba el ciclo y la
+# cadena sólo resolvía si el primer import era insights_service. Con __getattr__
+# (PEP 562) este módulo no importa a los otros en tiempo de import.
+_FACADE: dict[str, str] = {
+    "_ip_baseline": "insights_detectors",
+    "det_cce_cpu_high": "insights_detectors",
+    "det_cost_anomaly": "insights_detectors",
+    "det_cost_projection": "insights_detectors",
+    "det_cpu_spike": "insights_detectors",
+    "det_cts_disabled": "insights_detectors",
+    "det_cts_security": "insights_detectors",
+    "det_disk_full": "insights_detectors",
+    "det_elb_5xx_spike": "insights_detectors",
+    "det_elb_no_backends": "insights_detectors",
+    "det_evs_unused": "insights_detectors",
+    "det_iam_disabled": "insights_detectors",
+    "det_idle_running": "insights_detectors",
+    "det_rds_cpu_high": "insights_detectors",
+    "det_sg_open": "insights_detectors",
+    "det_stopped_billable": "insights_detectors",
+    "gather_snapshot": "insights_detectors",
+    "run_detectors": "insights_detectors",
+    "loop_status": "insights_loop",
+    "start_proactive_loop": "insights_loop",
+    "stop_proactive_loop": "insights_loop",
+    "_build_narrative_prompt": "insights_report",
+    "_fallback_narrative": "insights_report",
+    "ask": "insights_report",
+    "ask_stream": "insights_report",
+    "build_cost_trend": "insights_report",
+    "build_report_struct": "insights_report",
+    "craft_insight": "insights_report",
+    "generate_daily_report": "insights_report",
+}
+
+
+def __getattr__(name: str):
+    module_name = _FACADE.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    value = getattr(import_module(f".{module_name}", __package__), name)
+    globals()[name] = value  # cachea: la próxima vez no pasa por __getattr__
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_FACADE))

@@ -172,13 +172,9 @@ _METRIC_SPECS: dict[str, tuple[MetricSpec, ...]] = {
     "cce": _CCE_METRICS,
 }
 
-# Namespace + dim key por tipo de recurso (para discovery de métricas vía CES).
-_TYPE_NAMESPACE: dict[str, str] = {
-    "ecs": "SYS.ECS", "rds": "SYS.RDS", "elb": "SYS.ELB", "cce": "SYS.CCE",
-}
-_TYPE_DIM_KEY: dict[str, str] = {
-    "ecs": "instance_id", "rds": "rds_cluster_id", "elb": "loadbalancer_id", "cce": "cluster_id",
-}
+# Namespace + dim key por tipo de recurso: viven en un módulo hoja para que
+# obs_signals pueda usarlos sin importar este módulo (ver obs_metric_maps).
+from .obs_metric_maps import _TYPE_DIM_KEY, _TYPE_NAMESPACE  # noqa: E402
 
 # Mapa metric_name → (label, unit) para nombrar métricas descubiertas con etiqueta
 # legible. Las que no estén acá usan el metric_name crudo como label.
@@ -711,25 +707,46 @@ def _series_avg(points: list[dict]) -> float | None:
 
 
 
-# --- Re-exports del split (facade) -----------------------------------------
-# Billing y signals se extrajeron a obs_billing.py / obs_signals.py por tamaño.
-# Se re-exportan acá para preservar la API pública (observability_service.X).
-from .obs_billing import (  # noqa: E402,F401
-    bss_cycle_breakdown,
-    bss_ecs_usage,
-    ecs_billing,
-    ecs_billing_history,
-    ecs_billing_overview,
-    ecs_resource_history,
-    prewarm_bss_cache,
-)
-from .obs_signals import (  # noqa: E402,F401
-    cts_recent_events,
-    cts_tracker_status,
-    elb_traffic_signals,
-    elb_without_backends,
-    evs_unused_volumes,
-    health_signals,
-    iam_disabled_users,
-    list_security_groups,
-)
+# --- Re-exports del split (facade perezoso) --------------------------------
+# Billing y signals se extrajeron a obs_billing.py / obs_signals.py por tamaño y
+# se re-exportan acá para preservar la API pública (observability_service.X).
+#
+# La resolución es PEREZOSA a propósito. Con `from .obs_billing import (...)` acá
+# abajo el import era circular: obs_billing importa este módulo, así que la
+# cadena sólo resolvía si arrancaba por observability_service. Importar
+# obs_billing primero (o un test que lo hiciera) tiraba "partially initialized
+# module". Con __getattr__ (PEP 562) este módulo ya no importa a los otros en
+# tiempo de import: sólo cuando alguien pide el atributo, y el resultado queda
+# cacheado en globals().
+_FACADE: dict[str, str] = {
+    "bss_cycle_breakdown": "obs_billing",
+    "bss_ecs_usage": "obs_billing",
+    "ecs_billing": "obs_billing",
+    "ecs_billing_history": "obs_billing",
+    "ecs_billing_overview": "obs_billing",
+    "ecs_resource_history": "obs_billing",
+    "prewarm_bss_cache": "obs_billing",
+    "cts_recent_events": "obs_signals",
+    "cts_tracker_status": "obs_signals",
+    "elb_traffic_signals": "obs_signals",
+    "elb_without_backends": "obs_signals",
+    "evs_unused_volumes": "obs_signals",
+    "health_signals": "obs_signals",
+    "iam_disabled_users": "obs_signals",
+    "list_security_groups": "obs_signals",
+}
+
+
+def __getattr__(name: str):
+    module_name = _FACADE.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    value = getattr(import_module(f".{module_name}", __package__), name)
+    globals()[name] = value  # cachea: la próxima vez no pasa por __getattr__
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_FACADE))

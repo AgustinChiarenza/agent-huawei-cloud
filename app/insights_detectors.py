@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import asdict, dataclass
 
 from . import (
     insights_service,  # para resolver _ip_baseline vía facade en runtime (tests monkeypatchean)
@@ -33,19 +32,12 @@ from .insights_service import (
     SG_OPEN_SENSITIVE_PORTS,
     current_budget,
 )
+from .insights_types import Finding
 
 logger = logging.getLogger(__name__)
 
-@dataclass(frozen=True)
-class Finding:
-    kind: str
-    severity: str  # info | warn | critical
-    title: str
-    fingerprint: str
-    data: dict
-
-    def to_dict(self) -> dict:
-        return asdict(self)
+# Finding se movió a insights_types (módulo hoja) para cortar el ciclo con
+# insights_service. Se re-exporta acá porque medio repo lo importa de este módulo.
 
 
 # --- Snapshot ---------------------------------------------------------------
