@@ -46,12 +46,46 @@ MCP_HUAWEI_ACCOUNT_AK = (
     os.getenv("MCP_HUAWEI_ACCOUNT_AK") or os.getenv("TF_VAR_access_key", "")
 ).strip()
 
+# Con la imagen de mcp-bss/ (que parchea `_get_credentials`), el MCP toma las
+# credenciales de headers por request en vez de las suyas de entorno: ahí cada
+# usuario consulta SU cuenta y la restricción de arriba deja de hacer falta.
+# Requiere las dos puntas: esta variable acá y HWC_REQUIRE_PER_REQUEST_CREDS=1
+# en el contenedor (ver mcp-bss/per_request_creds.py).
+MCP_HUAWEI_PER_REQUEST_CREDS = os.getenv("MCP_HUAWEI_PER_REQUEST_CREDS", "0") == "1"
+
+_HWC_AK_HEADER = "X-Huawei-Access-Key"
+_HWC_SK_HEADER = "X-Huawei-Secret-Key"
+_HWC_REGION_HEADER = "X-Huawei-Region"
+
+
+def _hwc_creds_headers() -> dict[str, str]:
+    """Credenciales del usuario del request, para mandárselas al MCP hwc-ops.
+
+    Van sólo a la URL del MCP (un servicio interno de la red de compose). Si no
+    hay creds en el contexto, no mandamos nada: el contenedor decide si corta o
+    cae a las suyas según HWC_REQUIRE_PER_REQUEST_CREDS.
+    """
+    from . import credentials
+    creds = credentials.resolve_creds()
+    if creds is None:
+        return {}
+    return {
+        _HWC_AK_HEADER: creds.access_key,
+        _HWC_SK_HEADER: creds.secret_key,
+        _HWC_REGION_HEADER: creds.region,
+    }
+
 _hwc_ops_denied_logged = False
 
 
 def _hwc_ops_allowed() -> bool:
-    """¿La cuenta del request es la misma que la del contenedor de hwc-ops?"""
+    """¿Podemos consultar el MCP hwc-ops con la cuenta de este request?"""
     global _hwc_ops_denied_logged
+    from . import credentials
+    if MCP_HUAWEI_PER_REQUEST_CREDS:
+        # El MCP usa las creds que le mandamos por header: cada usuario ve la
+        # suya. Sólo hace falta que el request TENGA credenciales.
+        return credentials.resolve_creds() is not None
     if not MCP_HUAWEI_ACCOUNT_AK:
         # Sin saber con qué cuenta corre el MCP no podemos garantizar nada.
         if not _hwc_ops_denied_logged:
@@ -62,7 +96,6 @@ def _hwc_ops_allowed() -> bool:
             )
             _hwc_ops_denied_logged = True
         return False
-    from . import credentials
     creds = credentials.resolve_creds()
     return creds is not None and creds.access_key == MCP_HUAWEI_ACCOUNT_AK
 
@@ -128,6 +161,10 @@ async def _mcp_session(url: str, timeout: float = 30.0):
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
+    # Credenciales por request: sólo al MCP hwc-ops, nunca al de terraform
+    # (que es un registry público y no tiene por qué verlas).
+    if MCP_HUAWEI_PER_REQUEST_CREDS and MCP_HUAWEI_URL and url == MCP_HUAWEI_URL:
+        headers.update(_hwc_creds_headers())
     client = httpx.AsyncClient(timeout=timeout)
 
     init_msg = _jsonrpc("initialize", {

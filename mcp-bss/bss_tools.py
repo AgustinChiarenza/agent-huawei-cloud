@@ -17,6 +17,7 @@ import os
 import datetime as _dt
 from typing import Optional
 
+from .per_request_creds import account_fingerprint
 from .server import mcp, _get_credentials
 
 from huaweicloudsdkcore.auth.credentials import GlobalCredentials
@@ -29,7 +30,8 @@ _BSS_REGION = "ap-southeast-1"
 # --- Cache de records BSS ---
 # La paginación hasta 5000 records tarda ~90s. In-memory para repetir en el
 # mismo proceso (instantáneo) + disco para ciclos cerrados (inmutables) que
-# sobrevive restarts del contenedor.
+# sobrevive restarts del contenedor. Toda key lleva huella de cuenta: ver
+# _cache_key.
 _MEM_CACHE: dict[tuple, list[dict]] = {}
 _DISK_CACHE_DIR = os.environ.get("BSS_CACHE_DIR", "/tmp/bss_cache")
 
@@ -45,7 +47,11 @@ def _is_closed_cycle(cyc: str) -> bool:
 
 
 def _cache_key(cycle: str, cst: Optional[str]) -> tuple:
-    return (cycle, cst or "all")
+    # La huella de cuenta es OBLIGATORIA en la key. Con credenciales por request
+    # el contenedor sirve a varios tenants: sin esa dimensión, el primero que
+    # consulta un ciclo le entrega su factura a todos los demás — y para meses
+    # cerrados queda además escrita en el cache de disco.
+    return (account_fingerprint(), cycle, cst or "all")
 
 
 def _cache_get(cycle: str, cst: Optional[str]) -> list[dict] | None:
@@ -54,7 +60,7 @@ def _cache_get(cycle: str, cst: Optional[str]) -> list[dict] | None:
         return _MEM_CACHE[key]
     if _is_closed_cycle(cycle):
         try:
-            path = os.path.join(_DISK_CACHE_DIR, f"{key[0]}_{key[1]}.json")
+            path = os.path.join(_DISK_CACHE_DIR, f"{key[0]}_{key[1]}_{key[2]}.json")
             if os.path.exists(path):
                 with open(path, "r", encoding="utf-8") as f:
                     recs = json.load(f)
@@ -71,7 +77,7 @@ def _cache_set(cycle: str, cst: Optional[str], recs: list[dict]) -> None:
     if _is_closed_cycle(cycle):
         try:
             os.makedirs(_DISK_CACHE_DIR, exist_ok=True)
-            path = os.path.join(_DISK_CACHE_DIR, f"{key[0]}_{key[1]}.json")
+            path = os.path.join(_DISK_CACHE_DIR, f"{key[0]}_{key[1]}_{key[2]}.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(recs, f, ensure_ascii=False)
         except Exception:

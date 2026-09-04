@@ -40,9 +40,20 @@ services:
   # extendida (mcp-bss/) que suma tools BSS sobre la misma instancia FastMCP.
   # AK/SK desde .env vía interpolación de compose; BSS usa GlobalCredentials.
   hwc-ops-mcp:
+    # `build` además de `image`: la imagen extendida se arma desde mcp-bss/ (antes
+    # había que construirla a mano o `up` fallaba con "image not found").
+    build: ./mcp-bss
     image: hwc-ops-bss:dev
     command: ["-t", "http", "-p", "8080"]
     environment:
+      # Credenciales por request: la app manda las del usuario en headers y el
+      # contenedor las prefiere (ver mcp-bss/per_request_creds.py). Con esto en 1
+      # el contenedor NO cae a las de abajo: si un request llega sin creds, falla
+      # en vez de responder con la cuenta del operador.
+      # Activarlo junto con MCP_HUAWEI_PER_REQUEST_CREDS=1 en la app.
+      HWC_REQUIRE_PER_REQUEST_CREDS: ${HWC_REQUIRE_PER_REQUEST_CREDS:-0}
+      # Cuenta de fallback (modo single-tenant). Con las credenciales por request
+      # activas se pueden borrar: el contenedor deja de guardar secretos.
       HUAWEI_ACCESS_KEY: ${TF_VAR_access_key}
       HUAWEI_SECRET_KEY: ${TF_VAR_secret_key}
     ports:

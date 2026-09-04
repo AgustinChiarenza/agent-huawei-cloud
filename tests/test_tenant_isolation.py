@@ -222,3 +222,76 @@ async def test_call_tool_no_rutea_a_hwc_ops_con_cuenta_ajena(monkeypatch):
     assert res["status"] == "skipped"
     assert "otra cuenta" in res["result"]
     assert called == []
+
+
+# --- 6. credenciales por request al MCP hwc-ops ---------------------------
+
+def test_con_creds_por_request_cada_usuario_puede_consultar(monkeypatch):
+    """Con el modo per-request, el MCP usa las creds que le mandamos: ya no hace
+    falta que la cuenta coincida con la del contenedor."""
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_PER_REQUEST_CREDS", True)
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_ACCOUNT_AK", AK_A)
+
+    _login(AK_B, SK_B)  # cuenta distinta a la del contenedor
+    assert mcp_client._hwc_ops_allowed() is True
+
+    credentials.clear()  # sin creds no hay nada que mandar
+    assert mcp_client._hwc_ops_allowed() is False
+
+
+def test_los_headers_llevan_las_creds_del_usuario(monkeypatch):
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_PER_REQUEST_CREDS", True)
+    _login(AK_B, SK_B)
+    headers = mcp_client._hwc_creds_headers()
+    assert headers["X-Huawei-Access-Key"] == AK_B
+    assert headers["X-Huawei-Secret-Key"] == SK_B
+    assert headers["X-Huawei-Region"]
+
+    credentials.clear()
+    assert mcp_client._hwc_creds_headers() == {}
+
+
+async def test_las_creds_solo_viajan_al_mcp_de_huawei(monkeypatch):
+    """El MCP de terraform es un registry público: no tiene por qué verlas."""
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_PER_REQUEST_CREDS", True)
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_URL", "http://hwc-ops:8080")
+    monkeypatch.setattr(mcp_client, "MCP_TERRAFORM_URL", "http://tf-mcp:8080")
+    _login(AK_A, SK_A)
+
+    vistos: dict[str, dict] = {}
+
+    class _FakeResponse:
+        status_code = 200
+        headers: dict = {}
+
+        def json(self):
+            return {"result": {}}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def post(self, endpoint, json=None, headers=None):
+            vistos[endpoint] = dict(headers or {})
+            return _FakeResponse()
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(mcp_client.httpx, "AsyncClient", _FakeClient)
+
+    await mcp_client._mcp_session("http://hwc-ops:8080")
+    await mcp_client._mcp_session("http://tf-mcp:8080")
+
+    hwc = vistos["http://hwc-ops:8080/mcp"]
+    tf = vistos["http://tf-mcp:8080/mcp"]
+    assert hwc["X-Huawei-Access-Key"] == AK_A
+    assert "X-Huawei-Access-Key" not in tf
+    assert "X-Huawei-Secret-Key" not in tf
+    credentials.clear()
