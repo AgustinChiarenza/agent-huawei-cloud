@@ -7,9 +7,41 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql://agent_huawei_cloud:agent_huawei_cloud@postgres:5432/agent_huawei_cloud
+      - HWC_AUTO_MIGRATE=1
     depends_on:
       postgres:
         condition: service_healthy
+      terraform-mcp:
+        condition: service_started
+    volumes:
+      - bsscache:/app/data/bss_cache
+      # TLS certs reales (opcional). Sin esto, el entrypoint genera self-signed
+      # efímero al arrancar (suficiente para review vía EIP; rotar para prod).
+      # - ./certs/cert.pem:/app/cert.pem:ro
+      # - ./certs/key.pem:/app/key.pem:ro
+    restart: unless-stopped
+
+  # MCP de Terraform (registry lookups: módulos/providers/versiones).
+  # Streamable HTTP en /mcp. Bind 0.0.0.0 para que lo reachen otros containers
+  # por service name y el host por 8088 (8080 del host está tomado).
+  terraform-mcp:
+    image: swr.la-south-2.myhuaweicloud.com/imagenes-varias/terraform-mcp-server:dev
+    command: ["streamable-http", "--transport-host", "0.0.0.0", "--transport-port", "8080"]
+    ports:
+      - "8088:8080"
+    restart: unless-stopped
+
+  # MCP de Huawei Cloud Ops (ECS/VPC/OBS...) + BSS (billing/cost). Imagen local
+  # extendida (mcp-bss/) que suma tools BSS sobre la misma instancia FastMCP.
+  # AK/SK desde .env vía interpolación de compose; BSS usa GlobalCredentials.
+  hwc-ops-mcp:
+    image: hwc-ops-bss:dev
+    command: ["-t", "http", "-p", "8080"]
+    environment:
+      HUAWEI_ACCESS_KEY: ${TF_VAR_access_key}
+      HUAWEI_SECRET_KEY: ${TF_VAR_secret_key}
+    ports:
+      - "8888:8080"
     restart: unless-stopped
 
   postgres:
@@ -29,3 +61,4 @@ services:
 
 volumes:
   pgdata:
+  bsscache:
