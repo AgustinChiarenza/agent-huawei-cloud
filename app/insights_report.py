@@ -34,6 +34,10 @@ from .insights_detectors import (
 from .insights_service import (
     CPU_IDLE_PCT,
     CPU_SPIKE_PCT,
+    # Se usa en el prompt y en la narrativa de fallback, pero no estaba
+    # importada: el daily report explotaba con NameError justo cuando había IPs
+    # de origen nuevas en CTS — es decir, cuando había algo que reportar.
+    CTS_BASELINE_DAYS,
     LLM_TIMEOUT_SEC,
     current_budget,
 )
