@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -79,6 +80,49 @@ def clean_work_dir(conversation_id: int) -> None:
     if d.exists():
         shutil.rmtree(d, ignore_errors=True)
         logger.info("Cleaned TF work dir: %s", d)
+
+
+# Cache compartido de providers. Sin esto, CADA conversación se baja su propia
+# copia del provider de huaweicloud (cientos de MB) dentro de su .terraform/.
+PLUGIN_CACHE_DIR = Path(os.getenv("TF_PLUGIN_CACHE_DIR", str(TF_WORK_DIR / ".plugin-cache")))
+
+# Días que sobrevive un work dir sin tocarse. Nadie llamaba a clean_work_dir(),
+# así que los work dirs se acumulaban para siempre: mientras TF_WORK_DIR apuntaba
+# a /tmp el restart del contenedor los limpiaba de casualidad, pero apuntando a un
+# volumen persistente (que es lo que hay que hacer para no perder el state) el
+# disco se llena y se lleva puesto también a Postgres.
+WORKDIR_TTL_DAYS = int(os.getenv("TF_WORKDIR_TTL_DAYS", "7"))
+
+
+def prune_work_dirs(ttl_days: int | None = None) -> list[str]:
+    """Borra work dirs sin actividad en `ttl_days`. Devuelve los borrados.
+
+    Sólo toca directorios cuyo nombre es un id de conversación (numérico, con el
+    `-` de los ids sintéticos): el cache de plugins y cualquier otra cosa que
+    viva ahí quedan intactos.
+    """
+    ttl = WORKDIR_TTL_DAYS if ttl_days is None else ttl_days
+    if ttl <= 0 or not TF_WORK_DIR.exists():
+        return []
+    cutoff = time.time() - ttl * 86400
+    borrados: list[str] = []
+    for d in TF_WORK_DIR.iterdir():
+        if not d.is_dir():
+            continue
+        nombre = d.name
+        if not (nombre.lstrip("-").isdigit()):
+            continue  # .plugin-cache y demás: no son conversaciones
+        try:
+            # mtime del propio dir: se toca al escribir archivos o correr terraform.
+            if max((f.stat().st_mtime for f in d.rglob("*")), default=d.stat().st_mtime) >= cutoff:
+                continue
+            shutil.rmtree(d, ignore_errors=True)
+            borrados.append(nombre)
+        except OSError as e:
+            logger.warning("prune_work_dirs: no se pudo revisar %s: %s", d, e)
+    if borrados:
+        logger.info("prune_work_dirs: %d work dirs viejos borrados (ttl=%dd)", len(borrados), ttl)
+    return borrados
 
 
 def _safe_filename(filename: str) -> str | None:
@@ -256,6 +300,13 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
     # las creds request-scoped del usuario. Así nunca
     # escribimos AK/SK en os.environ del padre: viven solo en el subprocess.
     env = dict(os.environ)
+    # Cache compartido de providers entre conversaciones: sin esto cada init se
+    # baja de nuevo el provider entero y lo deja dentro del work dir.
+    try:
+        PLUGIN_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        env["TF_PLUGIN_CACHE_DIR"] = str(PLUGIN_CACHE_DIR)
+    except OSError as e:
+        logger.warning("No se pudo preparar TF_PLUGIN_CACHE_DIR (%s): %s", PLUGIN_CACHE_DIR, e)
     creds = credentials.resolve_creds()
     if creds is not None:
         env["TF_VAR_access_key"] = creds.access_key

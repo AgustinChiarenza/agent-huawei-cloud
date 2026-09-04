@@ -125,6 +125,22 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialized and agents seeded")
     finally:
         db.close()
+    # Janitor de work dirs de Terraform: cada `terraform init` deja el provider
+    # descargado en el work dir de su conversación y nadie los borraba. En /tmp
+    # el restart los limpiaba de casualidad; sobre un volumen persistente
+    # (necesario para no perder el state) se acumulan hasta llenar el disco.
+    async def _janitor_work_dirs():
+        import asyncio as _a
+        while True:
+            try:
+                await _a.to_thread(terraform_executor.prune_work_dirs)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("janitor de work dirs falló: %s", e)
+            await _a.sleep(24 * 3600)
+
+    import asyncio as _asyncio
+    _janitor_task = _asyncio.create_task(_janitor_work_dirs())
+
     # Arranca el loop proactivo del agente IA (detectores + daily report).
     metrics.init_sentry()
     await insights_service.start_proactive_loop()
@@ -144,6 +160,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.warning("tf_backend: check de backend skip: %s", e)
     yield
+    _janitor_task.cancel()
     await insights_service.stop_proactive_loop()
 
 
