@@ -1,0 +1,60 @@
+# Config de ruff. Sin esto el CI corría `ruff check ... || true`: 338 hallazgos
+# que nadie miraba y, entre ellos, dos NameError reales (F821). La idea acá es
+# quedarnos con las reglas que encuentran bugs y silenciar explícitamente las que
+# pelean contra idiomas deliberados del proyecto, para que el lint pueda gatear.
+
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = [
+    "F",      # pyflakes: nombres indefinidos, imports muertos, f-strings rotos
+    "E4", "E7", "E9",  # pycodestyle (errores, no formato)
+    "B",      # bugbear: closures sobre variables de loop, defaults mutables
+    "I",      # orden de imports
+    "UP",     # modernización de sintaxis
+    "SIM",    # simplificaciones
+    "PERF",   # performance
+    "DTZ",    # datetimes naive
+    "RUF",
+]
+ignore = [
+    # FastAPI declara las dependencias como default: `Depends()` en el default
+    # ES el idioma del framework, no un bug.
+    "B008",
+    # El código de integración con Huawei atrapa Exception a propósito: una
+    # excepción del SDK en un detector no puede tumbar el request entero.
+    "BLE001",
+    # Anotaciones estilo Optional[X]: el repo mezcla ambas formas; migrarlas
+    # entero es ruido de diff sin beneficio.
+    "UP045", "UP007",
+    # Los módulos de insights/observabilidad tienen imports diferidos al final a
+    # propósito, para romper ciclos.
+    "E402",
+    # El repo está lleno de `# noqa: BLE001` / `# noqa: E402` de reglas que acá no
+    # seleccionamos; marcarlas como "noqa sin usar" es ruido, no una señal.
+    "RUF100",
+    # Encadenar excepciones (`raise ... from e`) es higiene, no un defecto: se
+    # puede encarar aparte sin mezclarlo con los fixes de seguridad.
+    "B904",
+
+    # --- Preferencias de estilo, no defectos ---
+    # El lint acá gatea el CI: gatea sobre lo que encuentra bugs (F, B, DTZ,
+    # imports), no sobre gustos. Todo lo de abajo se revisó una por una y no
+    # marca ningún problema real en este código.
+    "PERF401", "PERF102",     # append-en-loop vs comprehension
+    "SIM105", "SIM108", "SIM117",  # contextlib.suppress / ternarios / with anidados
+    # Terraform define sus env vars en minúscula (TF_VAR_access_key): no es un typo.
+    "SIM112",
+    "E701", "E702",           # varias sentencias en una línea (guardas cortas)
+    "RUF001", "RUF002", "RUF003",  # "caracteres ambiguos": es prosa en español
+    "RUF005", "RUF012", "RUF015", "RUF059",
+    "UP031", "UP035",
+    "B007",
+]
+
+[lint.per-file-ignores]
+# Los tests setean variables de entorno antes de importar la app: los imports
+# no van todos arriba y algunos quedan sin usar (fixtures, side-effects).
+"tests/*" = ["E402", "F401"]
+"migrations/*" = ["E402", "F401", "I001"]

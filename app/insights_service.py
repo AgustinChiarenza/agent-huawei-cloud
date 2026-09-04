@@ -19,16 +19,16 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from .database import SessionLocal
-from .models import Insight, DailyReport, AppSetting
 # maas_client se re-exporta para que los tests puedan monkeypatchear
 # `ins.maas_client.chat_completion` (craft_insight vive en insights_report
 # pero usa el mismo objeto módulo).
 from . import maas_client  # noqa: E402,F401
+from .database import SessionLocal
+from .models import AppSetting, DailyReport, Insight
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +157,7 @@ def list_insights(
         if user_id is not None:
             q = q.filter(Insight.user_id == user_id)
         if since_ts:
-            since_dt = datetime.fromtimestamp(since_ts, tz=timezone.utc)
+            since_dt = datetime.fromtimestamp(since_ts, tz=UTC)
             q = q.filter(Insight.created_at >= since_dt)
         if only_unread:
             q = q.filter(Insight.acknowledged == False)  # noqa: E712
@@ -223,7 +223,7 @@ def distinct_kinds(user_id: int | None = None) -> list[str]:
 
 
 def get_report(date: str | None = None, user_id: int | None = None) -> dict | None:
-    date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    date = date or datetime.now(UTC).strftime("%Y-%m-%d")
     with SessionLocal() as db:
         q = db.query(DailyReport).filter(DailyReport.date == date)
         if user_id is not None:
@@ -259,8 +259,8 @@ def _insight_to_dict(r: Insight) -> dict:
 
 def _recent_fingerprints(db: Session, user_id: int | None = None) -> set[str]:
     """Fingerprints con insight en la ventana de dedup (para no re-alertar)."""
-    cutoff = datetime.now(timezone.utc).timestamp() - DEDUP_WINDOW_H * 3600
-    since_dt = datetime.fromtimestamp(cutoff, tz=timezone.utc)
+    cutoff = datetime.now(UTC).timestamp() - DEDUP_WINDOW_H * 3600
+    since_dt = datetime.fromtimestamp(cutoff, tz=UTC)
     q = db.query(Insight.fingerprint).filter(Insight.created_at >= since_dt)
     if user_id is not None:
         q = q.filter(Insight.user_id == user_id)
@@ -289,37 +289,37 @@ def _persist_finding(db: Session, f: Finding, body: str, user_id: int | None = N
 # Detectores, reporte/ask y loop se extrajeron a sus módulos por tamaño.
 # Se re-exportan acá para preservar la API pública (insights_service.X).
 from .insights_detectors import (  # noqa: E402,F401
-    gather_snapshot,
-    run_detectors,
     _ip_baseline,
-    det_idle_running,
-    det_cpu_spike,
-    det_stopped_billable,
-    det_cost_projection,
+    det_cce_cpu_high,
     det_cost_anomaly,
-    det_sg_open,
-    det_elb_5xx_spike,
+    det_cost_projection,
+    det_cpu_spike,
+    det_cts_disabled,
     det_cts_security,
     det_disk_full,
-    det_rds_cpu_high,
-    det_cce_cpu_high,
-    det_evs_unused,
+    det_elb_5xx_spike,
     det_elb_no_backends,
-    det_cts_disabled,
+    det_evs_unused,
     det_iam_disabled,
+    det_idle_running,
+    det_rds_cpu_high,
+    det_sg_open,
+    det_stopped_billable,
+    gather_snapshot,
+    run_detectors,
+)
+from .insights_loop import (  # noqa: E402,F401
+    loop_status,
+    start_proactive_loop,
+    stop_proactive_loop,
 )
 from .insights_report import (  # noqa: E402,F401
-    craft_insight,
-    generate_daily_report,
-    build_report_struct,
-    build_cost_trend,
     _build_narrative_prompt,
     _fallback_narrative,
     ask,
     ask_stream,
-)
-from .insights_loop import (  # noqa: E402,F401
-    start_proactive_loop,
-    stop_proactive_loop,
-    loop_status,
+    build_cost_trend,
+    build_report_struct,
+    craft_insight,
+    generate_daily_report,
 )

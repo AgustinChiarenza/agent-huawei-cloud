@@ -10,9 +10,9 @@ empieza con `redis://` (futuro); por ahora memory.
 
 No es un limit exacto al milisegundo (suficiente para anti-abuso de login/chat/tf).
 """
+import logging
 import os
 import time
-import logging
 from collections import defaultdict
 from threading import Lock
 

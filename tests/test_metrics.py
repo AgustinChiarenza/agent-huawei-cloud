@@ -35,7 +35,7 @@ def test_sentry_no_op_without_dsn(monkeypatch):
 
 def test_findings_counter_increments():
     """Al persistir un finding, insights_findings_total{kind,severity} sube."""
-    from app.database import engine, Base, SessionLocal
+    from app.database import Base, SessionLocal, engine
     Base.metadata.create_all(bind=engine)
     before = metrics.render_metrics().decode()
     # Contamos ocurrencias de insights_findings_total antes/después.

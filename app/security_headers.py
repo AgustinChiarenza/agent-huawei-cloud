@@ -12,9 +12,9 @@ El CSP usa `script-src 'self' 'nonce-<n>'` + `style-src 'self' 'unsafe-inline'`
 (hay estilos inline en el front). Si rompe algo, pasar a Report-Only vía env
 `CSP_REPORT_ONLY=1`.
 """
+import logging
 import os
 import secrets
-import logging
 
 logger = logging.getLogger(__name__)
 

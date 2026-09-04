@@ -9,9 +9,10 @@ This client uses httpx directly to keep dependencies minimal.
 For production, consider using the openai SDK with a custom base_url.
 """
 
-import os
 import json
 import logging
+import os
+
 import httpx
 
 logger = logging.getLogger(__name__)

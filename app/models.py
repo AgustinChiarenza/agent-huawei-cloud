@@ -1,12 +1,14 @@
-from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Float, Boolean, Text, DateTime, ForeignKey, UniqueConstraint
+from datetime import UTC, datetime
+
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
+
 from .database import Base
 
 
 def _utcnow() -> datetime:
     """UTC now timezone-aware (datetime.utcnow está deprecado)."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class User(Base):

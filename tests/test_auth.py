@@ -23,10 +23,10 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
-from app.database import engine, Base, SessionLocal
-from app.models import User
 from app.auth import hash_password
+from app.database import Base, SessionLocal, engine
+from app.main import app
+from app.models import User
 
 
 @pytest.fixture(autouse=True)
@@ -231,8 +231,8 @@ def test_csp_nonce_in_html(client):
 
 
 def test_conversation_isolation(client):
-    from app.models import Conversation, Agent
     from app.database import SessionLocal
+    from app.models import Agent, Conversation
     a = _register(client, "a@example.com").json()["access_token"]
     b = _register(client, "b@example.com").json()["access_token"]
     # Crear una conversación perteneciente a A (vía DB, simulando un chat previo).

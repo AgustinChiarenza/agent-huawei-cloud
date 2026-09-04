@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from huaweicloudsdkcore.auth.credentials import BasicCredentials
-from huaweicloudsdkcore.region.region import Region
 from huaweicloudsdkcore.exceptions.exceptions import SdkError
+from huaweicloudsdkcore.region.region import Region
 
 from . import credentials
 
@@ -205,9 +205,9 @@ def bss_client() -> Any:
     """Cliente de BSS Intl (billing) — servicio global, usa GlobalCredentials.
     Requiere huaweicloudsdkbssintl instalado. Lanza ObsError si falta o no hay creds."""
     try:
-        from huaweicloudsdkcore.auth.credentials import GlobalCredentials
         from huaweicloudsdkbssintl.v2 import BssintlClient
         from huaweicloudsdkbssintl.v2.region.bssintl_region import BssintlRegion
+        from huaweicloudsdkcore.auth.credentials import GlobalCredentials
     except ImportError as e:
         raise ObsError(f"SDK de BSS no instalado: {e}")
     creds = require_creds()

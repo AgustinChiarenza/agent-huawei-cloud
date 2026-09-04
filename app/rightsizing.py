@@ -15,8 +15,7 @@ import os
 import re
 from typing import Any
 
-from . import ecs_pricing
-from . import observability_service
+from . import ecs_pricing, observability_service
 
 logger = logging.getLogger(__name__)
 

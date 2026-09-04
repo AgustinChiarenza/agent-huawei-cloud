@@ -20,12 +20,13 @@ Routing por intención (ver `_is_live_ops_query` / `_is_registry_query`):
 Transporte: Streamable HTTP (JSON-RPC 2.0 sobre POST a /mcp).
 """
 
+import asyncio
+import json
+import logging
 import os
 import re
-import json
-import asyncio
-import logging
 import uuid
+
 import httpx
 
 logger = logging.getLogger(__name__)

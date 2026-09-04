@@ -5,15 +5,13 @@ Each conversation gets its own working directory under TF_WORK_DIR/<conversation
 Supports: init, validate, plan, apply, destroy.
 """
 
+import asyncio
+import logging
 import os
 import re
-import json
-import logging
-import asyncio
 import shutil
-from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -729,7 +727,7 @@ async def _terminate(proc, grace: float = TF_TERM_GRACE_SEC) -> None:
         await asyncio.wait_for(proc.wait(), timeout=grace)
         logger.info("terraform: proceso terminado con SIGTERM tras el timeout")
         return
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("terraform: no respondió al SIGTERM en %ss → SIGKILL", grace)
     try:
         proc.kill()
@@ -756,9 +754,7 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
     # Command-specific defaults
     if command == "plan":
         args.extend(["-input=false", "-no-color"])
-    elif command == "apply":
-        args.extend(["-input=false", "-no-color", "-auto-approve"])
-    elif command == "destroy":
+    elif command == "apply" or command == "destroy":
         args.extend(["-input=false", "-no-color", "-auto-approve"])
     elif command == "validate":
         args.append("-no-color")
@@ -833,7 +829,7 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
         )
         return result
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.error("terraform %s timed out after %ds", command, timeout)
         await _terminate(proc)
         return TFResult(

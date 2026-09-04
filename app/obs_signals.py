@@ -11,20 +11,18 @@ from __future__ import annotations
 import logging
 import time
 
-from . import credentials
-from . import obs_client
+from . import credentials, obs_client
 from .obs_client import ObsError, require_creds
 from .observability_service import (
-    _safe,
-    list_resources,
-    get_metric,
-    _is_closed_cycle,
+    _TYPE_DIM_KEY,
     # `health_signals._pull` las usaba sin importarlas: cada worker moría con
     # NameError, el error se tragaba en el `except` a nivel debug y la función
     # devolvía [] siempre. Los detectores de disco lleno / CPU alta nunca vieron
     # una sola señal.
     _TYPE_NAMESPACE,
-    _TYPE_DIM_KEY,
+    _safe,
+    get_metric,
+    list_resources,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,7 +37,7 @@ def list_security_groups(limit: int = 500) -> list[dict]:
     marker = None
     for _ in range(50):  # tope de seguridad
         req = ListSecurityGroupsRequest(limit=min(100, limit - len(out)), marker=marker)
-        resp = _safe(lambda: obs_client.client("vpc").list_security_groups(req))
+        resp = _safe(lambda req=req: obs_client.client("vpc").list_security_groups(req))
         if resp is None:
             break
         for sg in getattr(resp, "security_groups", None) or []:
@@ -125,7 +123,7 @@ def cts_recent_events(window_min: int = 60, limit: int = 200) -> dict:
             trace_type="system", _from=frm, to=now_ms,
             limit=min(200, limit - len(events)), next=next_marker,
         )
-        resp = _safe(lambda: obs_client.client("cts").list_traces(req))
+        resp = _safe(lambda req=req: obs_client.client("cts").list_traces(req))
         if resp is None:
             break
         for t in getattr(resp, "traces", None) or []:
@@ -163,7 +161,6 @@ def health_signals(window_min: int = 15, max_per_type: int = 20) -> list[dict]:
         resources = list_resources()
     except ObsError:
         return []
-    now_ms = int(time.time() * 1000)
 
     def _pull(rtype: str, r: dict, metrics: list[tuple[str, str]]) -> dict | None:
         namespace = _TYPE_NAMESPACE.get(rtype)
@@ -236,7 +233,7 @@ def evs_unused_volumes() -> list[dict]:
 def elb_without_backends() -> list[dict]:
     """Load balancers sin pools/members (IP pública asignada pero sin backends
     → tráfico cae al vacío, costo ocioso, posible misconfig)."""
-    from huaweicloudsdkelb.v3 import ListPoolsRequest, ListLoadBalancersRequest
+    from huaweicloudsdkelb.v3 import ListLoadBalancersRequest, ListPoolsRequest
     cli = obs_client.client("elb")
     try:
         pools_resp = _safe(lambda: cli.list_pools(ListPoolsRequest()))

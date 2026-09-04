@@ -15,11 +15,12 @@ if _TEST_DB.exists():
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
 
 import pytest
-from app.database import engine, Base, SessionLocal
-from app.models import User
-from app.auth import hash_password
+
 from app import credential_store
+from app.auth import hash_password
 from app.credentials import Credentials
+from app.database import Base, SessionLocal, engine
+from app.models import User
 
 
 @pytest.fixture(autouse=True)

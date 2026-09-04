@@ -8,25 +8,20 @@ Síncrono (el SDK lo es); los endpoints de FastAPI lo envuelven en executor.
 """
 from __future__ import annotations
 
-import json
-import logging
-import os
-import time
 import datetime as _dt  # noqa: E402
+import logging
+import time
 from typing import Any
 
-from . import credentials
-from . import obs_client
-from . import ecs_pricing
-from .obs_client import ObsError, require_creds
+from . import credentials, ecs_pricing, obs_client
+from .obs_client import ObsError
 from .observability_service import (
-    translate_region,
     _bss_disk_get,
     _bss_disk_set,
     _is_closed_cycle,
-    _series_avg,
     get_metric,
     list_resources,
+    translate_region,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,18 +29,17 @@ logger = logging.getLogger(__name__)
 
 # --- Billing ECS (FinOps por instancia, desde catálogo de precios) -----------
 
-import datetime as _dt  # noqa: E402
 
 
 def _parse_cycle(cycle: str | None) -> _dt.datetime:
     """Valida y devuelve el primer día (UTC) de un ciclo YYYY-MM.
     None o vacío → mes corriente. Lanza ValueError si el formato es inválido."""
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     if not cycle:
-        return _dt.datetime(now.year, now.month, 1, tzinfo=_dt.timezone.utc)
+        return _dt.datetime(now.year, now.month, 1, tzinfo=_dt.UTC)
     try:
         y, m = (int(x) for x in cycle.split("-"))
-        return _dt.datetime(y, m, 1, tzinfo=_dt.timezone.utc)
+        return _dt.datetime(y, m, 1, tzinfo=_dt.UTC)
     except (ValueError, AttributeError) as e:
         raise ValueError(f"Ciclo inválido '{cycle}' (esperado YYYY-MM)") from e
 
@@ -55,7 +49,7 @@ def _cycle_bounds_ms(cycle: str | None = None) -> tuple[int, int, bool]:
     Para el mes corriente, fin = ahora (mes abierto). Para meses pasados,
     fin = último instante del mes (mes cerrado)."""
     start = _parse_cycle(cycle)
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     is_current = (start.year == now.year and start.month == now.month)
     if is_current:
         end = now
@@ -63,7 +57,7 @@ def _cycle_bounds_ms(cycle: str | None = None) -> tuple[int, int, bool]:
         import calendar as _cal
         last_day = _cal.monthrange(start.year, start.month)[1]
         end = _dt.datetime(start.year, start.month, last_day, 23, 59, 59,
-                           tzinfo=_dt.timezone.utc)
+                           tzinfo=_dt.UTC)
     return int(start.timestamp() * 1000), int(end.timestamp() * 1000), is_current
 
 
@@ -103,9 +97,9 @@ def _parse_created(created: str | None) -> _dt.datetime | None:
         return None
     for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%S%z"):
         try:
-            d = _dt.datetime.strptime(created, fmt)
+            d = _dt.datetime.strptime(created, fmt)  # noqa: DTZ007 — el tz se completa abajo
             if d.tzinfo is None:
-                d = d.replace(tzinfo=_dt.timezone.utc)
+                d = d.replace(tzinfo=_dt.UTC)
             return d
         except ValueError:
             continue
@@ -126,7 +120,6 @@ def ecs_billing(instance: dict, cycle: str | None = None) -> dict:
     prices = ecs_pricing.lookup_price(region, flavor)
 
     start = _parse_cycle(cycle)
-    now = _dt.datetime.now(_dt.timezone.utc)
     frm_ms, to_ms, is_current = _cycle_bounds_ms(cycle)
     hours_elapsed = round((to_ms - frm_ms) / 3600000.0, 2)
     hours_total = _hours_in_month(start)
@@ -217,7 +210,7 @@ def _lifetime_cost(iid: str | None, created: str | None, unit_price: float) -> f
     created_dt = _parse_created(created)
     if not created_dt or not iid or not unit_price:
         return None
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     from_ms = int(created_dt.timestamp() * 1000)
     to_ms = int(now.timestamp() * 1000)
     if (to_ms - from_ms) > 30 * 24 * 3600 * 1000:
@@ -244,7 +237,7 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
     """Mapa {resource_id: {usage_sec, amount, unit_price, name}} desde BSS Intl
     para el ciclo (mes YYYY-MM). None si BSS no disponible (sin SDK/permiso).
     Cacheado 5 min por (cuenta, ciclo). usage_measure_id=6 → segundos."""
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     cycle = cycle or now.strftime("%Y-%m")
     acct = _acct()
     mem_key = (acct, cycle)
@@ -417,7 +410,7 @@ def _recent_cycles(months: int) -> list[str]:
     """Últimos `months` ciclos YYYY-MM incluyendo el corriente, del más viejo al
     más nuevo. `months` se acota a [1, 24] por seguridad."""
     months = max(1, min(int(months or 6), 24))
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     out: list[str] = []
     for i in range(months - 1, -1, -1):
         y, m = now.year, now.month - i

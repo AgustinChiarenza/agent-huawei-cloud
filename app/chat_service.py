@@ -8,16 +8,18 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from sqlalchemy.orm import Session
+
+from . import maas_client, mcp_client, terraform_executor, tracing
 from .models import Agent, Conversation, Message, ToolLog
 from .schemas import (
-    ChatRequest, ChatResponse, TFCommandResult, TFSelfHealResult,
+    ChatRequest,
+    ChatResponse,
+    TFCommandResult,
+    TFSelfHealResult,
 )
-from . import maas_client
-from . import mcp_client
-from . import terraform_executor
-from . import tracing
 from .seed import TERRAFORM_AGENT_NAME, is_copilot_agent
 
 logger = logging.getLogger(__name__)
@@ -209,7 +211,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     # --- Save assistant message ---
     assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
     db.add(assistant_msg)
-    conv.updated_at = datetime.now(timezone.utc)
+    conv.updated_at = datetime.now(UTC)
     db.commit()
 
     return ChatResponse(

@@ -28,8 +28,11 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      # Sin `|| true`: el lint ahora gatea. La config vive en ruff.toml y sólo
+      # selecciona reglas que encuentran defectos (así aparecieron dos NameError
+      # que estaban en main).
       - name: Lint (ruff)
-        run: ruff check app tests migrations || true
+        run: ruff check app tests migrations
 
       - name: Test (pytest)
         run: pytest -q

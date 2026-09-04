@@ -14,8 +14,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from . import ecs_pricing
-from . import terraform_executor
+from . import ecs_pricing, terraform_executor
 
 logger = logging.getLogger(__name__)
 

@@ -10,14 +10,14 @@ una está `is_active` por usuario — la que se usa por defecto. Los endpoints p
 overridear por request con header `X-Credential-Id` (ver main._cloud_creds_mw).
 """
 
-import os
 import logging
+import os
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
+from .credentials import DEFAULT_REGION, Credentials, _mask
 from .models import HuaweiCredential
-from .credentials import Credentials, _mask, DEFAULT_REGION
 
 logger = logging.getLogger(__name__)
 

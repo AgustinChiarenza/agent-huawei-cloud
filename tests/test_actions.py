@@ -15,9 +15,10 @@ if _TEST_DB.exists():
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
 
 import pytest
-from app.database import engine, Base, SessionLocal
-from app.models import ProposedAction
+
 from app import actions
+from app.database import Base, SessionLocal, engine
+from app.models import ProposedAction
 
 
 @pytest.fixture(autouse=True)

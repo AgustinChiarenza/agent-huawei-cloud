@@ -18,8 +18,8 @@ usuario terminaba consultando (y facturando contra) la cuenta de quien deployó.
 de Terraform recibe un `env` explícito por request (ver `terraform_executor`).
 """
 
-import os
 import logging
+import os
 from contextvars import ContextVar
 from dataclasses import dataclass
 

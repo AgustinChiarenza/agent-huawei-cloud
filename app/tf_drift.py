@@ -158,13 +158,13 @@ def _attr_diffs(state_attrs: dict, live_attrs: dict, keys: list[str]) -> list[di
     """Compara attrs clave entre state y live. Devuelve lista de diffs."""
     diffs = []
     for k in keys:
-        s = state_attrs.get(k)
-        l = live_attrs.get(k)
+        state_val = state_attrs.get(k)
+        live_val = live_attrs.get(k)
         # Normalizar a string para comparación robusta (None vs "" vs ausente).
-        s_norm = _norm(s)
-        l_norm = _norm(l)
+        s_norm = _norm(state_val)
+        l_norm = _norm(live_val)
         if s_norm != l_norm:
-            diffs.append({"attr": k, "state": s, "live": l})
+            diffs.append({"attr": k, "state": state_val, "live": live_val})
     return diffs
 
 

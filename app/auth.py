@@ -10,9 +10,9 @@ El secreto viene de `JWT_SECRET` (env). Si no está, la app falla al arrancar
 (no hay default inseguro). Expiración configurable vía `JWT_EXPIRES_MIN`.
 """
 
-import os
 import logging
-from datetime import datetime, timedelta, timezone
+import os
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -20,7 +20,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from .database import get_db, SessionLocal
+from .database import SessionLocal, get_db
 from .models import User
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ def create_access_token(user_id: int, expires_min: int | None = None) -> str:
     """Firma un JWT con sub=user_id y exp. HS256 con JWT_SECRET."""
     _ensure_secret()
     exp_delta = timedelta(minutes=expires_min or JWT_EXPIRES_MIN)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
         "iat": int(now.timestamp()),

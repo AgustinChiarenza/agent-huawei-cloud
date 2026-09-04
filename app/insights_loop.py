@@ -10,30 +10,27 @@ persistencia viven en sus módulos; este módulo orquesta.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from datetime import datetime
 
-from . import credentials
-from . import metrics
+from . import credentials, metrics
 from .database import SessionLocal
 from .insights_detectors import Finding, gather_snapshot, run_detectors
 from .insights_report import craft_insight, generate_daily_report
 from .insights_service import (
-    INSIGHTS_ENABLED,
-    TICK_SEC,
-    DAILY_HOUR,
-    LLM_TIMEOUT_SEC,
-    DEDUP_WINDOW_H,
-    MAX_BACKOFF_SEC,
     BACKOFF_BASE,
-    current_budget,
-    get_report,
-    _recent_fingerprints,
+    DAILY_HOUR,
+    INSIGHTS_ENABLED,
+    LLM_TIMEOUT_SEC,
+    MAX_BACKOFF_SEC,
+    TICK_SEC,
+    _load_last_tick,
     _persist_finding,
     _persist_last_tick,
-    _load_last_tick,
+    _recent_fingerprints,
+    current_budget,
+    get_report,
 )
 
 logger = logging.getLogger(__name__)
@@ -144,7 +141,7 @@ async def _tick_for_user(user_id: int) -> None:
                 for f in fresh:
                     try:
                         body = await asyncio.wait_for(craft_insight(f), timeout=LLM_TIMEOUT_SEC)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         body = f.title
                         logger.warning("insights: craft_insight timeout para %s", f.fingerprint)
                     except Exception as e:  # noqa: BLE001
@@ -170,7 +167,7 @@ def _detect_sync() -> tuple[dict, list[Finding]]:
 
 async def _maybe_daily_report(user_id: int) -> None:
     """Genera el daily report si es la hora y no existe todavía para este user."""
-    now = datetime.now()
+    now = datetime.now()  # noqa: DTZ005 — DAILY_HOUR es hora local del server, no UTC
     if now.hour != DAILY_HOUR:
         return
     today = now.strftime("%Y-%m-%d")
@@ -179,7 +176,7 @@ async def _maybe_daily_report(user_id: int) -> None:
     logger.info("insights[user=%d]: generando daily report %s", user_id, today)
     try:
         await asyncio.wait_for(generate_daily_report(user_id), timeout=LLM_TIMEOUT_SEC * 3)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("insights: daily report timeout")
     except Exception as e:  # noqa: BLE001
         logger.warning("insights: daily report falló: %s", e)

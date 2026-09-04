@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import insights_service as ins
-from app.models import Insight, DailyReport
+from app.models import DailyReport, Insight
 
 
 # --- Snapshots de fixture --------------------------------------------------
@@ -328,7 +328,7 @@ def test_health_struct_in_report():
 def test_persist_and_dedup(tmp_path, monkeypatch):
     """_persist_finding + _recent_fingerprints: tras persistir, el fingerprint
     queda en la ventana de dedup."""
-    from app.database import engine, Base, SessionLocal
+    from app.database import Base, SessionLocal, engine
     Base.metadata.create_all(bind=engine)
     f = ins.Finding("idle", "info", "web-1 ociosa", "idle:i-1", {"id": "i-1"})
     with SessionLocal() as db:
@@ -339,7 +339,7 @@ def test_persist_and_dedup(tmp_path, monkeypatch):
 
 # --- Budget dinámico (DB override > env) + filtros + ack-all ---------------
 def _init_db():
-    from app.database import engine, Base
+    from app.database import Base, engine
     Base.metadata.create_all(bind=engine)
 
 

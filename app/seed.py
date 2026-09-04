@@ -6,9 +6,11 @@ etc.) que exista en la DB de una versión anterior se deshabilita/elimina para
 que el front sólo muestre el copilot.
 """
 
-import os
 import logging
+import os
+
 from sqlalchemy.orm import Session
+
 from .models import Agent, Conversation, Message, ToolLog
 
 logger = logging.getLogger(__name__)

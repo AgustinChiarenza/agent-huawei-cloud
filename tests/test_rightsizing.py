@@ -11,7 +11,8 @@ os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC
 os.environ.setdefault("INSIGHTS_ENABLED", "0")
 
 import pytest
-from app import rightsizing, ecs_pricing
+
+from app import ecs_pricing, rightsizing
 
 
 @pytest.fixture

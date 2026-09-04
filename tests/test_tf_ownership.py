@@ -24,9 +24,9 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
 import pytest
 from fastapi.testclient import TestClient
 
+from app.database import Base, SessionLocal, engine
 from app.main import app
-from app.database import engine, Base, SessionLocal
-from app.models import Conversation, Agent
+from app.models import Agent, Conversation
 
 
 @pytest.fixture(autouse=True)

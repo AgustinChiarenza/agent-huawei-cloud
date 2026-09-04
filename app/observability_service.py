@@ -13,14 +13,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import obs_client
-from . import ecs_pricing
+from . import ecs_pricing, obs_client
 from .obs_client import ObsError, require_creds
 
 logger = logging.getLogger(__name__)
@@ -477,7 +475,7 @@ def list_all_resources(
             limit=min(200, limit - len(out)),
             marker=marker,
         )
-        resp = _safe(lambda: obs_client.client("rms").list_all_resources(req))
+        resp = _safe(lambda req=req: obs_client.client("rms").list_all_resources(req))
         if resp is None:
             break
         for r in getattr(resp, "resources", None) or []:
@@ -513,7 +511,7 @@ def list_all_tags() -> list[dict]:
     marker = None
     for _ in range(50):  # tope de seguridad
         req = ListAllTagsRequest(marker=marker, limit=200)
-        resp = _safe(lambda: obs_client.client("rms").list_all_tags(req))
+        resp = _safe(lambda req=req: obs_client.client("rms").list_all_tags(req))
         if resp is None:
             break
         for t in getattr(resp, "tags", None) or []:
@@ -590,7 +588,7 @@ def _discover_metrics(namespace: str, dim_key: str, dim_value: str) -> list[str]
             start=start,
             limit=100,
         )
-        resp = _safe(lambda: obs_client.client("ces").list_metrics(req))
+        resp = _safe(lambda req=req: obs_client.client("ces").list_metrics(req))
         if resp is None:
             break
         for mi in getattr(resp, "metrics", None) or []:
@@ -717,21 +715,21 @@ def _series_avg(points: list[dict]) -> float | None:
 # Billing y signals se extrajeron a obs_billing.py / obs_signals.py por tamaño.
 # Se re-exportan acá para preservar la API pública (observability_service.X).
 from .obs_billing import (  # noqa: E402,F401
-    ecs_billing,
-    bss_ecs_usage,
-    ecs_billing_overview,
-    ecs_billing_history,
-    ecs_resource_history,
     bss_cycle_breakdown,
+    bss_ecs_usage,
+    ecs_billing,
+    ecs_billing_history,
+    ecs_billing_overview,
+    ecs_resource_history,
     prewarm_bss_cache,
 )
 from .obs_signals import (  # noqa: E402,F401
-    list_security_groups,
-    elb_traffic_signals,
     cts_recent_events,
-    health_signals,
-    evs_unused_volumes,
-    elb_without_backends,
     cts_tracker_status,
+    elb_traffic_signals,
+    elb_without_backends,
+    evs_unused_volumes,
+    health_signals,
     iam_disabled_users,
+    list_security_groups,
 )

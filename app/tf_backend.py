@@ -93,8 +93,8 @@ def ensure_state_bucket() -> dict:
     if not is_enabled():
         return {"ok": False, "error": "TF_STATE_BUCKET no configurado"}
     try:
-        from huaweicloudsdkobs.v3.obs_client import ObsClient  # type: ignore
         from huaweicloudsdkobs.v3.model.create_bucket_request import CreateBucketRequest  # type: ignore
+        from huaweicloudsdkobs.v3.obs_client import ObsClient  # type: ignore
     except Exception as e:  # noqa: BLE001
         logger.warning("tf_backend: huaweicloudsdkobs no instalado (%s); creá el bucket %s a mano", e, TF_STATE_BUCKET)
         return {"ok": False, "error": f"huaweicloudsdkobs no instalado; creá el bucket '{TF_STATE_BUCKET}' a mano en OBS"}

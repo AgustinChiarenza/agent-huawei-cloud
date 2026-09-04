@@ -4,43 +4,60 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv()  # Load .env for local development (Docker injects vars directly)
 
-from fastapi import FastAPI, Depends, UploadFile, File, Request
+from fastapi import Depends, FastAPI, File, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
-from .database import engine, Base, get_db, SessionLocal
-from .models import Agent, Conversation, Message, ToolLog
-from .schemas import (
-    ChatRequest, ChatResponse, AgentOut,
-    ConversationOut, ConversationDetail, MCPHealthResponse,
-    TTSRequest, LoginRequest, LoginResponse,
-    UserCreate, UserOut, LoginAppRequest, TokenOut,
-    TFWriteRequest, TFCommandRequest, TFCommandResult, TFSelfHealResult,
-    TFImportRequest, TFModuleInstantiateRequest, TFDriftRequest,
-    ObsMetricRequest, ObsResourceMetricsRequest,
+
+from . import (
+    agent_service,
+    chat_service,
+    credential_store,
+    credentials,
+    deepgram_client,
+    file_extractor,
+    insights_service,
+    mcp_client,
+    metrics,
+    obs_client,
+    observability_service,
+    seed,
+    terraform_executor,
 )
-from . import agent_service
-from . import chat_service
-from . import mcp_client
-from . import deepgram_client
-from . import file_extractor
-from . import seed
-from . import terraform_executor
-from . import credentials
-from . import credential_store
-from . import observability_service
-from . import obs_client
-from . import insights_service
-from . import metrics
 from . import auth as auth_module
 from . import rate_limit as rate_limit_module
 from . import security_headers as security_headers_module
-from .auth import current_user, hash_password, verify_password, create_access_token
-from .models import User
+from .auth import create_access_token, current_user, hash_password, verify_password
+from .database import Base, SessionLocal, engine, get_db
+from .models import Agent, Conversation, User
 from .obs_client import ObsError
+from .schemas import (
+    AgentOut,
+    ChatRequest,
+    ChatResponse,
+    ConversationDetail,
+    ConversationOut,
+    LoginAppRequest,
+    LoginRequest,
+    LoginResponse,
+    ObsMetricRequest,
+    ObsResourceMetricsRequest,
+    TFCommandRequest,
+    TFCommandResult,
+    TFDriftRequest,
+    TFImportRequest,
+    TFModuleInstantiateRequest,
+    TFSelfHealResult,
+    TFWriteRequest,
+    TokenOut,
+    TTSRequest,
+    UserCreate,
+    UserOut,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -51,7 +68,7 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 def _ensure_schema():
     """Migración ligera: DBs viejas no tienen columnas nuevas (is_multi, user_id).
     Las agrega con ALTER TABLE si faltan. create_all no toca tablas existentes."""
-    from sqlalchemy import text, inspect
+    from sqlalchemy import inspect, text
     insp = inspect(engine)
     # Postgres rechaza `BOOLEAN DEFAULT 0/1` (no castea int→bool en un DEFAULT):
     # el ALTER TABLE tiraba y la migración ligera moría. Literales por dialecto.
@@ -133,11 +150,12 @@ app = FastAPI(title="Huawei Cloud Copilot", lifespan=lifespan)
 
 # OTel tracing: instrumenta requests HTTP (spans por request). No-op si disabled.
 from . import tracing as _tracing
+
 _tracing.instrument_app(app)
 
 # --- Logging estructurado + request ID -------------------------------------
-import uuid as _uuid
 import time as _time
+import uuid as _uuid
 from contextvars import ContextVar
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
@@ -249,7 +267,7 @@ async def request_id_middleware(request, call_next):
     import re as _re
     _path = _re.sub(r"/\d+", "/:id", _path)
     metrics.HTTP_REQUESTS.labels(request.method, _path, str(resp.status_code)).inc()
-    metrics.HTTP_DURATION.labels(request.method, _path).observe((_time.monotonic() - t0))
+    metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)
     return resp
 
 
@@ -523,6 +541,7 @@ async def chat(req: ChatRequest, db: Session = Depends(get_db), user: User = Dep
 async def chat_stream(req: ChatRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """SSE streaming endpoint for the Terraform agent (live generation)."""
     import json as _json
+
     from fastapi.responses import StreamingResponse
 
     async def event_gen():
@@ -639,6 +658,7 @@ async def text_to_speech(req: TTSRequest):
 async def chat_with_voice(req: ChatRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Chat + TTS in one shot. Returns audio with answer text in X-Answer header (base64)."""
     import base64
+
     from fastapi import HTTPException
     from fastapi.responses import Response
 
@@ -1081,9 +1101,10 @@ async def finops_rightsizing(user: User = Depends(current_user), db: Session = D
 @app.get("/api/obs/stream")
 async def obs_stream(window_min: int = 15, interval_sec: int = 10, _creds: credentials.Credentials = Depends(require_cloud_creds)):
     """SSE: emite un overview cada `interval_sec` para el dashboard en vivo."""
-    import json as _json
     import asyncio
+    import json as _json
     import time as _time
+
     from fastapi.responses import StreamingResponse
 
     # Cap de duración: evita conexiones SSE colgadas indefinidamente. Default 1h.
@@ -1172,8 +1193,9 @@ async def insights_budget_set(payload: dict, user: User = Depends(current_user))
 @app.get("/api/insights/stream")
 async def insights_stream(user: User = Depends(current_user)):
     """SSE: emite {count, items} cada 15s para la campana + feed live."""
-    import json as _json
     import asyncio
+    import json as _json
+
     from fastapi.responses import StreamingResponse
     uid = user.id
 
@@ -1232,7 +1254,7 @@ async def insights_ask(req: dict, user: User = Depends(current_user)):
     history = (req or {}).get("history") or []
     try:
         answer = await insights_service.ask(question, history)
-    except Exception as e:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         logger.exception("insights/ask falló user_id=%s", user.id)
         raise HTTPException(status_code=500, detail="El agente falló al procesar la consulta.")
     return {"answer": answer}
@@ -1293,8 +1315,9 @@ async def actions_list(status: str | None = None, user: User = Depends(current_u
 
 @app.post("/api/actions/{action_id}/approve")
 async def actions_approve(action_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from . import actions as actions_mod
     from fastapi import HTTPException
+
+    from . import actions as actions_mod
     a = actions_mod.approve(db, action_id, user.id)
     if not a:
         raise HTTPException(status_code=404, detail="acción no encontrada o no está pending")
@@ -1303,8 +1326,9 @@ async def actions_approve(action_id: int, user: User = Depends(current_user), db
 
 @app.post("/api/actions/{action_id}/reject")
 async def actions_reject(action_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from . import actions as actions_mod
     from fastapi import HTTPException
+
+    from . import actions as actions_mod
     a = actions_mod.reject(db, action_id, user.id)
     if not a:
         raise HTTPException(status_code=404, detail="acción no encontrada")
@@ -1314,8 +1338,9 @@ async def actions_reject(action_id: int, user: User = Depends(current_user), db:
 @app.post("/api/actions/{action_id}/apply")
 async def actions_apply(action_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Ejecuta una acción approved (segundo paso del gate). Carga creds del user."""
-    from . import actions as actions_mod
     from fastapi import HTTPException
+
+    from . import actions as actions_mod
     require_cloud_creds(user, db)
     a = await actions_mod.execute(db, action_id, user.id)
     if not a:

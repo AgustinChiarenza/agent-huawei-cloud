@@ -11,7 +11,8 @@ os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC
 os.environ.setdefault("INSIGHTS_ENABLED", "0")
 
 import pytest
-from app import tf_modules, terraform_executor
+
+from app import terraform_executor, tf_modules
 
 
 def test_list_modules_includes_known():

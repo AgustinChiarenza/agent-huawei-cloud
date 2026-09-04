@@ -6,9 +6,8 @@ import time
 
 import pytest
 
-from app import observability_service as obs
 from app import obs_client
-
+from app import observability_service as obs
 
 # --- Fakes mínimos ---------------------------------------------------------
 

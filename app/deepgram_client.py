@@ -1,7 +1,8 @@
 """Deepgram STT and TTS client using httpx."""
 
-import os
 import logging
+import os
+
 import httpx
 
 logger = logging.getLogger(__name__)

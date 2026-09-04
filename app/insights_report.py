@@ -12,24 +12,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from . import observability_service
-from . import maas_client
+from . import maas_client, observability_service
 from .database import SessionLocal
-from .models import DailyReport
 from .insights_detectors import (
     Finding,
-    gather_snapshot,
-    _top_cpu_by_id,
     _ecs_list,
-    det_sg_open,
-    det_cts_security,
-    det_disk_full,
-    det_rds_cpu_high,
+    _top_cpu_by_id,
     det_cce_cpu_high,
     det_cost_anomaly,
+    det_cts_security,
+    det_disk_full,
     det_elb_5xx_spike,
+    det_rds_cpu_high,
+    det_sg_open,
+    gather_snapshot,
 )
 from .insights_service import (
     CPU_IDLE_PCT,
@@ -41,6 +39,7 @@ from .insights_service import (
     LLM_TIMEOUT_SEC,
     current_budget,
 )
+from .models import DailyReport
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +60,7 @@ async def craft_insight(f: Finding) -> str:
         f"Redactá una alerta breve y accionable. Terminá con una sugerencia concreta."
     )
     import time as _time
+
     from . import metrics
     t0 = _time.monotonic()
     try:
@@ -80,7 +80,7 @@ async def generate_daily_report(user_id: int | None = None) -> dict:
     snap = await asyncio.to_thread(gather_snapshot)
     struct = build_report_struct(snap)
     trend = await asyncio.to_thread(build_cost_trend, 6)
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
 
     prompt = _build_narrative_prompt(struct)
     try:
@@ -106,7 +106,7 @@ async def generate_daily_report(user_id: int | None = None) -> dict:
         if existing:
             existing.body_md = body_md
             existing.data_json = data_json
-            existing.created_at = datetime.now(timezone.utc)
+            existing.created_at = datetime.now(UTC)
             db.commit()
             db.refresh(existing)
             row = existing
@@ -317,7 +317,7 @@ def _build_narrative_prompt(s: dict) -> str:
     if s.get("spikes"):
         lines.append(f"CPU spike (>{CPU_SPIKE_PCT}%): " + ", ".join(x["name"] for x in s["spikes"]) + ".")
     if s.get("no_metrics"):
-        lines.append(f"Sin métricas (gap monitoring): " + ", ".join(x["name"] for x in s["no_metrics"]) + ".")
+        lines.append("Sin métricas (gap monitoring): " + ", ".join(x["name"] for x in s["no_metrics"]) + ".")
     sec = s.get("security") or {}
     if sec.get("sg_open_count"):
         lines.append(f"SG abiertos a internet: {sec['sg_open_count']} (puertos sensibles expuestos).")
@@ -427,7 +427,7 @@ def _detect_cycle(question: str) -> str | None:
     'mes pasado'/'mes anterior' → mes previo al corriente. Devuelve 'YYYY-MM'."""
     import re
     q = (question or "").lower()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # YYYY-MM o YYYY/MM
     m = re.search(r"\b(20\d{2})[-/](\d{1,2})\b", q)
     if m:

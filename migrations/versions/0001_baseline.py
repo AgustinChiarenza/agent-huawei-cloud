@@ -6,7 +6,8 @@ Create Date: 2026-09-04 00:00:00
 """
 from __future__ import annotations
 
-from typing import Sequence, Union
+from typing import Union
+from collections.abc import Sequence
 
 from alembic import op
 import sqlalchemy as sa

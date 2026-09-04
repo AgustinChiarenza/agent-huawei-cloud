@@ -11,27 +11,26 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
-from . import observability_service
-from . import credentials
-from . import insights_service  # para resolver _ip_baseline vía facade en runtime (tests monkeypatchean)
+from . import (
+    insights_service,  # para resolver _ip_baseline vía facade en runtime (tests monkeypatchean)
+    observability_service,
+)
 from .insights_service import (
+    CCE_CPU_HIGH_PCT,
+    COST_ANOMALY_CRIT_X,
+    COST_ANOMALY_WARN_X,
     CPU_IDLE_PCT,
     CPU_SPIKE_PCT,
-    BUDGET_MONTHLY,
-    COST_ANOMALY_WARN_X,
-    COST_ANOMALY_CRIT_X,
-    SG_OPEN_SENSITIVE_PORTS,
-    SG_OPEN_ALL_PORTS,
-    ELB_5XX_RATIO_PCT,
-    ELB_5XX_MIN_COUNT,
-    ELB_CPS_SPIKE,
     CTS_BASELINE_DAYS,
     DISK_CRIT_PCT,
     DISK_WARN_PCT,
+    ELB_5XX_MIN_COUNT,
+    ELB_5XX_RATIO_PCT,
     RDS_CPU_HIGH_PCT,
-    CCE_CPU_HIGH_PCT,
+    SG_OPEN_ALL_PORTS,
+    SG_OPEN_SENSITIVE_PORTS,
     current_budget,
 )
 
@@ -232,7 +231,7 @@ def det_cost_projection(snap: dict) -> list[Finding]:
     return [Finding(
         kind="cost_projection", severity="critical",
         title=f"Proyección mensual ${projected} supera budget ${budget} (+${over})",
-        fingerprint=f"cost_projection:month",
+        fingerprint="cost_projection:month",
         data={"projected": projected, "budget": budget, "over": over},
     )]
 

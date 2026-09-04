@@ -9,7 +9,6 @@ conversaciones (>0) ni acciones (-10M).
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from . import terraform_executor
 

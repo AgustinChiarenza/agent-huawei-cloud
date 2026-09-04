@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -149,7 +149,7 @@ def reject(db: Session, action_id: int, user_id: int) -> ProposedAction | None:
     if not a or a.status not in ("pending", "approved"):
         return None
     a.status = "rejected"
-    a.resolved_at = datetime.now(timezone.utc)
+    a.resolved_at = datetime.now(UTC)
     db.commit()
     return a
 
@@ -157,15 +157,16 @@ def reject(db: Session, action_id: int, user_id: int) -> ProposedAction | None:
 def _set_result(a: ProposedAction, status: str, result: dict[str, Any]) -> None:
     a.status = status
     a.result_json = json.dumps(result)
-    a.resolved_at = datetime.now(timezone.utc)
+    a.resolved_at = datetime.now(UTC)
 
 
 # --- Ejecución gated (Fase 4) -----------------------------------------------
 
 def _stop_start_ecs(target_id: str, action_kind: str) -> dict[str, Any]:
     """stop_ecs / start_ecs via SDK directo (gated, no MCP, no TF)."""
+    from huaweicloudsdkecs.v2 import BatchStartServersRequest, BatchStopServersRequest, ServerId
+
     from . import obs_client
-    from huaweicloudsdkecs.v2 import BatchStopServersRequest, BatchStartServersRequest, ServerId
 
     client = obs_client.client("ecs")
     servers = [ServerId(id=target_id)]
@@ -179,8 +180,9 @@ def _stop_start_ecs(target_id: str, action_kind: str) -> dict[str, Any]:
 
 
 def _delete_evs(target_id: str) -> dict[str, Any]:
-    from . import obs_client
     from huaweicloudsdkevs.v2 import DeleteVolumeRequest
+
+    from . import obs_client
 
     client = obs_client.client("evs")
     resp = client.delete_volume(DeleteVolumeRequest(volume_id=target_id))
@@ -188,8 +190,9 @@ def _delete_evs(target_id: str) -> dict[str, Any]:
 
 
 def _delete_elb(target_id: str) -> dict[str, Any]:
-    from . import obs_client
     from huaweicloudsdkelb.v3 import DeleteLoadBalancerRequest
+
+    from . import obs_client
 
     client = obs_client.client("elb")
     resp = client.delete_load_balancer(DeleteLoadBalancerRequest(loadbalancer_id=target_id))
@@ -232,7 +235,7 @@ async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
 
     params_json debe traer `new_flavor` y `region`. target_name es el address TF.
     """
-    from . import action_templates, terraform_executor, cost_estimate
+    from . import action_templates, cost_estimate, terraform_executor
 
     params = json.loads(a.params_json) if a.params_json else {}
     new_flavor = params.get("new_flavor")

@@ -18,13 +18,14 @@ _ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 def upgrade_head() -> str:
     """Corre `alembic upgrade head`. Devuelve el target revision. Lanza si falla."""
-    from alembic.config import Config
     from alembic import command
+    from alembic.config import Config
 
     cfg = Config(str(_ALEMBIC_INI))
     # env.py lee DATABASE_URL del env; no hace falta setear sqlalchemy.url acá.
     command.upgrade(cfg, "head")
     from alembic.runtime.migration import MigrationContext
+
     from app.database import engine
     with engine.connect() as conn:
         mc = MigrationContext.configure(conn)
