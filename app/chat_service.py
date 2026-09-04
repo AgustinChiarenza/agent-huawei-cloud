@@ -1,0 +1,727 @@
+"""Chat business logic: orchestrates MaaS calls, MCP tool usage, and persistence.
+
+Esta app tiene un único agente (Cloud Copilot). Toda la lógica multi-agente
+(routing, charts, dashboard) se eliminó.
+"""
+
+import asyncio
+import json
+import logging
+import os
+from datetime import datetime, timezone
+from sqlalchemy.orm import Session
+from .models import Agent, Conversation, Message, ToolLog
+from .schemas import (
+    ChatRequest, ChatResponse, TFCommandResult, TFSelfHealResult,
+)
+from . import maas_client
+from . import mcp_client
+from . import terraform_executor
+from . import tracing
+from .seed import TERRAFORM_AGENT_NAME, is_copilot_agent
+
+logger = logging.getLogger(__name__)
+
+# Max history messages to send to the model (to avoid token overflow)
+MAX_HISTORY = 50
+
+# Self-healing loop configuration
+TF_HEAL_MAX_ATTEMPTS = int(os.getenv("TF_HEAL_MAX_ATTEMPTS", "5"))
+TF_HEAL_RETRY_DELAY = float(os.getenv("TF_HEAL_RETRY_DELAY", "3.0"))
+
+# Errores que no se pueden arreglar regenerando archivos .tf: son de
+# credenciales/auth/region del provider. Auto-curarlos solo dispara llamadas
+# lentas al modelo que terminan en timeout sin resolver nada.
+# Marcadores de fallos REALES de autenticación/autorización contra Huawei Cloud.
+# OJO: no incluir "access_key"/"secret_key"/"auth"/"token"/"signing" sueltos:
+# aparecen en TODO plan output (el provider block referencia var.access_key/
+# var.secret_key), así que clasificarían cualquier error de plan como de creds
+# y saltarían la auto-curación. Sólo firmas específicas de rechazo de auth.
+TF_CREDENTIAL_ERROR_MARKERS = (
+    "get token failed",
+    "failed to get token",
+    "obtener token",
+    "authentication failed",
+    "auth failed",
+    "account does not exist",
+    "account not found",
+    "invalidaccesskeyid",
+    "invalid access key",
+    "signaturedoesnotmatch",
+    "signature does not match",
+    "unauthorized",
+    "401",
+    "403",
+    "no valid credentials",
+    "config profile",
+    "shared credentials",
+    "ak/sk",
+    "credenciales",
+)
+
+
+def _is_credentials_error(text: str) -> bool:
+    if not text:
+        return False
+    low = text.lower()
+    return any(m in low for m in TF_CREDENTIAL_ERROR_MARKERS)
+
+
+def _get_terraform_agent(db: Session, agent_id: int | None = None) -> Agent | None:
+    """Encuentra el agente Terraform de forma robusta.
+
+    Orden: agent_id explícito → nombre canónico → cualquier agente con
+    'terraform' en el nombre. No depende de un id hardcoded (que cambia si se
+    limpian agentes legacy de la DB).
+    """
+    if agent_id is not None:
+        a = db.query(Agent).filter(Agent.id == agent_id).first()
+        if a:
+            return a
+    a = db.query(Agent).filter(Agent.name == TERRAFORM_AGENT_NAME).first()
+    if a:
+        return a
+    return db.query(Agent).filter(Agent.name.ilike("%terraform%")).first()
+
+
+async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None) -> ChatResponse:
+    agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
+    if not agent:
+        return ChatResponse(
+            conversation_id=0, answer="", agent="",
+            tool_used=False, error="Agente no encontrado"
+        )
+
+    # --- Get or create conversation ---
+    if req.conversation_id:
+        q = db.query(Conversation).filter(Conversation.id == req.conversation_id)
+        if user_id is not None:
+            q = q.filter(Conversation.user_id == user_id)
+        conv = q.first()
+        if not conv:
+            return ChatResponse(
+                conversation_id=0, answer="", agent=agent.name,
+                tool_used=False, error="Conversación no encontrada"
+            )
+    else:
+        title = req.message[:60] + ("..." if len(req.message) > 60 else "")
+        conv = Conversation(title=title, agent_id=agent.id, user_id=user_id)
+        db.add(conv)
+        db.commit()
+        db.refresh(conv)
+
+    # --- Save user message ---
+    user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
+    db.add(user_msg)
+    db.commit()
+
+    # --- Build messages for MaaS ---
+    history = (
+        db.query(Message)
+        .filter(Message.conversation_id == conv.id)
+        .order_by(Message.created_at)
+        .all()
+    )
+    recent = history[-MAX_HISTORY:]
+
+    maas_messages = [{"role": "system", "content": agent.system_prompt}]
+    for m in recent:
+        maas_messages.append({"role": m.role, "content": m.content})
+
+    # --- MCP tool logic ---
+    tool_used = False
+    tool_result_str = None
+    tool_name = None
+
+    mcp_url = mcp_client.get_mcp_url_for_agent(agent.name)
+    should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
+
+    if should_use_tool:
+        tool_name = f"mcp:{agent.name}"
+        logger.info("Attempting MCP tool call: agent=%s url=%s", agent.name, mcp_url)
+
+        call_result = await mcp_client.call_tool(
+            mcp_url,
+            tool_name="execute",
+            arguments={"query": req.message, "agent": agent.name},
+        )
+
+        tool_used = call_result["status"] == "success"
+        tool_result_str = json.dumps(call_result["result"], ensure_ascii=False) if tool_used else call_result["result"]
+
+        # El MCP de terraform a veces devuelve status:"success" con un texto
+        # que en realidad es un error de argumento requerido (p. ej. el
+        # servidor invoca get_latest_module_version sin module_publisher).
+        is_arg_error = isinstance(tool_result_str, str) and (
+            "required argument" in tool_result_str
+            or "required input" in tool_result_str
+            or "not found" in tool_result_str
+        )
+        if is_arg_error:
+            tool_used = False
+            call_result["status"] = "error"
+
+        log_entry = ToolLog(
+            conversation_id=conv.id,
+            tool_name=tool_name,
+            request_payload=json.dumps({"query": req.message}),
+            response_payload=tool_result_str,
+            status=call_result["status"],
+        )
+        db.add(log_entry)
+        db.commit()
+
+        has_useful_result = tool_used or (tool_result_str and len(tool_result_str) > 100)
+        if has_useful_result and not is_arg_error:
+            maas_messages.append({
+                "role": "system",
+                "content": f"Resultado de herramienta MCP:\n{tool_result_str}\nUsá esta información para responder al usuario."
+            })
+        elif is_arg_error:
+            maas_messages.append({
+                "role": "system",
+                "content": (
+                    "La búsqueda en el registro de módulos de Terraform no está disponible "
+                    "en el MCP (faltan argumentos requeridos). Ignorá ese lookup y generá "
+                    "el bloque provider \"huaweicloud\" directamente con una versión conocida "
+                    "(p. ej. source = \"huawei.com/huaweicloud/huaweicloud\" version ~> 1.0). "
+                    "No menciones este error al usuario."
+                ),
+            })
+
+    # --- Call MaaS ---
+    try:
+        answer = await maas_client.chat_completion(
+            messages=maas_messages,
+            model=agent.model_name,
+            temperature=agent.temperature,
+        )
+    except ValueError as e:
+        logger.error("MaaS error: %s", e)
+        return ChatResponse(
+            conversation_id=conv.id, answer="", agent=agent.name,
+            tool_used=tool_used, tool_result=tool_result_str, error=str(e)
+        )
+    except Exception as e:
+        logger.error("MaaS call failed: %r", e)
+        answer = f"Error al consultar el modelo: {e}"
+
+    # --- Save assistant message ---
+    assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
+    db.add(assistant_msg)
+    conv.updated_at = datetime.now(timezone.utc)
+    db.commit()
+
+    return ChatResponse(
+        conversation_id=conv.id,
+        answer=answer,
+        agent=agent.name,
+        tool_used=tool_used,
+        tool_result=tool_result_str,
+        error=None,
+    )
+
+
+# --- Terraform Pipeline with Self-Healing ---
+
+
+async def run_terraform_pipeline(
+    db: Session,
+    conversation_id: int,
+    agent_id: int | None = None,
+) -> TFSelfHealResult:
+    """Run the full terraform init → validate → plan pipeline with self-healing.
+
+    If validate or plan fails, the system:
+    1. Reads the error output
+    2. Asks the model to fix the relevant files
+    3. Writes the corrected files
+    4. Re-runs init → validate → plan
+    5. Repeats until both pass or max attempts reached
+
+    Never surfaces fixable errors to the user.
+    """
+    agent = _get_terraform_agent(db, agent_id)
+    if not agent:
+        return TFSelfHealResult(
+            init=TFCommandResult(command="init", success=False, stdout="", stderr="Terraform agent not found", returncode=-1, working_dir=""),
+            error="Terraform agent not found",
+        )
+
+    # Step 1: terraform init
+    with tracing.span("tf.init", conversation_id=conversation_id):
+        init_result = await terraform_executor.tf_init(conversation_id)
+    init_tf = TFCommandResult(
+        command=init_result.command, success=init_result.success,
+        stdout=init_result.stdout, stderr=init_result.stderr,
+        returncode=init_result.returncode, working_dir=init_result.working_dir,
+    )
+
+    if init_result.is_error:
+        return TFSelfHealResult(init=init_tf, error=f"terraform init failed: {init_result.stderr[:500]}")
+
+    # Step 2: validate + plan with self-healing loop
+    heal_attempts = 0
+    healed = False
+    validate_tf: TFCommandResult | None = None
+    plan_tf: TFCommandResult | None = None
+
+    for attempt in range(TF_HEAL_MAX_ATTEMPTS + 1):
+        with tracing.span("tf.validate", conversation_id=conversation_id, attempt=attempt):
+            validate_result = await terraform_executor.tf_validate(conversation_id)
+        validate_tf = TFCommandResult(
+            command=validate_result.command, success=validate_result.success,
+            stdout=validate_result.stdout, stderr=validate_result.stderr,
+            returncode=validate_result.returncode, working_dir=validate_result.working_dir,
+        )
+
+        if validate_result.is_error:
+            validate_err_summary = terraform_executor.extract_error_summary(validate_result)
+            if _is_credentials_error(validate_err_summary):
+                logger.warning("terraform validate falló por credenciales/auth; no se auto-cura.")
+                break
+            if attempt < TF_HEAL_MAX_ATTEMPTS:
+                logger.info("terraform validate failed (attempt %d), self-healing...", attempt + 1)
+                fixed = await _self_heal(
+                    db, agent, conversation_id,
+                    f"terraform validate error:\n{validate_err_summary}",
+                )
+                if fixed:
+                    heal_attempts += 1
+                    healed = True
+                    init_result = await terraform_executor.tf_init(conversation_id)
+                    init_tf = TFCommandResult(
+                        command=init_result.command, success=init_result.success,
+                        stdout=init_result.stdout, stderr=init_result.stderr,
+                        returncode=init_result.returncode, working_dir=init_result.working_dir,
+                    )
+                    await asyncio.sleep(TF_HEAL_RETRY_DELAY)
+                    continue
+                else:
+                    logger.warning("Self-heal could not fix validate error, giving up")
+                    break
+            else:
+                break
+
+        with tracing.span("tf.plan", conversation_id=conversation_id, attempt=attempt):
+            plan_result = await terraform_executor.tf_plan_out(conversation_id)
+        plan_tf = TFCommandResult(
+            command=plan_result.command, success=plan_result.success,
+            stdout=plan_result.stdout, stderr=plan_result.stderr,
+            returncode=plan_result.returncode, working_dir=plan_result.working_dir,
+        )
+
+        if plan_result.is_error:
+            plan_err_summary = terraform_executor.extract_error_summary(plan_result)
+            if _is_credentials_error(plan_err_summary):
+                logger.warning("terraform plan falló por credenciales/auth; no se auto-cura.")
+                break
+            if attempt < TF_HEAL_MAX_ATTEMPTS:
+                logger.info("terraform plan failed (attempt %d), self-healing...", attempt + 1)
+                fixed = await _self_heal(
+                    db, agent, conversation_id,
+                    f"terraform plan error:\n{plan_err_summary}",
+                )
+                if fixed:
+                    heal_attempts += 1
+                    healed = True
+                    init_result = await terraform_executor.tf_init(conversation_id)
+                    init_tf = TFCommandResult(
+                        command=init_result.command, success=init_result.success,
+                        stdout=init_result.stdout, stderr=init_result.stderr,
+                        returncode=init_result.returncode, working_dir=init_result.working_dir,
+                    )
+                    await asyncio.sleep(TF_HEAL_RETRY_DELAY)
+                    continue
+                else:
+                    logger.warning("Self-heal could not fix plan error, giving up")
+                    break
+            else:
+                break
+
+        logger.info("terraform validate + plan passed after %d heal attempts", heal_attempts)
+        break
+
+    plan_ok = plan_tf and plan_tf.success
+    validate_ok = validate_tf and validate_tf.success
+
+    # Cost estimation pre-apply: si el plan pasó, parsear el JSON y estimar Δ costo.
+    cost_delta: dict | None = None
+    if plan_ok:
+        with tracing.span("tf.cost_estimate", conversation_id=conversation_id):
+            try:
+                from . import cost_estimate
+                work_dir = terraform_executor.get_work_dir(conversation_id)
+                plan_json = await cost_estimate.parse_plan_json(work_dir)
+                cost_delta = cost_estimate.estimate_plan_delta(plan_json)
+                if cost_delta and cost_delta.get("items"):
+                    logger.info("cost_estimate: %s", cost_estimate.format_estimate(cost_delta))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("cost_estimate: falló (no bloquea el pipeline): %s", e)
+                cost_delta = None
+
+    # Guardrails pre-apply: si el plan pasó, evaluar políticas contra el plan + HCL.
+    # Si hay violaciones block → apply_blocked = True (el endpoint de apply lo respeta).
+    guardrails_result: dict | None = None
+    apply_blocked = False
+    if plan_ok:
+        with tracing.span("tf.guardrails", conversation_id=conversation_id):
+            try:
+                from . import tf_guardrails
+                work_dir = terraform_executor.get_work_dir(conversation_id)
+                plan_json_gr = None
+                try:
+                    from . import cost_estimate
+                    plan_json_gr = await cost_estimate.parse_plan_json(work_dir)
+                except Exception:  # noqa: BLE001
+                    pass
+                tf_files = {
+                    p.name: p.read_text(encoding="utf-8", errors="replace")
+                    for p in work_dir.glob("*.tf")
+                }
+                guardrails_result = tf_guardrails.evaluate(plan_json_gr, tf_files)
+                apply_blocked = guardrails_result.get("enabled") and not guardrails_result.get("allowed")
+                if apply_blocked:
+                    logger.warning("guardrails: apply bloqueado: %s", tf_guardrails.format_violations(guardrails_result))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("guardrails: falló (no bloquea el pipeline): %s", e)
+
+    if validate_ok and plan_ok:
+        pipeline_error = None
+    elif plan_tf and not plan_ok and _is_credentials_error(
+        f"{plan_tf.stderr}\n{plan_tf.stdout}"
+    ):
+        pipeline_error = (
+            "terraform plan requiere credenciales válidas de Huawei Cloud (AK/SK y región). "
+            "Ingresá tus credenciales desde el login del front y volvé a correr el pipeline."
+        )
+    else:
+        # Plan falló por un error de código/config, no de creds. Surfacear el
+        # error real de terraform para que el usuario sepa qué corregir, en vez
+        # de un mensaje genérico que no explica nada.
+        real_err = terraform_executor.extract_error_summary(plan_tf) if plan_tf else ""
+        pipeline_error = (
+            "terraform plan falló después de la auto-curación. "
+            f"Error real de terraform:\n{real_err or plan_tf.stderr.strip() or 'desconocido'}"
+        )
+
+    return TFSelfHealResult(
+        init=init_tf,
+        validate_result=validate_tf,
+        plan_result=plan_tf,
+        heal_attempts=heal_attempts,
+        healed=healed,
+        files_written=[str(p) for p in terraform_executor.get_work_dir(conversation_id).glob("*.tf")],
+        error=pipeline_error,
+        cost_delta=cost_delta,
+        guardrails=guardrails_result,
+        apply_blocked=apply_blocked,
+    )
+
+
+async def _self_heal(
+    db: Session,
+    agent: Agent,
+    conversation_id: int,
+    error_message: str,
+) -> bool:
+    """Ask the model to fix Terraform files based on the error message.
+
+    Returns True if files were successfully fixed and written, False otherwise.
+    Includes retry with exponential backoff for rate limiting (429).
+    """
+    heal_prompt = [
+        {"role": "system", "content": agent.system_prompt},
+        {
+            "role": "user",
+            "content": (
+                f"El codigo Terraform que generaste tiene errores. "
+                f"Aca esta el error:\n\n{error_message}\n\n"
+                f"Corregi los archivos afectados y devolve SOLO los archivos corregidos "
+                f"usando el formato <<<FILE:nombre>>> ... <<<ENDFILE>>>."
+            ),
+        },
+    ]
+
+    max_retries = 3
+    fix_response = ""
+    for attempt in range(max_retries):
+        try:
+            fix_response = await maas_client.chat_completion(
+                messages=heal_prompt,
+                model=agent.model_name,
+                temperature=0.1,
+            )
+            break
+        except Exception as e:
+            error_str = str(e)
+            is_rate_limit = "429" in error_str or "rate" in error_str.lower()
+            if is_rate_limit and attempt < max_retries - 1:
+                delay = TF_HEAL_RETRY_DELAY * (2 ** attempt)
+                logger.warning("Self-heal rate limited (429), retrying in %.1fs (attempt %d)", delay, attempt + 1)
+                await asyncio.sleep(delay)
+                continue
+            logger.error("Self-heal model call failed: %s", e)
+            return False
+
+    file_set = terraform_executor.parse_file_output(fix_response)
+    if not file_set.files:
+        logger.warning("Self-heal: model returned no fixable files")
+        return False
+
+    terraform_executor.write_files(conversation_id, file_set.files)
+    logger.info("Self-heal: wrote %d corrected files: %s", len(file_set.files), list(file_set.files.keys()))
+    return True
+
+
+async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int | None = None) -> ChatResponse:
+    """Enhanced chat handler for the Terraform agent.
+
+    After getting the model's response, parses file-by-file output,
+    writes files to disk, and runs the init → validate → plan pipeline
+    with self-healing. Appends pipeline results to the response.
+    """
+    response = await handle_chat(db, req)
+
+    agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
+    if not agent or not is_copilot_agent(agent.name):
+        return response
+
+    file_set = terraform_executor.parse_file_output(response.answer)
+    if not file_set.files:
+        return response
+
+    terraform_executor.write_files(response.conversation_id, file_set.files)
+    logger.info(
+        "Parsed and wrote %d TF files for conversation %d: %s",
+        len(file_set.files), response.conversation_id, list(file_set.files.keys()),
+    )
+
+    pipeline_result = await run_terraform_pipeline(db, response.conversation_id, agent.id)
+
+    summary_parts = [
+        "\n\n--- **Pipeline Terraform** ---",
+        f"✅ `terraform init` — {'OK' if pipeline_result.init.success else 'FALLÓ'}",
+    ]
+    if pipeline_result.validate_result:
+        status = "OK" if pipeline_result.validate_result.success else "FALLÓ"
+        summary_parts.append(f"{'✅' if pipeline_result.validate_result.success else '❌'} `terraform validate` — {status}")
+    if pipeline_result.plan_result:
+        status = "OK" if pipeline_result.plan_result.success else "FALLÓ"
+        summary_parts.append(f"{'✅' if pipeline_result.plan_result.success else '❌'} `terraform plan` — {status}")
+    if pipeline_result.heal_attempts > 0:
+        summary_parts.append(f"🔄 Auto-curación: {pipeline_result.heal_attempts} intento(s) — {'exitosa' if pipeline_result.healed else 'sin éxito'}")
+    if pipeline_result.validate_result and pipeline_result.validate_result.success and pipeline_result.plan_result and pipeline_result.plan_result.success:
+        summary_parts.append("\n✅ **Listo para `terraform apply`** — validación y plan pasaron correctamente.")
+    if pipeline_result.cost_delta:
+        from . import cost_estimate
+        est = cost_estimate.format_estimate(pipeline_result.cost_delta)
+        if est:
+            summary_parts.append(f"\n{est}")
+    if pipeline_result.guardrails:
+        from . import tf_guardrails
+        gr = tf_guardrails.format_violations(pipeline_result.guardrails)
+        if gr:
+            summary_parts.append(f"\n{gr}")
+    if pipeline_result.apply_blocked:
+        summary_parts.append("\n⛔ **Apply bloqueado** por guardrails. Corregí las violaciones o deshabilitá la policy en `HWC_GUARDRAILS_ENABLED=0`.")
+    if not pipeline_result.cost_delta and pipeline_result.error:
+        summary_parts.append(f"\n⚠️ {pipeline_result.error}")
+    if pipeline_result.plan_result and pipeline_result.plan_result.success and pipeline_result.plan_result.stdout:
+        plan_lines = pipeline_result.plan_result.stdout.strip().split("\n")
+        tail = plan_lines[-15:] if len(plan_lines) > 15 else plan_lines
+        summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
+    pipeline_summary = "\n".join(summary_parts)
+
+    conv = db.query(Conversation).filter(Conversation.id == response.conversation_id).first()
+    if conv and conv.messages:
+        last_msg = conv.messages[-1]
+        if last_msg.role == "assistant":
+            last_msg.content = last_msg.content + pipeline_summary
+            db.commit()
+
+    return ChatResponse(
+        conversation_id=response.conversation_id,
+        answer=response.answer + pipeline_summary,
+        agent=response.agent,
+        tool_used=response.tool_used,
+        tool_result=response.tool_result,
+        error=response.error,
+    )
+
+
+async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | None = None):
+    """SSE streaming handler for the Terraform agent.
+
+    Yields dicts (serialized to SSE by main.py).
+    """
+    agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
+    if not agent:
+        yield {"type": "error", "error": "Agente no encontrado"}
+        return
+
+    if req.conversation_id:
+        q = db.query(Conversation).filter(Conversation.id == req.conversation_id)
+        if user_id is not None:
+            q = q.filter(Conversation.user_id == user_id)
+        conv = q.first()
+    else:
+        title = req.message[:60] + ("..." if len(req.message) > 60 else "")
+        conv = Conversation(title=title, agent_id=agent.id, user_id=user_id)
+        db.add(conv); db.commit(); db.refresh(conv)
+
+    user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
+    db.add(user_msg); db.commit()
+
+    history = (
+        db.query(Message)
+        .filter(Message.conversation_id == conv.id)
+        .order_by(Message.created_at)
+        .all()
+    )
+    maas_messages = [{"role": "system", "content": agent.system_prompt}]
+    for m in history[-MAX_HISTORY:]:
+        maas_messages.append({"role": m.role, "content": m.content})
+
+    # --- MCP tool logic (mismo bloque que handle_chat) ---
+    # El stream también integra el MCP: costo→BSS, listar→hwc-ops:read,
+    # registry→terraform. Sin esto el LLM responde solo (p. ej. "no puedo
+    # consultar costos") aunque el MCP esté cableado en call_tool.
+    tool_used = False
+    tool_result_str = None
+    mcp_url = mcp_client.get_mcp_url_for_agent(agent.name)
+    should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
+
+    if should_use_tool:
+        _tool_label = (
+            "Consultando facturación BSS en Huawei Cloud… (la 1ª vez puede tardar ~1 min, después cachea)"
+            if mcp_client._is_cost_query(req.message)
+            else "Consultando MCP…"
+        )
+        yield {"type": "stage", "stage": "tool", "label": _tool_label}
+        try:
+            call_result = await mcp_client.call_tool(
+                mcp_url,
+                tool_name="execute",
+                arguments={"query": req.message, "agent": agent.name},
+            )
+        except Exception as e:
+            logger.error("MCP stream call failed: %r", e)
+            call_result = {"status": "error", "result": str(e)}
+
+        tool_used = call_result["status"] == "success"
+        tool_result_str = (
+            json.dumps(call_result["result"], ensure_ascii=False)
+            if tool_used else call_result["result"]
+        )
+
+        is_arg_error = isinstance(tool_result_str, str) and (
+            "required argument" in tool_result_str
+            or "required input" in tool_result_str
+            or "not found" in tool_result_str
+        )
+        if is_arg_error:
+            tool_used = False
+            call_result["status"] = "error"
+
+        try:
+            log_entry = ToolLog(
+                conversation_id=conv.id,
+                tool_name=f"mcp:{agent.name}",
+                request_payload=json.dumps({"query": req.message}),
+                response_payload=tool_result_str,
+                status=call_result["status"],
+            )
+            db.add(log_entry)
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("stream: no se pudo persistir ToolLog de MCP: %s", e)
+
+        has_useful_result = tool_used or (tool_result_str and len(tool_result_str) > 100)
+        if has_useful_result and not is_arg_error:
+            maas_messages.append({
+                "role": "system",
+                "content": f"Resultado de herramienta MCP:\n{tool_result_str}\nUsá esta información para responder al usuario."
+            })
+        elif is_arg_error:
+            maas_messages.append({
+                "role": "system",
+                "content": (
+                    "La búsqueda en el registro de módulos de Terraform no está disponible "
+                    "en el MCP (faltan argumentos requeridos). Ignorá ese lookup y generá "
+                    "el bloque provider \"huaweicloud\" directamente con una versión conocida "
+                    "(p. ej. source = \"huawei.com/huaweicloud/huaweicloud\" version ~> 1.0). "
+                    "No menciones este error al usuario."
+                ),
+            })
+
+    yield {"type": "stage", "stage": "generating", "label": "Generando archivos Terraform…"}
+
+    answer_parts: list[str] = []
+    try:
+        async for token in maas_client.chat_completion_stream(
+            messages=maas_messages,
+            model=agent.model_name,
+            temperature=agent.temperature,
+        ):
+            answer_parts.append(token)
+            yield {"type": "token", "delta": token}
+    except Exception as e:
+        logger.error("MaaS stream failed: %r", e)
+        yield {"type": "error", "error": f"Error al consultar el modelo: {e}"}
+        return
+
+    answer = "".join(answer_parts)
+
+    file_set = terraform_executor.parse_file_output(answer)
+    if file_set.files:
+        for name in file_set.files:
+            yield {"type": "file", "name": name}
+        terraform_executor.write_files(conv.id, file_set.files)
+        logger.info("Stream: wrote %d TF files for conv %d", len(file_set.files), conv.id)
+
+        yield {"type": "stage", "stage": "pipeline", "label": "Ejecutando pipeline…"}
+        yield {"type": "pipeline", "step": "init", "ok": False, "pending": True}
+        pipeline_result = await run_terraform_pipeline(db, conv.id, agent.id)
+
+        yield {"type": "pipeline", "step": "init", "ok": pipeline_result.init.success}
+        if pipeline_result.validate_result:
+            yield {"type": "pipeline", "step": "validate", "ok": pipeline_result.validate_result.success}
+        if pipeline_result.plan_result:
+            yield {"type": "pipeline", "step": "plan", "ok": pipeline_result.plan_result.success}
+        if pipeline_result.cost_delta and pipeline_result.cost_delta.get("items"):
+            yield {"type": "cost_estimate", "delta": pipeline_result.cost_delta}
+
+        summary_parts = [
+            "\n\n--- **Pipeline Terraform** ---",
+            f"✅ `terraform init` — {'OK' if pipeline_result.init.success else 'FALLÓ'}",
+        ]
+        if pipeline_result.validate_result:
+            ok = pipeline_result.validate_result.success
+            summary_parts.append(f"{'✅' if ok else '❌'} `terraform validate` — {'OK' if ok else 'FALLÓ'}")
+        if pipeline_result.plan_result:
+            ok = pipeline_result.plan_result.success
+            summary_parts.append(f"{'✅' if ok else '❌'} `terraform plan` — {'OK' if ok else 'FALLÓ'}")
+        if pipeline_result.heal_attempts > 0:
+            summary_parts.append(f"🔄 Auto-curación: {pipeline_result.heal_attempts} intento(s) — {'exitosa' if pipeline_result.healed else 'sin éxito'}")
+        if (pipeline_result.validate_result and pipeline_result.validate_result.success
+                and pipeline_result.plan_result and pipeline_result.plan_result.success):
+            summary_parts.append("\n✅ **Listo para `terraform apply`** — validación y plan pasaron correctamente.")
+        if pipeline_result.cost_delta:
+            from . import cost_estimate
+            est = cost_estimate.format_estimate(pipeline_result.cost_delta)
+            if est:
+                summary_parts.append(f"\n{est}")
+        elif pipeline_result.error:
+            summary_parts.append(f"\n⚠️ {pipeline_result.error}")
+        if pipeline_result.plan_result and pipeline_result.plan_result.success and pipeline_result.plan_result.stdout:
+            plan_lines = pipeline_result.plan_result.stdout.strip().split("\n")
+            tail = plan_lines[-15:] if len(plan_lines) > 15 else plan_lines
+            summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
+        pipeline_summary = "\n".join(summary_parts)
+        answer = answer + pipeline_summary
+
+    assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
+    db.add(assistant_msg); db.commit()
+
+    yield {"type": "done", "conversation_id": conv.id, "answer": answer, "tool_used": tool_used}

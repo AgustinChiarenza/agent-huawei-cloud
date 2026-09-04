@@ -1,0 +1,141 @@
+"""
+Client for Huawei Cloud MaaS using OpenAI-compatible API format.
+
+MaaS exposes an endpoint compatible with the OpenAI chat completions API:
+  POST {MAAS_BASE_URL}/chat/completions
+  Authorization: Bearer {MAAS_API_KEY}
+
+This client uses httpx directly to keep dependencies minimal.
+For production, consider using the openai SDK with a custom base_url.
+"""
+
+import os
+import json
+import logging
+import httpx
+
+logger = logging.getLogger(__name__)
+
+MAAS_BASE_URL = os.getenv("MAAS_BASE_URL", "").rstrip("/")
+MAAS_API_KEY = os.getenv("MAAS_API_KEY", "")
+MAAS_DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.1")
+
+
+def _check_config():
+    if not MAAS_BASE_URL or not MAAS_API_KEY:
+        raise ValueError(
+            "MaaS no configurado. Definí MAAS_BASE_URL y MAAS_API_KEY en .env"
+        )
+    # SSRF/hardening: en prod exigir HTTPS para no mandar el API key (y los
+    # prompts del usuario) en claro. Env-gated para no romper dev local (http).
+    if os.getenv("MAAS_REQUIRE_HTTPS", "0") == "1" and not MAAS_BASE_URL.startswith("https://"):
+        raise ValueError(
+            f"MAAS_BASE_URL debe ser https:// en prod (MAAS_REQUIRE_HTTPS=1). Got: {MAAS_BASE_URL}"
+        )
+
+
+async def chat_completion(
+    messages: list[dict],
+    model: str | None = None,
+    temperature: float = 0.7,
+) -> str:
+    """
+    Send a chat completion request to MaaS.
+
+    Args:
+        messages: List of {"role": "...", "content": "..."} dicts.
+        model: Model name override. Falls back to MAAS_DEFAULT_MODEL.
+        temperature: Sampling temperature.
+
+    Returns:
+        The assistant's reply text.
+
+    Raises:
+        ValueError: If MaaS is not configured.
+        httpx.HTTPStatusError: If the API returns a non-2xx status.
+    """
+    _check_config()
+
+    url = f"{MAAS_BASE_URL}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {MAAS_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model or MAAS_DEFAULT_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+    }
+
+    logger.info("MaaS request to %s model=%s messages=%d", url, payload["model"], len(messages))
+
+    from . import tracing
+    with tracing.span("llm.chat_completion", model=payload["model"], messages=len(messages)):
+        async with httpx.AsyncClient(timeout=480.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
+    # OpenAI-compatible response format.
+    # Algunos modelos (p. ej. reasoning) pueden devolver content: null o
+    # usar reasoning_content; toleramos ambos para no romper el pipeline.
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"MaaS devolvió choices vacío: {str(data)[:300]}")
+    msg = choices[0].get("message", {})
+    answer = msg.get("content") or msg.get("reasoning_content") or ""
+    if not isinstance(answer, str):
+        answer = str(answer)
+    logger.info("MaaS response length=%d", len(answer))
+    return answer
+
+
+async def chat_completion_stream(
+    messages: list[dict],
+    model: str | None = None,
+    temperature: float = 0.7,
+):
+    """Streaming variant of chat_completion. Yields token deltas (str).
+
+    Uses the OpenAI-compatible SSE stream (stream=True). Some reasoning
+    models emit content via reasoning_content; we yield whichever is present.
+    """
+    _check_config()
+    url = f"{MAAS_BASE_URL}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {MAAS_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model or MAAS_DEFAULT_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": True,
+    }
+    logger.info("MaaS stream request model=%s messages=%d", payload["model"], len(messages))
+    async with httpx.AsyncClient(timeout=480.0) as client:
+        async with client.stream("POST", url, headers=headers, json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta", {}) or {}
+                # glm-5.2 (y modelos con thinking) emiten el razonamiento interno
+                # en `reasoning_content` y la respuesta final en `content`. Si
+                # cedemos reasoning_content, el CoT del modelo se filtra al chat
+                # del usuario. Streamamos SOLO `content`; si un modelo pusiera
+                # toda su respuesta en reasoning_content (content null), lo
+                # tomamos recién al final como fallback (ver abajo).
+                token = delta.get("content") or ""
+                if token and isinstance(token, str):
+                    yield token

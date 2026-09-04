@@ -1,0 +1,60 @@
+/* =========================================================================
+   Vista Solución — página long-form editorial.
+   Contrato: .claude/skills/design-system/SKILL.md
+   Rojo: ninguno. Acentos → cat-1. Tipografía editorial serif.
+   ========================================================================= */
+.solution-view { flex: 1 1 0%; overflow: auto; background: var(--surface-1); padding: var(--space-7) var(--space-5); }
+.solution-wrap { max-width: 760px; margin: 0 auto; }
+
+.solution-hero { text-align: center; margin-bottom: var(--space-7); animation: welcomeIn 0.4s var(--ease-out); }
+.solution-mark { display: inline-grid; place-items: center; width: 64px; height: 64px; margin-bottom: var(--space-4); background: var(--surface-3); border: 1px solid var(--border-3); border-radius: var(--radius-lg); color: var(--cat-1); }
+.solution-hero h1 { font-family: var(--font-serif); font-size: 32px; font-weight: 700; color: var(--text-strong); letter-spacing: -0.02em; margin-bottom: var(--space-3); line-height: 1.15; }
+.solution-hero p { font-size: var(--text-base); color: var(--text-secondary); line-height: 1.7; max-width: 60ch; margin: 0 auto; }
+
+.sol-block { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-4); box-shadow: var(--elev-2); }
+.sol-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+.sol-head h2 { margin: 0; font-family: var(--font-serif); font-size: var(--text-lg); font-weight: 700; text-transform: none; letter-spacing: -0.01em; color: var(--text-strong); }
+.sol-ico { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; background: var(--surface-3); border: 1px solid var(--border-3); border-radius: var(--radius-md); color: var(--cat-1); }
+.sol-block p { font-size: var(--text-base); color: var(--text-secondary); line-height: 1.7; }
+.sol-block p + p { margin-top: var(--space-3); }
+.sol-block code { background: var(--surface-1); padding: 2px 6px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12px; color: var(--text-strong); }
+.sol-block strong { color: var(--text-strong); }
+
+/* pull-quote editorial */
+.sol-pullquote { margin: var(--space-5) 0; padding: var(--space-4) var(--space-6); border-left: 3px solid var(--border-3); font-family: var(--font-serif); font-size: var(--text-lg); color: var(--text-secondary); font-style: italic; line-height: 1.5; }
+
+/* Pipeline rail (diagrama) — nodos cat-1 */
+.sol-rail { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0; }
+.sol-rail-step { display: flex; align-items: center; gap: var(--space-2); flex: 1; }
+.sol-rail-step::after { content: ""; flex: 1; height: 2px; background: var(--border-2); }
+.sol-rail-step:last-child::after { display: none; }
+.sol-node { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; background: color-mix(in oklch, var(--cat-1) 14%, transparent); border: 1px solid color-mix(in oklch, var(--cat-1) 40%, transparent); font-size: 12px; font-weight: 700; color: var(--cat-1); font-family: var(--font-mono); }
+.sol-rail-step span:last-child { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 600; }
+
+/* code-block con tabs */
+.sol-code-tabs { display: flex; gap: 2px; margin-bottom: var(--space-2); }
+.sol-code-tab { font-family: var(--font-mono); font-size: var(--text-xs); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); color: var(--text-secondary); cursor: pointer; border: 1px solid var(--border-2); background: var(--surface-2); }
+.sol-code-tab.active { color: var(--text-strong); background: var(--surface-1); border-color: var(--border-3); }
+.sol-code-tab:hover:not(.active) { color: var(--text-strong); }
+.sol-code-tabbed { margin-top: var(--space-3); }
+.sol-code-panels { background: var(--surface-1); border: 1px solid var(--border-2); border-radius: var(--radius-md); overflow: hidden; }
+.sol-code-panel { display: none; }
+.sol-code-panel.active { display: block; }
+.sol-code { margin: 0; padding: var(--space-4); overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6; }
+.sol-code code { font-family: inherit; }
+
+/* Reuso .example-grid / .example-card de sidebar.css */
+.sol-block .example-grid { margin-top: var(--space-2); }
+
+/* Grid de lanes (IaC / FinOps / Ops / Insights) */
+.sol-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.sol-lane { background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-4); }
+.sol-lane-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; margin-bottom: var(--space-2); color: var(--cat-1); }
+.sol-lane h3 { margin: 0 0 var(--space-2); font-family: var(--font-sans); font-size: var(--text-md); font-weight: 700; color: var(--text-strong); }
+.sol-lane p { font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.55; margin: 0; }
+.sol-lane code { background: var(--surface-1); padding: 1px 5px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; color: var(--text-strong); }
+
+@media (max-width: 720px) {
+  .solution-view { padding: var(--space-5) var(--space-4); }
+  .solution-hero h1 { font-size: 26px; }
+}

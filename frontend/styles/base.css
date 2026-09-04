@@ -1,0 +1,131 @@
+/* =========================================================================
+   Base / Reset — Huawei Cloud Copilot
+   Contrato: .claude/skills/design-system/SKILL.md
+   ========================================================================= */
+@layer reset, tokens, base, components, utilities;
+
+/* --- Fuentes self-hosted (zero-build, /vendor/fonts/) -------------------- */
+/* Variable woff2, font-display: swap, size-adjust para no comer layout shift */
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-light.ttf") format("truetype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../vendor/fonts/inter.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 100%;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../vendor/fonts/jetbrains-mono.woff2") format("woff2-variations");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 100%;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../vendor/fonts/source-serif-4.woff2") format("woff2-variations");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 100%;
+}
+
+@layer reset {
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+}
+
+@layer base {
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background: var(--surface-sunken);
+    color: var(--text-strong);
+    font-size: var(--text-base);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Atmosphere: grano neutro sutil + vignette (no brand, no repaint).
+     Segunda capa fija, pointer-events none → no cuesta repaint. */
+  body::before {
+    content: "";
+    position: fixed; inset: 0;
+    background:
+      radial-gradient(1200px 600px at 80% -10%, oklch(0.30 0.01 250 / 0.10), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, oklch(0.20 0.01 250 / 0.08), transparent 60%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* --- Scrollbar --- */
+  ::-webkit-scrollbar        { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track  { background: transparent; }
+  ::-webkit-scrollbar-thumb  { background: var(--neutral-400); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--neutral-300); }
+  .sidebar, .messages, .mcp-panel, .obs-view, .conversation-list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--neutral-400) transparent;
+  }
+
+  /* --- Tipografía: serif SOLO h1/h2, sans el resto --- */
+  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 700; letter-spacing: -0.01em; }
+  h1 { font-size: var(--text-h1); line-height: 1.2; }
+  h2 { font-size: var(--text-h2); line-height: 1.25; }
+  h3 { font-family: var(--font-sans); font-size: var(--text-h3); font-weight: 600; color: var(--text-strong); letter-spacing: -0.01em; margin-bottom: var(--space-2); }
+  hr { border: none; border-top: 1px solid var(--border-2); margin: var(--space-4) 0; }
+  code { font-family: var(--font-mono); }
+  .muted { color: var(--text-secondary); }
+
+  /* --- Foco visible global, con contraste sobre cualquier superficie --- */
+  :focus-visible {
+    outline: 2px solid var(--border-3);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  /* Foco sobre brand/CTA usa el rojo (acento de marca permitido) */
+  button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+
+  /* --- Reduced motion --- */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

@@ -1,0 +1,8 @@
+# Dependencias de desarrollo/CI (no van a la imagen de prod).
+-r requirements.txt
+pytest==8.3.4
+# Sin este plugin, los ~18 tests `async def` no corren: pytest los reporta como
+# fallidos ("async def functions are not natively supported"). El modo auto está
+# configurado en pytest.ini.
+pytest-asyncio==0.25.0
+ruff==0.8.4

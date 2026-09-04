@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Styleguide — Huawei Cloud Copilot</title>
+  <link rel="stylesheet" href="/static/style.css?v=35">
+  <style>
+    /* layout propio del styleguide (no toca la app) */
+    .sg { max-width: 1100px; margin: 0 auto; padding: 32px 24px 96px; position: relative; z-index: 1; }
+    .sg h1 { font-size: 28px; margin-bottom: 4px; }
+    .sg .sg-lede { color: var(--text-secondary); margin-bottom: 32px; }
+    .sg section { margin-bottom: 40px; }
+    .sg section > h2 { font-size: 18px; margin-bottom: 16px; border-bottom: 1px solid var(--border-2); padding-bottom: 8px; }
+    .sg-grid { display: grid; gap: 12px; }
+    .sg-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+    .sg-grid.cols-6 { grid-template-columns: repeat(6, 1fr); }
+    .sw { border: 1px solid var(--border-2); border-radius: var(--radius-md); overflow: hidden; }
+    .sw-chip { height: 64px; }
+    .sw-meta { padding: 8px 10px; font-family: var(--font-mono); font-size: 11px; }
+    .sw-meta b { display: block; font-family: var(--font-sans); font-weight: 600; font-size: 12px; color: var(--text-strong); margin-bottom: 2px; }
+    .sw-meta span { color: var(--text-secondary); }
+    .sw-meta .cr { color: var(--text-strong); }
+    .sw-meta .cr.bad { color: var(--semantic-error); }
+    .elev-card { padding: 20px; border-radius: var(--radius-md); }
+    .elev-1 { background: var(--surface-1); box-shadow: var(--elev-1); }
+    .elev-2 { background: var(--surface-2); box-shadow: var(--elev-2); }
+    .elev-3 { background: var(--surface-3); box-shadow: var(--elev-3); }
+    .type-row { display: flex; align-items: baseline; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border-1); }
+    .type-row .label { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); width: 140px; flex: none; }
+    .focus-demo { display: flex; gap: 12px; flex-wrap: wrap; }
+    .focus-demo button, .focus-demo a { padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-2); background: var(--surface-3); color: var(--text-strong); font-family: var(--font-sans); cursor: pointer; }
+    .deut { filter: url(#deut); }
+    .sg-theme-toggle { position: fixed; top: 12px; right: 16px; z-index: 2; }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute">
+    <filter id="deut"><feColorMatrix type="matrix" values="0.625 0.375 0 0 0  0.7 0.3 0 0 0  0 0.3 0.7 0 0  0 0 0 1 0"/></filter>
+  </svg>
+
+  <button class="sg-theme-toggle" onclick="document.documentElement.setAttribute('data-theme', document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark')">toggle theme</button>
+
+  <main class="sg">
+    <h1>Styleguide — Huawei Cloud Copilot</h1>
+    <p class="sg-lede">Instrumento de aceptación de FASE 1. Cada color con su nombre y ratio de contraste; elevaciones, escala tipográfica, foco y simulación deuteranopía.</p>
+
+    <section>
+      <h2>Marca + regla del rojo</h2>
+      <div class="sg-grid cols-3" id="brand"></div>
+      <p class="muted" style="margin-top:12px"><code>--brand-primary</code> sólo CTA / crítico / un acento por pantalla.</p>
+    </section>
+
+    <section>
+      <h2>Categórica — cat-1..6 (deuteranopía-safe)</h2>
+      <div class="sg-grid cols-6" id="cat"></div>
+      <h3 style="margin-top:18px">Simulación deuteranopía</h3>
+      <div class="sg-grid cols-6" id="cat-deut"></div>
+    </section>
+
+    <section>
+      <h2>Semántica de datos</h2>
+      <div class="sg-grid cols-3" id="data"></div>
+    </section>
+
+    <section>
+      <h2>Estados semánticos (UI)</h2>
+      <div class="sg-grid cols-3" id="semantic"></div>
+    </section>
+
+    <section>
+      <h2>Superficies + texto (contraste)</h2>
+      <div class="sg-grid cols-3" id="surface"></div>
+    </section>
+
+    <section>
+      <h2>Elevación (superficie + borde)</h2>
+      <div class="sg-grid cols-3">
+        <div class="elev-card elev-1"><b>elev-1</b><br><span class="muted">hairline</span></div>
+        <div class="elev-card elev-2"><b>elev-2</b><br><span class="muted">card</span></div>
+        <div class="elev-card elev-3"><b>elev-3</b><br><span class="muted">modal / raised</span></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Escala tipográfica</h2>
+      <div id="type"></div>
+    </section>
+
+    <section>
+      <h2>Foco visible</h2>
+      <div class="focus-demo">
+        <button>Botón</button>
+        <a href="#">Link</a>
+        <input placeholder="input" style="padding:8px;border-radius:var(--radius-sm);border:1px solid var(--border-2);background:var(--surface-3);color:var(--text-strong)">
+        <button style="background:var(--brand-primary);color:var(--text-on-brand);border-color:var(--brand-primary)">CTA</button>
+      </div>
+      <p class="muted" style="margin-top:10px">Tab por cada uno para ver el outline sobre su superficie.</p>
+    </section>
+  </main>
+
+  <script>
+    const cs = getComputedStyle(document.documentElement);
+    function v(name) { return cs.getPropertyValue(name).trim(); }
+    // oklch (y cualquier color CSS) → [r,g,b] 0-255. Chromium serializa
+    // getComputedStyle().color como oklch(...), así que convertimos a sRGB.
+    const _c = document.createElement('canvas').getContext('2d');
+    function oklchToRgb(L, C, H) {
+      const h = H * Math.PI / 180;
+      const a = C * Math.cos(h), b = C * Math.sin(h);
+      const l_ = L + 0.3963377776*a + 0.2158037573*b;
+      const m_ = L - 0.1055613458*a - 0.0638541728*b;
+      const s_ = L - 0.0894841775*a - 1.2914855480*b;
+      const l = l_**3, m = m_**3, s = s_**3;
+      let r = +4.0767416621*l - 3.3077115913*m + 0.2309699292*s;
+      let g = -1.2684380046*l + 2.6097574011*m - 0.3413193965*s;
+      let bl = -0.0041960863*l - 0.7034186147*m + 1.7076147010*s;
+      const enc = x => { x = Math.max(0, Math.min(1, x)); return x <= 0.0031308 ? 12.92*x : 1.055*Math.pow(x, 1/2.4) - 0.055; };
+      return [enc(r)*255, enc(g)*255, enc(bl)*255];
+    }
+    function toRgb(c) {
+      c = c.trim();
+      const okl = c.match(/oklch\(([^)]+)\)/);
+      if (okl) {
+        const p = okl[1].split(/[ /]+/).map(Number); // L C H [A]
+        return oklchToRgb(p[0], p[1], p[2]);
+      }
+      // hex / rgb / hsl → canvas normaliza a rgb(...)
+      _c.fillStyle = '#000'; _c.fillStyle = c;
+      const m = _c.fillStyle.match(/rgba?\(([^)]+)\)/)[1].split(/[ ,]/).map(Number);
+      return [m[0], m[1], m[2]];
+    }
+    function lum([r,g,b]) {
+      const f = x => { x /= 255; return x <= 0.03928 ? x/12.92 : Math.pow((x+0.055)/1.055, 2.4); };
+      return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b);
+    }
+    function ratio(a, b) { const l1 = lum(toRgb(a)), l2 = lum(toRgb(b)); const hi = Math.max(l1,l2), lo = Math.min(l1,l2); return ((hi+0.05)/(lo+0.05)).toFixed(2); }
+    function swatch(name, val, on, need) {
+      const r = on ? ratio(val, on) : null;
+      const bad = r && need && parseFloat(r) < need;
+      return `<div class="sw"><div class="sw-chip" style="background:${val}"></div><div class="sw-meta"><b>${name}</b><span>${val}</span>${r?`<br><span class="cr ${bad?'bad':''}">CR ${r}:1${need?` (need ${need})`:''}</span>`:''}</div></div>`;
+    }
+    function fill(id, names, on, need) { document.getElementById(id).innerHTML = names.map(n => swatch(n, v(n), on, need)).join(''); }
+    // Brand / categórica / datos / semánticos = iconos y fills → 3:1 (no son body text).
+    fill('brand', ['--brand-primary','--brand-primary-hover','--brand-primary-active','--brand-primary-subtle','--brand-primary-border'], v('--surface-3'), 3);
+    fill('cat', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'), 3);
+    fill('cat-deut', ['--cat-1','--cat-2','--cat-3','--cat-4','--cat-5','--cat-6'], v('--surface-3'), 3);
+    document.getElementById('cat-deut').classList.add('deut');
+    fill('data', ['--data-positive','--data-neutral','--data-warning','--data-negative'], v('--surface-3'), 3);
+    fill('semantic', ['--semantic-error','--semantic-success','--semantic-warning','--semantic-info'], v('--surface-3'), 3);
+    // Superficies = informativo (sin umbral); texto sobre surface-2 → 4.5; bordes → 3; text-on-brand → 4.5.
+    const sRow = document.getElementById('surface');
+    const surfaces = ['--surface-sunken','--surface-1','--surface-2','--surface-3','--surface-hover'].map(n => swatch(n, v(n), null, null)).join('');
+    const texts = ['--text-strong','--text-secondary','--text-placeholder'].map(n => swatch(n, v(n), v('--surface-2'), 4.5)).join('');
+    const borders = swatch('--border-1', v('--border-1'), null, null) +
+      ['--border-2','--border-3'].map(n => swatch(n, v(n), v('--surface-2'), 3)).join('');
+    sRow.innerHTML = surfaces + texts + borders + swatch('--text-on-brand', v('--text-on-brand'), v('--brand-primary'), 4.5);
+
+    const types = [
+      ['--font-serif','--text-display','Display (serif)'],['--font-serif','--text-h1','H1 (serif)'],['--font-serif','--text-h2','H2 (serif)'],
+      ['--font-sans','--text-h3','H3 (sans)'],['--font-sans','--text-body','Body (sans)'],['--font-sans','--text-sm','Small (sans)'],
+      ['font-mono','--text-mono','Mono / datos']
+    ];
+    document.getElementById('type').innerHTML = types.map(([f,s,label]) =>
+      `<div class="type-row"><span class="label">${label} · ${s}</span><span style="font-family:var(${f==='font-mono'?'--font-mono':f});font-size:var(${s})">Huawei Cloud · Terraform pipeline</span></div>`
+    ).join('');
+  </script>
+</body>
+</html>

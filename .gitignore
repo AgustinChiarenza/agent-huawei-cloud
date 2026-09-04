@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.db
+*.tar.gz
+.env
+__pycache__/
+*.pyc
+
+# TLS cert/key — never commit (rotar el par si ya estuvo en historial)
+cert.pem
+key.pem
+*.pem
+
+# Caches de herramientas
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Config local de Claude Code (por máquina)
+**/.claude/settings.local.json

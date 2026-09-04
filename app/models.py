@@ -1,0 +1,181 @@
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, Float, Boolean, Text, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy.orm import relationship
+from .database import Base
+
+
+def _utcnow() -> datetime:
+    """UTC now timezone-aware (datetime.utcnow está deprecado)."""
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    """Usuario de la app (multi-tenant). Login con email + password (bcrypt)."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), nullable=False, unique=True, index=True)
+    password_hash = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+    is_admin = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+    huawei_credential = relationship(
+        "HuaweiCredential", back_populates="user", cascade="all, delete-orphan"
+    )
+    conversations = relationship("Conversation", back_populates="user")
+
+
+class HuaweiCredential(Base):
+    """AK/SK + región de Huawei Cloud de un usuario, cifradas en reposo (Fernet).
+
+    N:N con user — un usuario puede tener varias cuentas Huawei (prod, dev, otra
+    región). Una y sólo una está marcada `is_active` por usuario (la que se usa por
+    defecto en requests sin header `X-Credential-Id`). `alias` es un label libre
+    ("prod", "dev-la-south-2", …) para el selector del topbar.
+
+    Las AK/SK se desencriptan solo en memoria para pasarlas al subprocess de
+    Terraform / clientes SDK; nunca se loguean ni se vuelcan a os.environ del padre.
+    """
+
+    __tablename__ = "huawei_credentials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    access_key_enc = Column(Text, nullable=False)
+    secret_key_enc = Column(Text, nullable=False)
+    region = Column(String(64), nullable=False)
+    alias = Column(String(64), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+    user = relationship("User", back_populates="huawei_credential")
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    description = Column(Text, nullable=True)
+    system_prompt = Column(Text, nullable=False)
+    model_name = Column(String(100), nullable=False)
+    temperature = Column(Float, default=0.7)
+    enabled = Column(Boolean, default=True)
+    is_multi = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+    conversations = relationship("Conversation", back_populates="agent")
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=True)
+    agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # multi-tenant
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+    agent = relationship("Agent", back_populates="conversations")
+    user = relationship("User", back_populates="conversations")
+    messages = relationship("Message", back_populates="conversation", order_by="Message.created_at")
+    tool_logs = relationship("ToolLog", back_populates="conversation")
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False)
+    role = Column(String(20), nullable=False)  # "user" or "assistant"
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+    conversation = relationship("Conversation", back_populates="messages")
+
+
+class ToolLog(Base):
+    __tablename__ = "tool_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False)
+    tool_name = Column(String(100), nullable=False)
+    request_payload = Column(Text, nullable=True)
+    response_payload = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False)  # "success", "error", "skipped"
+    created_at = Column(DateTime, default=_utcnow)
+
+    conversation = relationship("Conversation", back_populates="tool_logs")
+
+
+class Insight(Base):
+    """Alerta proactiva generada por el agente IA a partir de un detector."""
+
+    __tablename__ = "insights"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(40), nullable=False)  # idle|stopped_billable|cpu_spike|cost_projection|new_stopped|...
+    severity = Column(String(20), nullable=False)  # info|warn|critical
+    title = Column(String(255), nullable=False)
+    body = Column(Text, nullable=False)
+    data_json = Column(Text, nullable=True)
+    fingerprint = Column(String(120), nullable=False, index=True)  # dedup estable
+    acknowledged = Column(Boolean, default=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # multi-tenant
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class DailyReport(Base):
+    """Reporte diario generado por el agente IA (1 por fecha por usuario)."""
+
+    __tablename__ = "daily_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    date = Column(String(10), nullable=False, index=True)  # YYYY-MM-DD
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # multi-tenant
+    body_md = Column(Text, nullable=False)
+    data_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+    __table_args__ = (UniqueConstraint("user_id", "date", name="uq_daily_reports_user_date"),)
+
+
+class AppSetting(Base):
+    """Settings clave-valor persistidos (budget mensual, umbrales, etc.).
+    Overridea a los defaults de env cuando están seteados. Por usuario."""
+
+    __tablename__ = "app_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # multi-tenant
+    key = Column(String(64), nullable=False)
+    value = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_app_settings_user_key"),)
+
+
+class ProposedAction(Base):
+    """Acción correctiva propuesta por el loop proactivo a partir de un finding
+    FinOps (idle, evs_unused, elb_no_backends…). Flujo: pending → approved → applied
+    (o rejected/failed). Ejecución gated 2 pasos: approve (ver) → apply (ejecutar)."""
+
+    __tablename__ = "proposed_actions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    kind = Column(String(32), nullable=False)  # stop_ecs|start_ecs|resize_ecs|delete_evs|delete_elb
+    target_type = Column(String(20), nullable=False)  # ecs|evs|elb
+    target_id = Column(String(128), nullable=False)
+    target_name = Column(String(255), nullable=True)
+    reason = Column(String(500), nullable=False)
+    params_json = Column(Text, nullable=True)  # flavor, region, etc.
+    status = Column(String(16), nullable=False, default="pending", index=True)  # pending|approved|rejected|applied|failed
+    result_json = Column(Text, nullable=True)  # output de la ejecución
+    created_at = Column(DateTime, default=_utcnow)
+    resolved_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (UniqueConstraint("user_id", "kind", "target_id", "status", name="uq_action_pending_dedup"),)

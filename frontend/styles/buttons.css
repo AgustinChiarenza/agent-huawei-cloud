@@ -1,0 +1,46 @@
+/* === Composer buttons === */
+/* CTA primario (rojo de marca) — el único CTA primario del composer. */
+.input-area button {
+  background: var(--brand-primary);
+  color: var(--text-on-brand);
+  border: none;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--text-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast);
+}
+.input-area button:hover { background: var(--brand-primary-hover); }
+.input-area button:active { background: var(--brand-primary-active); transform: translateY(1px); }
+.input-area button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Botón quitar archivo (ghost) — destructivo en hover */
+.file-remove {
+  background: none !important;
+  color: var(--text-secondary) !important;
+  padding: 2px var(--space-2) !important;
+  font-size: var(--text-base);
+  border: 1px solid var(--border-2) !important;
+  border-radius: var(--radius-sm) !important;
+  cursor: pointer;
+}
+.file-remove:hover { color: var(--semantic-error) !important; border-color: var(--semantic-error) !important; }
+
+/* === Attach / Mic (iconos outline dentro del composer) === */
+#attach-btn, #mic-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 40px; min-width: 40px; height: 40px; padding: 0;
+  background: transparent; border: 1px solid transparent;
+  color: var(--text-secondary); border-radius: var(--radius-md);
+  transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+#attach-btn:hover, #mic-btn:hover { background: var(--surface-hover); color: var(--text-strong); }
+/* recording = estado funcional (no brand) */
+#mic-btn.recording { background: var(--semantic-error); border-color: var(--semantic-error); color: var(--text-on-brand); animation: mic-pulse 1s infinite; }
+#mic-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--semantic-error) 40%, transparent); }
+  50%      { box-shadow: 0 0 0 8px color-mix(in srgb, var(--semantic-error) 0%, transparent); }
+}

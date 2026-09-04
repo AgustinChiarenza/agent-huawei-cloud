@@ -1,0 +1,190 @@
+/* =========================================================================
+   Design tokens — Huawei Cloud Copilot
+   Dirección: consola editorial técnica (dark por defecto).
+   Contrato: .claude/skills/design-system/SKILL.md (fuente #1).
+
+   REGLA DEL ROJO — --brand-primary se usa SOLO en:
+     (a) CTA primario, (b) estado crítico/error, (c) máximo un acento de
+     marca por pantalla. KPIs, series de chart, celdas, labels y <strong>
+     NO usan rojo: usan --data-* o --cat-*.  Ver SKILL.md §1.1.
+   ========================================================================= */
+
+:root {
+  /* --- Marca (rojo Huawei) — señal, no campo ------------------------------ */
+  --brand-primary: oklch(0.58 0.24 27);
+  /* hover/active/subtle/border se DERIVAN, no son tokens nuevos */
+  --brand-primary-hover:  color-mix(in oklch, var(--brand-primary) 88%, white 12%);
+  --brand-primary-active: color-mix(in oklch, var(--brand-primary) 90%, black 10%);
+  --brand-primary-subtle: color-mix(in oklch, var(--brand-primary) 14%, transparent);
+  --brand-primary-border: color-mix(in oklch, var(--brand-primary) 40%, transparent);
+  /* gradientes reservados para el panel de marca del login (excepción brand) */
+  --brand-gradient: linear-gradient(135deg, oklch(0.58 0.24 27) 0%, oklch(0.50 0.22 27) 50%, oklch(0.32 0.14 27) 100%);
+  --brand-gradient-deep: linear-gradient(155deg, oklch(0.12 0.02 27) 0%, oklch(0.28 0.12 27) 38%, oklch(0.50 0.22 27) 100%);
+  --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px color-mix(in oklch, var(--brand-primary) 18%, transparent);
+
+  /* --- Categórica para charts (deuteranopía-safe) ------------------------- */
+  /* L=0.62 C=0.16, hue evita colisión rojo-verde. Verificar en styleguide. */
+  --cat-1: oklch(0.62 0.16 250);  /* azul       */
+  --cat-2: oklch(0.62 0.16 205);  /* cian       */
+  --cat-3: oklch(0.62 0.16 165);  /* teal       */
+  --cat-4: oklch(0.62 0.16  95);  /* lima       */
+  --cat-5: oklch(0.62 0.16  55);  /* ámbar      */
+  --cat-6: oklch(0.62 0.16  15);  /* rojo-naranja (serie, no brand) */
+
+  /* --- Semántica de datos ------------------------------------------------- */
+  --data-positive: oklch(0.70 0.13 165);  /* bajas, salud, OK        */
+  --data-neutral:  oklch(0.72 0.02 250);  /* valor común             */
+  --data-warning:  oklch(0.75 0.15  85);  /* atención                */
+  --data-negative: oklch(0.62 0.20  25);  /* valor negativo (no brand) */
+
+  /* --- Estados semánticos (UI) -------------------------------------------- */
+  --semantic-error:   oklch(0.70 0.20 25);
+  --semantic-error-bg:   color-mix(in oklch, var(--semantic-error) 14%, transparent);
+  --semantic-success: oklch(0.75 0.15 165);
+  --semantic-success-bg: color-mix(in oklch, var(--semantic-success) 14%, transparent);
+  --semantic-warning: oklch(0.80 0.15 85);
+  --semantic-warning-bg: color-mix(in oklch, var(--semantic-warning) 14%, transparent);
+  --semantic-info:    oklch(0.70 0.13 250);
+
+  /* --- Superficies (dark por defecto, neutro frío-azul) -------------------- */
+  --surface-sunken: oklch(0.16 0.008 250);  /* app bg / wells   */
+  --surface:        oklch(0.20 0.008 250);  /* sidebar / panels */
+  --surface-alt:    oklch(0.24 0.009 250);  /* cards raised    */
+  --surface-hover:  oklch(0.27 0.009 250);
+
+  /* Elevación = superficie + borde (la sombra es secundaria en dark) */
+  --surface-1: var(--surface-sunken);
+  --surface-2: var(--surface);
+  --surface-3: var(--surface-alt);
+  --border-1: oklch(0.28 0.005 250);   /* hairline decorativo (no funcional) */
+  --border-2: oklch(0.50 0.006 250);   /* cards / inputs — 3:1 sobre surface */
+  --border-3: oklch(0.55 0.007 250);   /* foco / énfasis — 3:1 sobre surface */
+  --elev-1: 0 1px 0 var(--border-1);
+  --elev-2: 0 1px 0 var(--border-2), 0 4px 14px oklch(0.02 0 0 / 0.35);
+  --elev-3: 0 1px 0 var(--border-3), 0 18px 48px oklch(0.02 0 0 / 0.55);
+
+  /* --- Texto -------------------------------------------------------------- */
+  --text-strong:     oklch(0.93 0.004 250);
+  --text-secondary:  oklch(0.70 0.010 250);
+  --text-placeholder: oklch(0.62 0.010 250);  /* 4.5:1 sobre surface-2 */
+  --text-on-brand:   oklch(0.98 0 0);
+
+  /* --- Bordes (aliases deprecated → nueva escala) -------------------------- */
+  --border-color: var(--border-2);   /* deprecated: usar --border-2 */
+  --border-strong: var(--border-3);  /* deprecated: usar --border-3 */
+
+  /* --- Sombras (aliases deprecated → elev) --------------------------------- */
+  --shadow-sm: var(--elev-1);  /* deprecated: usar --elev-1 */
+  --shadow-md: var(--elev-2);  /* deprecated: usar --elev-2 */
+  --shadow-lg: var(--elev-3);  /* deprecated: usar --elev-3 */
+
+  /* --- Neutros fríos (aliases deprecated, escala oklch) -------------------- */
+  --neutral-900: oklch(0.16 0.008 250);
+  --neutral-800: oklch(0.20 0.008 250);
+  --neutral-700: oklch(0.24 0.009 250);
+  --neutral-600: oklch(0.27 0.009 250);
+  --neutral-500: oklch(0.32 0.010 250);
+  --neutral-400: oklch(0.38 0.010 250);
+  --neutral-300: oklch(0.52 0.010 250);
+  --neutral-200: oklch(0.72 0.010 250);
+  --neutral-100: oklch(0.90 0.004 250);
+
+  /* --- Tipografía — tres familias, roles no superpuestos ------------------- */
+  /* sans = UI · mono = datos/logs/código · serif = SOLO h1/h2 + pull-quotes */
+  --font-sans:  "Huawei Sans", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-mono:  "JetBrains Mono", "SF Mono", "Fira Code", Consolas, monospace;
+  --font-serif: "Source Serif 4", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --font-display: var(--font-sans);  /* deprecated: h1/h2 → --font-serif, títulos → --font-sans */
+
+  /* Escala tipográfica con roles nombrados */
+  --text-display: 34px;
+  --text-h1: 22px;
+  --text-h2: 18px;
+  --text-h3: 15px;
+  --text-body: 14px;
+  --text-mono: 13px;
+  /* tamaños legacy (deprecated pero vigentes) */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+
+  /* --- Marca -------------------------------------------------------------- */
+  --brand-name: "Huawei Cloud Copilot";
+  --brand-tagline: "IaC + FinOps + Ops con IA";
+
+  /* --- Espaciado ---------------------------------------------------------- */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-7: 32px;
+
+  /* --- Layout ------------------------------------------------------------- */
+  --sidebar-w: 268px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 52px;
+
+  /* --- Movimiento --------------------------------------------------------- */
+  --duration-fast: 140ms;
+  --duration-normal: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --transition-metric: 380ms;
+
+  /* --- Iconos ------------------------------------------------------------- */
+  --icon-sm: 16px;
+  --icon-md: 20px;
+
+  /* --- Radios ------------------------------------------------------------- */
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+}
+
+/* =========================================================================
+   Light theme — override sobre :root dark. Invertir superficies y texto.
+   ========================================================================= */
+[data-theme="light"] {
+  --surface-sunken: oklch(0.97 0.004 250);
+  --surface:        oklch(1.00 0 0);
+  --surface-alt:    oklch(0.96 0.005 250);
+  --surface-hover:  oklch(0.93 0.006 250);
+
+  --surface-1: var(--surface-sunken);
+  --surface-2: var(--surface);
+  --surface-3: var(--surface-alt);
+  --border-1: oklch(0.90 0.005 250);
+  --border-2: oklch(0.86 0.005 250);
+  --border-3: oklch(0.78 0.006 250);
+
+  --text-strong:     oklch(0.18 0.010 250);
+  --text-secondary:  oklch(0.42 0.012 250);
+  --text-placeholder: oklch(0.58 0.010 250);
+
+  --neutral-100: oklch(0.42 0.010 250);
+
+  --brand-primary: oklch(0.50 0.22 27);
+  --brand-primary-hover:  color-mix(in oklch, var(--brand-primary) 88%, black 12%);
+  --brand-primary-active: color-mix(in oklch, var(--brand-primary) 90%, black 18%);
+  --brand-primary-subtle: color-mix(in oklch, var(--brand-primary) 10%, white);
+  --brand-primary-border: color-mix(in oklch, var(--brand-primary) 35%, white);
+
+  --cat-1: oklch(0.55 0.18 250);
+  --cat-2: oklch(0.55 0.16 205);
+  --cat-3: oklch(0.50 0.14 165);
+  --cat-4: oklch(0.58 0.16  95);
+  --cat-5: oklch(0.62 0.17  55);
+  --cat-6: oklch(0.55 0.20  15);
+
+  --data-positive: oklch(0.55 0.14 165);
+  --data-neutral:  oklch(0.45 0.02 250);
+  --data-warning:  oklch(0.58 0.16  85);
+  --data-negative: oklch(0.52 0.20  25);
+
+  --elev-1: 0 1px 0 var(--border-1);
+  --elev-2: 0 1px 0 var(--border-2), 0 4px 16px oklch(0.20 0 0 / 0.07);
+  --elev-3: 0 1px 0 var(--border-3), 0 20px 52px oklch(0.20 0 0 / 0.10);
+  --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px color-mix(in oklch, var(--brand-primary) 10%, transparent);
+}
