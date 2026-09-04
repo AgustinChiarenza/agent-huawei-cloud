@@ -86,3 +86,22 @@ def test_los_buckets_se_liberan(monkeypatch):
     for _ in range(10):
         rate_limit.is_rate_limited("/api/users/login", "ip:9.9.9.9", 5, 60)
     assert len(rate_limit._window) <= 2, len(rate_limit._window)
+
+
+def test_los_endpoints_que_cuestan_plata_tienen_limite():
+    """Deepgram (stt/tts) factura por llamada y /api/extract parsea PDFs."""
+    limitados = {prefix for prefix, _, _ in rate_limit.LIMITS}
+    for path in ("/api/stt", "/api/tts", "/api/extract"):
+        assert path in limitados, f"{path} sin rate limit"
+
+
+def test_tts_devuelve_429_al_pasarse(client):
+    tok = client.post(
+        "/api/users/register", json={"email": "rl@example.com", "password": "password123"}
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+    codes = [
+        client.post("/api/tts", json={"text": "hola"}, headers=headers).status_code
+        for _ in range(25)
+    ]
+    assert 429 in codes, codes

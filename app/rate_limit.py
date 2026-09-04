@@ -30,6 +30,11 @@ LIMITS = [
     ("/api/tf/write", 10, 60),         # 10/min
     ("/api/insights/report/generate", 10, 60),
     ("/api/insights/ask", 10, 60),
+    # Deepgram factura por llamada y /api/extract parsea PDFs (CPU): sin límite,
+    # una pestaña en loop se traduce directo en gasto y en el worker saturado.
+    ("/api/stt", 20, 60),
+    ("/api/tts", 20, 60),
+    ("/api/extract", 10, 60),
 ]
 
 # Confiar en X-Forwarded-For SÓLO detrás de un proxy propio. Expuesto directo
