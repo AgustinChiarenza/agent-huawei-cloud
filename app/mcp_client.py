@@ -5,8 +5,10 @@ Dos MCPs, ambos locales (docker-compose, misma red → service names):
   - **terraform-mcp** (MCP_TERRAFORM_URL): registro público de Terraform —
     lookups de versión/source de providers y módulos. Streamable HTTP en /mcp.
   - **hwc-ops-mcp** (MCP_HUAWEI_URL): Huawei Cloud Ops — tools live de ECS/VPC/
-    EIP/EVS/OBS/... (38 tools). El contenedor tiene AK/SK; el app le pasa la
-    región como argumento.
+    EIP/EVS/OBS/... (38 tools). El contenedor tiene UNA AK/SK fija y el app le
+    pasa la región como argumento. Por eso sólo se rutea ahí si la cuenta del
+    request coincide con la del contenedor (`MCP_HUAWEI_ACCOUNT_AK`): si no,
+    le estaríamos mostrando la infra del operador a otro usuario.
 
 Routing por intención (ver `_is_live_ops_query` / `_is_registry_query`):
   - query de **lectura** sobre recursos reales (listar ECS, qué VPC tengo…) →
@@ -30,6 +32,48 @@ logger = logging.getLogger(__name__)
 
 MCP_TERRAFORM_URL = os.getenv("MCP_TERRAFORM_URL", "").rstrip("/")
 MCP_HUAWEI_URL = os.getenv("MCP_HUAWEI_URL", "").rstrip("/")
+
+# El contenedor de hwc-ops arranca con UNA sola AK/SK (ver docker-compose:
+# HUAWEI_ACCESS_KEY viene de TF_VAR_access_key). Todo lo que responde es de ESA
+# cuenta, sin importar quién pregunte: en un deploy multi-usuario, rutear ahí la
+# consulta de otro usuario le muestra infra y costos ajenos.
+# Mientras el MCP no acepte credenciales por request (rediseño), sólo lo usamos
+# cuando la cuenta del request ES la del contenedor. Para el resto devolvemos
+# "skipped" y el agente responde con los datos propios del usuario (que salen
+# del SDK local, ya scopeado por credenciales en obs_client).
+MCP_HUAWEI_ACCOUNT_AK = (
+    os.getenv("MCP_HUAWEI_ACCOUNT_AK") or os.getenv("TF_VAR_access_key", "")
+).strip()
+
+_hwc_ops_denied_logged = False
+
+
+def _hwc_ops_allowed() -> bool:
+    """¿La cuenta del request es la misma que la del contenedor de hwc-ops?"""
+    global _hwc_ops_denied_logged
+    if not MCP_HUAWEI_ACCOUNT_AK:
+        # Sin saber con qué cuenta corre el MCP no podemos garantizar nada.
+        if not _hwc_ops_denied_logged:
+            logger.warning(
+                "hwc-ops MCP deshabilitado: falta MCP_HUAWEI_ACCOUNT_AK (la AK con la "
+                "que corre el contenedor). Sin eso no se puede verificar que no esté "
+                "sirviendo datos de otra cuenta."
+            )
+            _hwc_ops_denied_logged = True
+        return False
+    from . import credentials
+    creds = credentials.resolve_creds()
+    return creds is not None and creds.access_key == MCP_HUAWEI_ACCOUNT_AK
+
+
+_HWC_OPS_SKIP = {
+    "status": "skipped",
+    "result": (
+        "El MCP de Huawei Ops corre con una cuenta distinta a la tuya, así que no "
+        "se consulta (te devolvería infra y costos de otra cuenta). Los datos de tu "
+        "cuenta están en el dashboard de observabilidad y en /api/obs/*."
+    ),
+}
 
 # Keywords que activan el pipeline de MCP (terraform registry y/o hwc-ops).
 # Incluye recursos de Huawei Cloud para que los queries de listing disparen el
@@ -326,6 +370,8 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
 
         # 0) Cost / billing query → hwc-ops BSS tools (bss_*)
         if _is_cost_query(user_message) and MCP_HUAWEI_URL:
+            if not _hwc_ops_allowed():
+                return dict(_HWC_OPS_SKIP)
             bss_tool, bss_args = _pick_bss_tool(user_message)
             if bss_tool:
                 logger.info("MCP route → bss: tool=%s args=%s", bss_tool, bss_args)
@@ -334,6 +380,8 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
 
         # 1) Live Huawei Cloud ops (read-only) → hwc-ops MCP
         if _is_live_ops_query(user_message) and MCP_HUAWEI_URL:
+            if not _hwc_ops_allowed():
+                return dict(_HWC_OPS_SKIP)
             pick = _pick_hwc_tool(user_message)
             if pick:
                 hwc_tool, hwc_args = pick
@@ -360,6 +408,10 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
     # Los tools de escritura (ecs_create_server, vpc_delete_vpc, ...) están
     # prohibidos — la mutación de infra va por Terraform (plan/apply). Este
     # guard es la garantía real, independientemente del routing de arriba.
+    if url == MCP_HUAWEI_URL and MCP_HUAWEI_URL and not _hwc_ops_allowed():
+        logger.warning("MCP guard: hwc-ops bloqueado (cuenta del request != cuenta del MCP)")
+        return dict(_HWC_OPS_SKIP)
+
     if url == MCP_HUAWEI_URL and tool_name not in _HWC_READONLY_TOOLS:
         logger.warning("MCP guard: tool '%s' no es read-only → bloqueado", tool_name)
         return {

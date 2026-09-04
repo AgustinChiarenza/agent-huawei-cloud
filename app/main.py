@@ -189,7 +189,15 @@ async def _cloud_creds_mw(request, call_next):
     # Header opcional X-Credential-Id selecciona una cred específica (multi-cuenta).
     uid = getattr(request.state, "user_id", None)
     cred_id_raw = request.headers.get("x-credential-id")
-    cred_id = int(cred_id_raw) if cred_id_raw and cred_id_raw.isdigit() else None
+    if cred_id_raw is not None and not cred_id_raw.isdigit():
+        # Antes un header basura se ignoraba y la request seguía contra la cuenta
+        # activa: pedías datos de la cuenta X y recibías los de la Y sin enterarte.
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "X-Credential-Id inválido: se espera un entero."},
+        )
+    cred_id = int(cred_id_raw) if cred_id_raw else None
     credentials.set_request_credential_id(cred_id)
     if uid is not None:
         try:

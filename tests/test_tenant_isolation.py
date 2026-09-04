@@ -182,3 +182,48 @@ def test_bind_creds_propaga_al_thread_pool():
 
     assert sin_bind == [None] * 4          # comportamiento del pool crudo
     assert con_bind == [AK_A] * 4
+
+
+# --- 5. el MCP hwc-ops corre con UNA cuenta: no rutear la de otro ----------
+
+def test_hwc_ops_solo_si_la_cuenta_del_request_es_la_del_mcp(monkeypatch):
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_ACCOUNT_AK", AK_A)
+    _login(AK_A, SK_A)
+    assert mcp_client._hwc_ops_allowed() is True
+    _login(AK_B, SK_B)
+    assert mcp_client._hwc_ops_allowed() is False
+    credentials.clear()
+    assert mcp_client._hwc_ops_allowed() is False
+
+
+def test_hwc_ops_deshabilitado_si_no_se_declara_la_cuenta(monkeypatch):
+    """Sin MCP_HUAWEI_ACCOUNT_AK no se puede verificar de quién son los datos."""
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_ACCOUNT_AK", "")
+    _login(AK_A, SK_A)
+    assert mcp_client._hwc_ops_allowed() is False
+
+
+async def test_call_tool_no_rutea_a_hwc_ops_con_cuenta_ajena(monkeypatch):
+    """El routing por intención tiene que cortar ANTES de llamar al MCP."""
+    from app import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_URL", "http://hwc-ops:8080")
+    monkeypatch.setattr(mcp_client, "MCP_HUAWEI_ACCOUNT_AK", AK_A)
+
+    called = []
+
+    async def _boom(url, tool, args=None):
+        called.append(tool)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(mcp_client, "list_tools", _boom)
+
+    _login(AK_B, SK_B)  # usuario de OTRA cuenta
+    res = await mcp_client.call_tool("", "execute", {"query": "listame las ECS que tengo"})
+    assert res["status"] == "skipped"
+    assert "otra cuenta" in res["result"]
+    assert called == []

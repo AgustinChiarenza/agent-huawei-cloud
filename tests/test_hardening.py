@@ -117,3 +117,25 @@ def test_maas_https_not_required_by_default(monkeypatch):
     monkeypatch.setattr(maas_client, "MAAS_BASE_URL", "http://maas.internal/v1")
     monkeypatch.setattr(maas_client, "MAAS_API_KEY", "k")
     maas_client._check_config()  # no raise
+
+
+# --- X-Credential-Id inválido: 400 en vez de caer a la cuenta activa ---
+
+def test_x_credential_id_invalido_da_400(client):
+    """Un header basura se ignoraba y la request seguía contra la cuenta activa:
+    pedías la cuenta X y te respondía la Y sin decirte nada."""
+    tok = client.post(
+        "/api/users/register", json={"email": "h@example.com", "password": "password123"}
+    ).json()["access_token"]
+    headers = {**_auth_header(tok), "X-Credential-Id": "no-soy-un-int"}
+    res = client.get("/api/auth/status", headers=headers)
+    assert res.status_code == 400, res.text
+    assert "X-Credential-Id" in res.json()["detail"]
+
+
+def test_x_credential_id_valido_pasa(client):
+    tok = client.post(
+        "/api/users/register", json={"email": "h2@example.com", "password": "password123"}
+    ).json()["access_token"]
+    headers = {**_auth_header(tok), "X-Credential-Id": "7"}
+    assert client.get("/api/auth/status", headers=headers).status_code == 200
