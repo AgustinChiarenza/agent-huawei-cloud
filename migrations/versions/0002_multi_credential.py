@@ -25,9 +25,11 @@ def upgrade() -> None:
     if "alias" not in cols:
         op.add_column("huawei_credentials", sa.Column("alias", sa.String(64), nullable=True))
     if "is_active" not in cols:
+        # server_default "true" (no "1"): PostgreSQL rechaza DEFAULT 1 para BOOLEAN
+        # (DatatypeMismatch). "true" es válido en PG y en SQLite ≥ 3.23.
         op.add_column(
             "huawei_credentials",
-            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         )
 
     # Drop unique constraint/index on user_id (N:N). Names vary por dialect.
@@ -44,8 +46,9 @@ def upgrade() -> None:
             except Exception:  # noqa: BLE001
                 pass
 
-    # Data migration: marcar is_active=1 en todas las existentes (cada user tenía 1).
-    op.execute("UPDATE huawei_credentials SET is_active = 1 WHERE is_active IS NULL")
+    # Data migration: marcar is_active=true en todas las existentes (cada user tenía 1).
+    # "true" (no 1): PostgreSQL no admite asignar integer a BOOLEAN.
+    op.execute("UPDATE huawei_credentials SET is_active = true WHERE is_active IS NULL")
 
 
 def downgrade() -> None:
