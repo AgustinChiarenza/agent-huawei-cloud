@@ -11,9 +11,12 @@ las envuelven en `run_in_executor` para no bloquear el event loop.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from . import obs_client
@@ -21,6 +24,97 @@ from . import ecs_pricing
 from .obs_client import ObsError, require_creds
 
 logger = logging.getLogger(__name__)
+
+# --- Región: BSS Intl devuelve region_name en chino → traducir a ES ----------
+# Mapa de nombres chinos (formato BSS: "<zona>-<ciudad><n>") → etiqueta ES.
+# Prioridad: el nombre chino es autoritativo (BSS dice qué región es).
+_REGION_ZH_TO_ES: dict[str, str] = {
+    # China
+    "中国-香港": "Hong Kong",
+    "华北-北京一": "Beijing 1", "华北-北京二": "Beijing 2", "华北-北京四": "Beijing 4",
+    "华北-乌兰察布": "Ulanqab", "华北-乌兰察布一": "Ulanqab",
+    "华东-上海一": "Shanghai 1", "华东-上海二": "Shanghai 2",
+    "华南-广州": "Guangzhou", "华南-广州一": "Guangzhou",
+    "西南-贵阳一": "Guiyang 1",
+    # Latinoamérica
+    "拉美-圣地亚哥": "Santiago",
+    "拉美-圣保罗一": "São Paulo", "拉美-圣保罗二": "São Paulo 2",
+    "拉美-布宜诺斯艾利斯一": "Buenos Aires", "拉美-布宜诺斯艾利斯二": "Buenos Aires 2",
+    "拉美-利马一": "Lima",
+    "拉美-墨西哥城一": "Mexico City", "拉美-墨西哥城二": "Mexico City 2",
+    # APAC
+    "亚太-新加坡一": "Singapore", "亚太-新加坡二": "Singapore 2",
+    "亚太-雅加达一": "Jakarta", "亚太-吉隆坡一": "Kuala Lumpur",
+    "亚太-曼谷一": "Bangkok", "亚太-孟买一": "Mumbai",
+    "亚太-东京一": "Tokyo", "亚太-首尔一": "Seoul",
+    # EMEA
+    "欧洲-都柏林一": "Dublin", "欧洲-法兰克福一": "Frankfurt",
+    "欧洲-阿姆斯特丹一": "Amsterdam",
+    "非洲-约翰内斯堡一": "Johannesburg", "中东-迪拜一": "Dubai",
+    "俄罗斯-莫斯科一": "Moscow",
+}
+# Códigos de región → español (más estables que el nombre chino).
+_REGION_CODE_TO_ES: dict[str, str] = {
+    "la-south-2": "São Paulo", "sa-brazil-1": "São Paulo",
+    "sa-chile-1": "Santiago", "la-east-2": "Buenos Aires", "sa-east-1": "Buenos Aires",
+    "la-north-2": "Mexico City", "na-mexico-1": "Mexico City", "sa-mexico-1": "Mexico City",
+    "la-south-1": "Lima",
+    "ap-east-1": "Hong Kong", "cn-east-3": "Shanghai 1", "cn-east-2": "Shanghai 2",
+    "cn-north-4": "Beijing 4", "cn-north-1": "Beijing 1", "cn-north-2": "Beijing 2",
+    "cn-south-1": "Guangzhou", "cn-southwest-2": "Guiyang 1", "cn-north-9": "Ulanqab",
+    "ap-southeast-1": "Singapore", "ap-southeast-2": "Singapore 2",
+    "ap-southeast-3": "Jakarta", "ap-southeast-4": "Kuala Lumpur", "ap-southeast-5": "Bangkok",
+    "ap-south-1": "Mumbai", "ap-northeast-1": "Tokyo", "ap-northeast-2": "Osaka",
+    "eu-west-1": "Dublin", "eu-west-101": "Amsterdam", "eu-central-1": "Frankfurt",
+    "af-south-1": "Johannesburg", "me-east-1": "Dubai", "ru-northwest-1": "Moscow",
+}
+
+
+def translate_region(name: str | None, code: str | None = None) -> str | None:
+    """Traduce region_name (chino, autoritativo de BSS) o region code a ES.
+    Prioriza el nombre chino (es lo que BSS dice que es la región)."""
+    if not name and not code:
+        return None
+    if name and name in _REGION_ZH_TO_ES:
+        return _REGION_ZH_TO_ES[name]
+    if code and code in _REGION_CODE_TO_ES:
+        return _REGION_CODE_TO_ES[code]
+    return name or code
+
+
+# --- Cache en disco para BSS Intl (meses cerrados son inmutables) -----------
+_BSS_DISK_DIR = Path(__file__).resolve().parent.parent / "data" / "bss_cache"
+
+
+def _bss_disk_get(key: str) -> Any | None:
+    try:
+        p = _BSS_DISK_DIR / f"{key}.json"
+        if p.exists():
+            with p.open("r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("bss disk get falló (%s): %s", key, e)
+    return None
+
+
+def _bss_disk_set(key: str, data: Any) -> None:
+    try:
+        _BSS_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        p = _BSS_DISK_DIR / f"{key}.json"
+        with p.open("w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("bss disk set falló (%s): %s", key, e)
+
+
+def _is_closed_cycle(cycle: str) -> bool:
+    """True si el ciclo YYYY-MM ya cerró (mes pasado o anterior)."""
+    now = time.gmtime()
+    try:
+        y, m = int(cycle[:4]), int(cycle[5:7])
+    except (ValueError, IndexError):
+        return False
+    return (y, m) < (now.tm_year, now.tm_mon)
 
 # Ventana por defecto: últimos 15 min, granularidad 5 min (300 s).
 DEFAULT_WINDOW_MIN = 15
@@ -618,315 +712,26 @@ def _series_avg(points: list[dict]) -> float | None:
     return round(sum(vals) / len(vals), 2)
 
 
-# --- Billing ECS (FinOps por instancia, desde catálogo de precios) -----------
 
-import datetime as _dt  # noqa: E402
-
-
-def _month_bounds_ms() -> tuple[int, int]:
-    """(inicio de mes UTC → ahora) en ms."""
-    now = _dt.datetime.now(_dt.timezone.utc)
-    start = _dt.datetime(now.year, now.month, 1, tzinfo=_dt.timezone.utc)
-    return int(start.timestamp() * 1000), int(now.timestamp() * 1000)
-
-
-def _hours_in_month(now: _dt.datetime) -> float:
-    import calendar as _cal
-    return _cal.monthrange(now.year, now.month)[1] * 24.0
-
-
-def _hours_on_range(instance_id: str, from_ms: int, to_ms: int, period: int = 300) -> float:
-    """Horas encendida en [from,to] vía CES cpu_util (solo reporta si running)."""
-    try:
-        m = get_metric("SYS.ECS", "cpu_util", "instance_id", instance_id,
-                       period=period, _from_ms=from_ms, _to_ms=to_ms, _filter="average")
-    except Exception:  # noqa: BLE001
-        return 0.0
-    pts = [p for p in m["points"] if p.get("avg") is not None]
-    return round(len(pts) * period / 3600.0, 2)
-
-
-def _normalize_mode(cm: str | None) -> tuple[str, bool]:
-    """metadata.charging_mode: '0' = postpaid (pay-per-use), '1' = prepaid (yearly/monthly)."""
-    if cm == "0":
-        return "pay_per_use", False
-    if cm == "1":
-        return "yearly_monthly", False
-    return "pay_per_use", True
-
-
-def _parse_created(created: str | None) -> _dt.datetime | None:
-    if not created:
-        return None
-    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%S%z"):
-        try:
-            d = _dt.datetime.strptime(created, fmt)
-            if d.tzinfo is None:
-                d = d.replace(tzinfo=_dt.timezone.utc)
-            return d
-        except ValueError:
-            continue
-    return None
-
-
-def ecs_billing(instance: dict) -> dict:
-    """Costo de una ECS desde el catálogo + CES (horas encendida este mes).
-
-    `instance`: dict con id, flavor, region, created, charging_mode, status.
-    """
-    iid = instance.get("id")
-    flavor = instance.get("flavor")
-    region = instance.get("region")
-    mode, inferred = _normalize_mode(instance.get("charging_mode"))
-    prices = ecs_pricing.lookup_price(region, flavor)
-
-    now = _dt.datetime.now(_dt.timezone.utc)
-    frm_ms, to_ms = _month_bounds_ms()
-    hours_elapsed = round((to_ms - frm_ms) / 3600000.0, 2)
-    hours_total = _hours_in_month(now)
-    hours_remaining = round(hours_total - hours_elapsed, 2)
-
-    hours_on_month: float | None = None
-    consumed_month: float | None = None
-    projected_month: float | None = None
-    total_since_creation: float | None = None
-    unit_price: float | None = None
-    unit_label = ""
-    source = "none"
-
-    if prices:
-        if mode == "pay_per_use":
-            unit_price = prices["ondemand_hourly"]
-            unit_label = "hora"
-        elif mode == "ri":
-            unit_price = prices["ri_hourly"] or prices["ondemand_hourly"]
-            unit_label = "hora RI"
-
-    # --- BSS: horas y costo EXACTOS del mes (billing real) ---
-    bss = bss_ecs_usage()
-    bss_row = bss.get(iid) if bss else None
-    if bss_row is not None and mode in ("pay_per_use", "ri"):
-        hours_on_month = round(bss_row["usage_sec"] / 3600.0, 2)
-        consumed_month = round(bss_row["amount"], 2)
-        if bss_row["unit_price"]:
-            unit_price = bss_row["unit_price"]
-        if unit_price:
-            projected_month = round(consumed_month + max(0, hours_remaining) * unit_price, 2)
-        source = "bss"
-    elif prices and mode in ("pay_per_use", "ri") and unit_price is not None:
-        # Fallback CES 5-min (±5 min por ciclo)
-        hours_on_month = _hours_on_range(iid, frm_ms, to_ms, period=300)
-        consumed_month = round(hours_on_month * unit_price, 2)
-        projected_month = round(consumed_month + max(0, hours_remaining) * unit_price, 2)
-        total_since_creation = _lifetime_cost(iid, instance.get("created"), unit_price)
-        source = "ces_estimate"
-    elif prices and mode == "yearly_monthly":
-        monthly_fee = prices["monthly"]
-        unit_price = monthly_fee
-        unit_label = "mes"
-        consumed_month = monthly_fee
-        projected_month = monthly_fee
-        created_dt = _parse_created(instance.get("created"))
-        if created_dt and monthly_fee:
-            months = max(
-                1,
-                (now.year - created_dt.year) * 12 + (now.month - created_dt.month),
-            )
-            total_since_creation = round(months * monthly_fee, 2)
-        source = "catalog"
-
-    return {
-        "id": iid,
-        "name": instance.get("name"),
-        "flavor": flavor,
-        "region": region,
-        "mode": mode,
-        "mode_inferred": inferred,
-        "status": instance.get("status"),
-        "created": instance.get("created"),
-        "prices_found": prices is not None,
-        "resource_spec": prices.get("resource_spec") if prices else None,
-        "unit_price": unit_price,
-        "unit_label": unit_label,
-        "hours_on_month": hours_on_month,
-        "hours_elapsed_month": hours_elapsed,
-        "hours_total_month": hours_total,
-        "consumed_month": consumed_month,
-        "projected_month": projected_month,
-        "total_since_creation": total_since_creation,
-        "source": source,
-        "fetched_at": int(time.time() * 1000),
-    }
-
-
-def _lifetime_cost(iid: str | None, created: str | None, unit_price: float) -> float | None:
-    """Costo desde creación = horas encendida desde created × unit. CES acota a
-    ~30 días; si la ECS es más vieja, devolvemos None (no inventamos)."""
-    created_dt = _parse_created(created)
-    if not created_dt or not iid or not unit_price:
-        return None
-    now = _dt.datetime.now(_dt.timezone.utc)
-    from_ms = int(created_dt.timestamp() * 1000)
-    to_ms = int(now.timestamp() * 1000)
-    if (to_ms - from_ms) > 30 * 24 * 3600 * 1000:
-        return None  # fuera del rango práctico de CES
-    hours = _hours_on_range(iid, from_ms, to_ms, period=3600)
-    return round(hours * unit_price, 2)
-
-
-# --- BSS Intl: horas y costo EXACTOS por recurso (billing real) -------------
-_bss_cache: dict[str, Any] = {"key": None, "ts": 0.0, "data": None}
-_BSS_CACHE_TTL = 300.0  # 5 min
-
-
-def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
-    """Mapa {resource_id: {usage_sec, amount, unit_price, name}} desde BSS Intl
-    para el ciclo (mes YYYY-MM). None si BSS no disponible (sin SDK/permiso).
-    Cacheado 5 min por ciclo. usage_measure_id=6 → segundos."""
-    now = _dt.datetime.now(_dt.timezone.utc)
-    cycle = cycle or now.strftime("%Y-%m")
-    if _bss_cache["key"] == cycle and _bss_cache["data"] is not None \
-            and time.time() - _bss_cache["ts"] < _BSS_CACHE_TTL:
-        return _bss_cache["data"]
-    try:
-        from huaweicloudsdkbssintl.v2 import ListCustomerselfResourceRecordsRequest
-        c = obs_client.bss_client()
-        by_id: dict[str, dict] = {}
-        off = 0
-        for _ in range(50):  # tope 5000 records
-            req = ListCustomerselfResourceRecordsRequest(
-                cycle=cycle, cloud_service_type="hws.service.type.ec2",
-                limit=100, offset=off,
-            )
-            resp = c.list_customerself_resource_records(req)
-            page = getattr(resp, "fee_records", None) or []
-            for r in page:
-                rid = getattr(r, "resource_id", None)
-                if not rid:
-                    continue
-                d = by_id.setdefault(rid, {"usage_sec": 0.0, "amount": 0.0, "unit_price": None, "name": None})
-                d["usage_sec"] += float(getattr(r, "usage", 0) or 0)
-                d["amount"] += float(getattr(r, "amount", 0) or 0)
-                if d["unit_price"] is None and getattr(r, "unit_price", None):
-                    d["unit_price"] = float(r.unit_price)
-                if d["name"] is None and getattr(r, "resource_name", None):
-                    d["name"] = r.resource_name
-            if len(page) < 100:
-                break
-            off += 100
-        _bss_cache.update(key=cycle, ts=time.time(), data=by_id)
-        return by_id
-    except ObsError:
-        return None
-    except Exception as e:  # noqa: BLE001
-        logger.warning("BSS ecs usage falló: %s", e)
-        return None
-
-
-_billing_cache: dict[str, Any] = {"ts": 0.0, "data": None}
-_BILLING_CACHE_TTL = 45.0
-
-
-def _row_billing(r: dict, frm_ms: int, to_ms: int, hours_elapsed: float,
-                 hours_remaining: float, bss: dict | None) -> dict:
-    """Costo de una ECS para la overview. BSS (exacto) primero; fallback CES."""
-    mode, _ = _normalize_mode(r.get("charging_mode"))
-    prices = ecs_pricing.lookup_price(r.get("region"), r.get("flavor"))
-    spend = 0.0
-    proj = 0.0
-    hours_on: float | None = None
-    estimated = False
-    source = "none"
-
-    bss_row = bss.get(r.get("id")) if bss else None
-    if bss_row is not None and mode in ("pay_per_use", "ri"):
-        hours_on = round(bss_row["usage_sec"] / 3600.0, 2)
-        spend = bss_row["amount"]
-        u = bss_row["unit_price"] or (prices["ondemand_hourly"] if prices else None)
-        if u:
-            proj = spend + max(0.0, hours_remaining) * u
-        source = "bss"
-    elif prices and mode in ("pay_per_use", "ri"):
-        u = prices["ri_hourly"] or prices["ondemand_hourly"] if mode == "ri" else prices["ondemand_hourly"]
-        if u:
-            hours_on = _hours_on_range(r.get("id"), frm_ms, to_ms, period=300)
-            if hours_on == 0.0 and (r.get("status") or "").upper() in ("ACTIVE", "RUNNING"):
-                hours_on = hours_elapsed
-                estimated = True
-            spend = hours_on * u
-            proj = spend + max(0.0, hours_remaining) * u
-            source = "ces_estimate"
-    elif prices and mode == "yearly_monthly" and prices["monthly"]:
-        spend = prices["monthly"]
-        proj = prices["monthly"]
-        source = "catalog"
-
-    return {
-        "id": r.get("id"), "name": r.get("name"), "flavor": r.get("flavor"),
-        "mode": mode, "spend_month": round(spend, 2), "projected_month": round(proj, 2),
-        "hours_on_month": hours_on, "prices_found": prices is not None, "estimated": estimated,
-        "source": source,
-    }
-
-
-def ecs_billing_overview() -> dict[str, Any]:
-    """KPIs de flota ECS. BSS (exacto) si disponible; fallback CES (paralelo, cacheado)."""
-    now_mono = time.time()
-    if _billing_cache["data"] and now_mono - _billing_cache["ts"] < _BILLING_CACHE_TTL:
-        return _billing_cache["data"]
-
-    resources = list_resources()
-    ecs = [r for r in resources if r.get("type") == "ecs"]
-    now = _dt.datetime.now(_dt.timezone.utc)
-    frm_ms, to_ms = _month_bounds_ms()
-    hours_elapsed = round((to_ms - frm_ms) / 3600000.0, 2)
-    hours_total = _hours_in_month(now)
-    hours_remaining = round(hours_total - hours_elapsed, 2)
-
-    bss = bss_ecs_usage()  # una sola llamada BSS para toda la flota (cacheada 5 min)
-
-    from concurrent.futures import ThreadPoolExecutor
-    rows: list[dict] = []
-    if ecs:
-        with ThreadPoolExecutor(max_workers=min(8, len(ecs))) as ex:
-            futs = [ex.submit(_row_billing, r, frm_ms, to_ms, hours_elapsed, hours_remaining, bss) for r in ecs]
-            rows = [f.result() for f in futs]
-
-    by_mode: dict[str, dict[str, float]] = {}
-    total_month = 0.0
-    projected_month = 0.0
-    priced = 0
-    any_estimated = False
-    source = "bss" if bss is not None else "ces_estimate"
-    for row in rows:
-        if row["prices_found"]:
-            priced += 1
-        if row["estimated"] or row["source"] == "ces_estimate":
-            any_estimated = True
-        total_month += row["spend_month"]
-        projected_month += row["projected_month"]
-        bm = by_mode.setdefault(row["mode"], {"count": 0, "spend": 0.0})
-        bm["count"] += 1
-        bm["spend"] = round(bm["spend"] + row["spend_month"], 2)
-
-    rows.sort(key=lambda x: x["spend_month"], reverse=True)
-    for v in by_mode.values():
-        v["spend"] = round(v["spend"], 2)
-    by_id = {r["id"]: r["spend_month"] for r in rows if r.get("id")}
-    result = {
-        "ecs_count": len(ecs),
-        "priced_count": priced,
-        "total_month": round(total_month, 2),
-        "projected_month": round(projected_month, 2),
-        "by_mode": by_mode,
-        "by_id": by_id,
-        "top_n": rows[:10],
-        "hours_elapsed_month": hours_elapsed,
-        "hours_total_month": hours_total,
-        "estimated": any_estimated,
-        "source": source,
-        "fetched_at": int(time.time() * 1000),
-    }
-    _billing_cache["ts"] = now_mono
-    _billing_cache["data"] = result
-    return result
+# --- Re-exports del split (facade) -----------------------------------------
+# Billing y signals se extrajeron a obs_billing.py / obs_signals.py por tamaño.
+# Se re-exportan acá para preservar la API pública (observability_service.X).
+from .obs_billing import (  # noqa: E402,F401
+    ecs_billing,
+    bss_ecs_usage,
+    ecs_billing_overview,
+    ecs_billing_history,
+    ecs_resource_history,
+    bss_cycle_breakdown,
+    prewarm_bss_cache,
+)
+from .obs_signals import (  # noqa: E402,F401
+    list_security_groups,
+    elb_traffic_signals,
+    cts_recent_events,
+    health_signals,
+    evs_unused_volumes,
+    elb_without_backends,
+    cts_tracker_status,
+    iam_disabled_users,
+)

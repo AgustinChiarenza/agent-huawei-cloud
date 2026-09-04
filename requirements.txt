@@ -22,3 +22,18 @@ huaweicloudsdkevs==3.1.212
 huaweicloudsdkdcs==3.1.212
 huaweicloudsdknat==3.1.212
 huaweicloudsdkbssintl==3.1.212
+huaweicloudsdkobs==3.1.212
+prometheus-client==0.21.1
+sentry-sdk[fastapi]==2.19.0
+# --- Seguridad & multi-usuario ---
+pyjwt==2.10.1
+bcrypt==4.2.1
+cryptography==44.0.0
+slowapi==0.1.9
+# --- Migraciones ---
+alembic==1.14.0
+# --- Observabilidad del agente (tracing OTel) ---
+opentelemetry-sdk==1.29.0
+opentelemetry-exporter-otlp==1.29.0
+opentelemetry-instrumentation-fastapi==0.50b0
+opentelemetry-instrumentation-httpx==0.50b0

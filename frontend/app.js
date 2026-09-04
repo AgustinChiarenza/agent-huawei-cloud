@@ -1,28 +1,31 @@
 // =========================================================================
-// Huawei IaC Studio — entry point.
+// Huawei Cloud Copilot — entry point.
 // Cablea módulos, gatea el login de AK/SK y los handlers. Sin onclick inline.
 // =========================================================================
 import { loadAgents, selectAgent } from "./js/agents.js";
 import { loadConversations, openConversation } from "./js/conversations.js";
 import { loadMCPStatus } from "./js/mcp.js";
-import { sendMessage } from "./js/chat.js";
+import { sendMessage } from "./js/chat.js?v=53";
 import { toggleRecording } from "./js/voice.js";
 import { handleFileSelect, clearFileAttachment } from "./js/files.js";
 import { restoreDraft } from "./js/draft.js";
 import { editTfFile, downloadTfFile } from "./js/terraform.js";
 import { checkAuthStatus, showLogin, hideLogin, rehydrate, updateCredBadge, logout } from "./js/auth.js";
-import { initObs, showObsView, hideObsView } from "./js/obs.js";
+import { initObs, showObsView, hideObsView, showFinopsView, hideFinopsView } from "./js/obs.js";
+import { initModules, showModulesView, hideModulesView } from "./js/modules.js";
+import { initPolicy, showPolicyView, hidePolicyView } from "./js/policy.js";
 import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.js";
+import { initPulse } from "./js/pulse.js";
 import { showSolutionView, hideSolutionView } from "./js/solution.js";
+import { initAccountSelector, loadAccountSelector } from "./js/account.js";
 import { state } from "./js/state.js";
 
 // --- Init ---
 document.addEventListener("DOMContentLoaded", async () => {
-  // Login OBLIGATORIO en cada entrada: siempre pedimos AK/SK, sin auto-login
-  // del .env ni rehidratación de sessionStorage. Sólo booteamos la app tras
-  // un login exitoso (evento 'iac:login' disparado por auth.js).
-  await checkAuthStatus();
-  showLogin();
+  // Si hay JWT guardado, intentamos rehidratar la sesión (incluye creds Huawei).
+  // Si no hay JWT o falla, mostramos el login (paso 1: email/password).
+  const ok = await rehydrate();
+  if (!ok) showLogin();
 });
 
 // Tras un login exitoso, arrancamos la app.
@@ -84,17 +87,42 @@ function bootApp() {
 
   // Toggle de vista IaC / Observabilidad / Solución / Insights (nav del sidebar).
   initObs();
+  initModules();
+  initPolicy();
   initInsights();
+  initPulse();  // capa reactiva: pulse strip + toasts de alertas proactivas.
+  initAccountSelector();
+  loadAccountSelector();  // multi-cuenta: selector de cuenta/región en topbar.
   const viewBtns = document.querySelectorAll(".nav-btn[data-view]");
+  const hideAllViews = () => { hideObsView(); hideFinopsView(); hideSolutionView(); hideInsightsView(); hideModulesView(); hidePolicyView(); };
   viewBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       viewBtns.forEach((b) => b.classList.toggle("active", b === btn));
       const v = btn.dataset.view;
-      if (v === "obs") { hideSolutionView(); hideInsightsView(); showObsView(); }
-      else if (v === "solution") { hideObsView(); hideInsightsView(); showSolutionView(); }
-      else if (v === "insights") { hideObsView(); hideSolutionView(); document.querySelector(".chat-area").style.display = "none"; showInsightsView(); }
-      else { hideObsView(); hideSolutionView(); hideInsightsView(); document.querySelector(".chat-area").style.display = ""; }
+      if (v === "obs") { hideAllViews(); showObsView(); }
+      else if (v === "finops") { hideAllViews(); showFinopsView(); }
+      else if (v === "insights") { hideAllViews(); document.querySelector(".chat-area").style.display = "none"; showInsightsView(); }
+      else if (v === "modules") { hideAllViews(); showModulesView(); }
+      else if (v === "policy") { hideAllViews(); showPolicyView(); }
+      else { hideAllViews(); document.querySelector(".chat-area").style.display = ""; }
     });
+  });
+
+  // Import modal: cerrar.
+  const importModal = document.getElementById("import-modal");
+  if (importModal) {
+    document.getElementById("import-modal-x").addEventListener("click", () => importModal.classList.remove("open"));
+    importModal.addEventListener("click", (e) => { if (e.target === importModal) importModal.classList.remove("open"); });
+  }
+  // Modules refresh.
+  const modRefresh = document.getElementById("modules-refresh");
+  if (modRefresh) modRefresh.addEventListener("click", () => showModulesView());
+
+  // Solución ahora es un link del footer del sidebar (no nav-btn).
+  const solBtn = document.getElementById("view-solution");
+  if (solBtn) solBtn.addEventListener("click", () => {
+    viewBtns.forEach((b) => b.classList.remove("active"));
+    hideObsView(); hideFinopsView(); hideInsightsView(); hideModulesView(); hidePolicyView(); showSolutionView();
   });
 
   // Colapsar/expandir sidebar a riel de iconos.

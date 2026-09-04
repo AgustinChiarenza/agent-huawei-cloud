@@ -17,6 +17,8 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+from . import credentials  # noqa: E402 — env por-request para el subprocess
+
 TF_WORK_DIR = Path(os.getenv("TF_WORK_DIR", "/tmp/terraform_workdirs"))
 TF_BINARY = os.getenv("TF_BINARY", "terraform")
 TF_TIMEOUT = int(os.getenv("TF_TIMEOUT", "120"))  # seconds
@@ -465,6 +467,75 @@ def _infer_default(var_name: str, tfvars: dict[str, str]) -> str:
     return ""
 
 
+def _ensure_backend_block(work_dir: Path) -> None:
+    """Inyecta/actualiza el bloque `backend "obs" {}` en versions.tf cuando el
+    backend OBS está habilitado. Usa el conversation_id del work dir para el key.
+
+    Si versions.tf no tiene bloque `terraform {}`, lo crea. Si ya tiene un backend
+    "obs", lo reemplaza (para que el key siga al conv_id actual).
+    """
+    try:
+        from . import tf_backend
+        if not tf_backend.is_enabled():
+            return
+    except Exception:  # noqa: BLE001
+        return
+
+    # conv_id desde el nombre del work dir (TF_WORK_DIR/<conv_id>).
+    try:
+        conv_id = int(work_dir.name)
+    except ValueError:
+        return
+    if conv_id < 0:
+        # work dirs sintéticos (imports/acciones) — backend con key propio.
+        pass
+
+    versions = work_dir / "versions.tf"
+    text = versions.read_text(encoding="utf-8", errors="replace") if versions.exists() else ""
+
+    new_backend = tf_backend.backend_block(conv_id)
+    # ¿Ya hay un backend "obs"?
+    if re.search(r'backend\s+"obs"\s*\{', text):
+        # Reemplazar el bloque existente (de "backend "obs" {" al "}" que lo cierra).
+        def _repl(m: re.Match) -> str:
+            return new_backend
+        text = re.sub(
+            r'  backend "obs" \{[^}]*\}\n',
+            _repl, text, count=1, flags=re.DOTALL,
+        )
+        versions.write_text(text, encoding="utf-8")
+        return
+
+    # No hay backend obs → inyectar dentro del bloque terraform { }.
+    m = re.search(r'terraform\s*\{', text)
+    if m:
+        # Insertar justo después de la llave de apertura del bloque terraform.
+        insert_at = m.end()
+        text = text[:insert_at] + "\n" + new_backend + text[insert_at:]
+    else:
+        # Crear el bloque terraform { backend "obs" {} } completo.
+        text = text + "\nterraform {\n" + new_backend + "}\n"
+    versions.write_text(text, encoding="utf-8")
+    logger.info("Reconciler: inyectado backend \"obs\" en versions.tf (key=%s)", tf_backend.state_key(conv_id))
+
+
+def _ensure_modules(work_dir: Path) -> None:
+    """Materializa módulos locales referenciados desde root main.tf.
+
+    Si un .tf raíz tiene `module "X" { source = "./modules/<name>" }` y <name>
+    es un módulo conocido del registry, escribe `modules/<name>/*.tf` desde el
+    template. Así `terraform init` encuentra el módulo local.
+    """
+    try:
+        from . import tf_modules
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        tf_modules.ensure_modules(work_dir)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Reconciler: ensure_modules falló (no bloquea): %s", e)
+
+
 def _reconcile_tf_files(work_dir: Path) -> None:
     tf_files = [p for p in work_dir.glob("*.tf")]
     if not tf_files:
@@ -478,6 +549,8 @@ def _reconcile_tf_files(work_dir: Path) -> None:
     _ensure_versions_tf(tf_files, work_dir)
     _fix_numeric_var_types(work_dir)
     _dedupe_required_providers(work_dir)
+    _ensure_backend_block(work_dir)
+    _ensure_modules(work_dir)
     tf_files = [p for p in work_dir.glob("*.tf")]
 
     declared: set[str] = set()
@@ -593,22 +666,23 @@ def parse_file_output(model_text: str) -> TFFileSet:
     matches = list(pattern.finditer(model_text))
 
     if not matches:
-        # Fallback: try to parse markdown code blocks with filenames
-        # ```hcl filename="main.tf" or just look for common TF filenames in headers
+        # Fallback: el modelo no usó markers <<<FILE:name>>>. Antes asignábamos
+        # bloques markdown a filenames por índice (main.tf, variables.tf, …), pero
+        # eso es frágil: si el modelo devuelve los bloques en otro orden, se escribe
+        # main.tf con el contenido de variables.tf y el plan rompe silenciosamente.
+        # Ahora devolvemos vacío y dejamos que el caller/self-heal regenere con
+        # markers. Sólo logueamos para observabilidad.
         md_pattern = re.compile(
             r"```(?:hcl|terraform)?\s*\n(.*?)```",
             re.DOTALL,
         )
         md_matches = list(md_pattern.finditer(model_text))
         if md_matches:
-            # Try to associate with filenames from surrounding context
-            known_files = ["main.tf", "variables.tf", "terraform.tfvars", "outputs.tf", "versions.tf"]
-            for i, m in enumerate(md_matches):
-                fname = known_files[i] if i < len(known_files) else f"extra_{i}.tf"
-                files[fname] = m.group(1).strip()
-            if files:
-                return TFFileSet(files=files, errors=errors)
-
+            logger.warning(
+                "parse_file_output: %d bloque(s) markdown sin marker <<<FILE:name>>>. "
+                "No se adivina filename por índice (frágil). Devolviendo vacío.",
+                len(md_matches),
+            )
         errors.append("No <<<FILE:name>>> markers found in model output")
         return TFFileSet(files=files, errors=errors)
 
@@ -654,10 +728,30 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
 
     logger.info("Running: %s (cwd=%s)", " ".join(args), work_dir)
 
+    # Env por-request: heredamos el del proceso PERO inyectamos TF_VAR_* desde
+    # las creds del usuario (request-scoped o singleton legacy). Así nunca
+    # escribimos AK/SK en os.environ del padre: viven solo en el subprocess.
+    env = dict(os.environ)
+    creds = credentials.resolve_creds()
+    if creds is not None:
+        env["TF_VAR_access_key"] = creds.access_key
+        env["TF_VAR_secret_key"] = creds.secret_key
+        env["HUAWEI_DEFAULT_REGION"] = creds.region
+        # Backend OBS (S3-compatible) lee las creds de AWS_* env vars.
+        # Sólo cuando el backend está habilitado → no contaminar otros comandos.
+        try:
+            from . import tf_backend
+            if tf_backend.is_enabled():
+                env["AWS_ACCESS_KEY_ID"] = creds.access_key
+                env["AWS_SECRET_ACCESS_KEY"] = creds.secret_key
+        except Exception:  # noqa: BLE001
+            pass
+
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
             cwd=str(work_dir),
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -710,9 +804,23 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
 
 
 async def tf_init(conversation_id: int) -> TFResult:
-    """Run terraform init in the conversation's work directory."""
+    """Run terraform init in the conversation's work directory.
+
+    Si el backend OBS está habilitado y hay state local previo (migración de
+    local → remoto), reintenta con `-migrate-state` si el primer init lo requiere.
+    """
     work_dir = get_work_dir(conversation_id)
-    return await run_terraform("init", work_dir)
+    result = await run_terraform("init", work_dir)
+    if not result.success and _needs_migrate(result):
+        logger.info("tf_init: reintentando con -migrate-state (state local → backend OBS)")
+        result = await run_terraform("init", work_dir, extra_args=["-migrate-state"])
+    return result
+
+
+def _needs_migrate(result: TFResult) -> bool:
+    """Detecta si init falló pidiendo -migrate-state (cambio de backend con state local)."""
+    text = f"{result.stdout}\n{result.stderr}".lower()
+    return "migrate-state" in text or "migrate state" in text
 
 
 async def tf_validate(conversation_id: int) -> TFResult:
@@ -737,6 +845,41 @@ async def tf_destroy(conversation_id: int) -> TFResult:
     """Run terraform destroy in the conversation's work directory."""
     work_dir = get_work_dir(conversation_id)
     return await run_terraform("destroy", work_dir)
+
+
+async def tf_plan_out(conversation_id: int) -> TFResult:
+    """Run `terraform plan -out=plan.tfplan` guardando el plan binario para luego
+    inspeccionarlo con `tf_show_json` (cost estimation pre-apply)."""
+    work_dir = get_work_dir(conversation_id)
+    return await run_terraform("plan", work_dir, extra_args=["-out=plan.tfplan"])
+
+
+async def tf_show_json(conversation_id: int) -> TFResult:
+    """Run `terraform show -json plan.tfplan` → stdout es el plan en JSON.
+    Requiere que `tf_plan_out` haya corrido antes en el mismo work dir."""
+    work_dir = get_work_dir(conversation_id)
+    return await run_terraform("show", work_dir, extra_args=["-json", "plan.tfplan"])
+
+
+async def tf_import(conversation_id: int, address: str, resource_id: str) -> TFResult:
+    """Run `terraform import <address> <id>` para traer un recurso existente al state.
+    Usado por las acciones correctivas de resize."""
+    work_dir = get_work_dir(conversation_id)
+    return await run_terraform("import", work_dir, extra_args=[address, resource_id])
+
+
+async def tf_plan_generate_config(conversation_id: int) -> TFResult:
+    """Run `terraform plan -out=plan.tfplan -generate-config-out=generated.tf`.
+
+    Después de un `terraform import` sobre un resource block vacío, esto genera el
+    HCL completo del recurso desde el state (TF >= 1.5). El archivo `generated.tf`
+    queda en el work dir listo para leer.
+    """
+    work_dir = get_work_dir(conversation_id)
+    return await run_terraform(
+        "plan", work_dir,
+        extra_args=["-out=plan.tfplan", "-generate-config-out=generated.tf"],
+    )
 
 
 # Flavors con stock histórico en la-south-2 / la-north-2. Se usan como fallback
@@ -819,7 +962,7 @@ async def tf_apply_with_healing(conversation_id: int, max_tries: int = 5) -> TFR
 
 def extract_error_summary(result: TFResult) -> str:
     """Extract a concise error summary from a failed TFResult for the model to fix."""
-    output = result.output
+    output = (result.stdout or "") + (("\n" + result.stderr) if result.stderr else "")
     # Truncate very long outputs but keep the error lines
     if len(output) > 3000:
         lines = output.split("\n")

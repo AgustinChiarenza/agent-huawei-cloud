@@ -1,9 +1,9 @@
-"""Seed the database with the single Terraform agent for Huawei Cloud.
+"""Seed the database with the single Cloud Copilot agent for Huawei Cloud.
 
-Esta app se redujo a un único agente: el generador de IaC con Terraform para
-Huawei Cloud. Cualquier agente legacy (General, Cloud Architect, Gmail, etc.)
-que exista en la DB de una versión anterior se deshabilita/elimina para que el
-front sólo muestre el agente Terraform.
+Esta app tiene un único agente: el Cloud Copilot de Huawei Cloud (IaC + FinOps
++ Ops + Insights). Cualquier agente legacy (General, Cloud Architect, Gmail,
+etc.) que exista en la DB de una versión anterior se deshabilita/elimina para
+que el front sólo muestre el copilot.
 """
 
 import os
@@ -17,7 +17,25 @@ DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.2")
 TERRAFORM_AGENT_MODEL = os.getenv("TERRAFORM_AGENT_MODEL", "deepseek-v4-flash")
 
 # Nombre canónico del agente. El pipeline y el front lo buscan por este nombre.
-TERRAFORM_AGENT_NAME = "Terraform Assistant"
+TERRAFORM_AGENT_NAME = "Cloud Copilot"
+
+# Nombres legacy que también deben tratarse como el agente copilot (para que
+# el rename "Terraform Assistant" → "Cloud Copilot" no rompa gateos por nombre
+# en main.py / chat_service.py / mcp_client.py / chat.js).
+_LEGACY_AGENT_NAMES = ("terraform assistant", "terraform")
+
+
+def is_copilot_agent(agent_name: str | None) -> bool:
+    """True si el nombre corresponde al Cloud Copilot (canónico o legacy).
+
+    Único predicado para decidir si un agente tiene MCP, usa el pipeline de
+    Terraform y streamea — evita que un rename del agente rompa los gateos
+    dispersos por `\"terraform\" in name`.
+    """
+    name = (agent_name or "").lower()
+    if name == TERRAFORM_AGENT_NAME.lower():
+        return True
+    return any(legacy in name for legacy in _LEGACY_AGENT_NAMES)
 
 TTS_RULES = (
     "REGLAS IMPORTANTES: "
@@ -26,13 +44,19 @@ TTS_RULES = (
     "3. Cuando des codigo o templates, describelos en texto simple en vez de bloques de codigo markdown, "
     "porque tu respuesta va a ser leida en voz alta. Por ejemplo en vez de escribir un bloque de codigo, "
     "explica los pasos y los parametros de forma hablada. "
-    "4. Responde de forma que se pueda leer naturalmente en voz alta, como si estuvieras hablando."
+    "4. Responde de forma que se pueda leer naturalmente en voz alta, como si estuvieras hablando. "
+    "5. RESPONDE DIRECTO: nunca emitas tu razonamiento interno, reflexión ni preamble. "
+    "No escribas cosas como 'El usuario pide...', 'Debo responder...', 'Reglas:', 'Entonces, respuesta:' "
+    "ni analices qué vas a hacer. Arrancá con la respuesta final al usuario de una."
 )
 
 SYSTEM_PROMPT = (
-    "Sos un experto en Terraform y Infrastructure as Code para Huawei Cloud. Responde en español. "
-    "Generas codigo Terraform para provisionar recursos en Huawei Cloud (ECS, VPC, OBS, RDS, ELB, etc.). "
-    "Usas el provider huaweicloud/huaweicloud. "
+    "Sos el Cloud Copilot de Huawei Cloud. Responde en español. Sos un copilot reactivo de la cuenta "
+    "del usuario con 4 lanes: IaC (Terraform), FinOps (facturación BSS), Ops (inventario y métricas live "
+    "vía MCP) e Insights (alertas proactivas). El sistema rutea cada mensaje al lane correcto: consultas de "
+    "costo → BSS, observación de recursos → MCP read-only, registry → Terraform Registry, mutación → pipeline "
+    "Terraform. Cuando el lane es IaC, generas código Terraform para provisionar recursos en Huawei Cloud "
+    "(ECS, VPC, OBS, RDS, ELB, etc.) usando el provider huaweicloud/huaweicloud. "
     "Cuando se usen herramientas MCP, incorpora los resultados en tu respuesta."
     "\n\n"
     "CREDENCIALES (MUY IMPORTANTE):\n"
@@ -95,6 +119,19 @@ SYSTEM_PROMPT = (
     "No repitas archivos que no cambiaron. El sistema reescribira los archivos corregidos y "
     "re-ejecutara el pipeline automaticamente."
     "\n\n"
+    "MODULOS REUTILIZABLES:\n"
+    "Hay módulos locales en el registry que el sistema materializa automáticamente cuando los "
+    "referenciás. Usalos en vez de inline cuando aplique — menos código, menos drift.\n"
+    "- huawei-ecs: VPC + subnet + security group SSH + ECS + EIP asociada. Variables: name, "
+    "flavor_id (default s6.large.2), image_id, admin_pass (sensitive), availability_zone, "
+    "vpc_cidr, subnet_cidr. Uso:\n"
+    '    module "web" {\n      source    = "./modules/huawei-ecs"\n      name      = "web"\n      image_id  = "..."  \n      admin_pass = "..."  \n    }\n'
+    "- huawei-obs-bucket: bucket OBS private con versioning + lifecycle. Variables: name, acl "
+    "(default private), versioning (bool default true). Uso:\n"
+    '    module "logs" {\n      source = "./modules/huawei-obs-bucket"\n      name   = "my-logs-bucket"\n    }\n'
+    "Cuando uses un módulo, NO repitas los resources inline (VPC, subnet, ECS) — el módulo los "
+    "declara. Sólo pasá los parámetros. El sistema escribe modules/<name>/*.tf automáticamente."
+    "\n\n"
     + TTS_RULES
 )
 
@@ -102,8 +139,8 @@ DEFAULT_AGENTS = [
     {
         "name": TERRAFORM_AGENT_NAME,
         "description": (
-            "Generador de IaC con Terraform para Huawei Cloud. Genera los archivos .tf archivo por "
-            "archivo y ejecuta init → validate → plan → apply con auto-curación."
+            "Copilot reactivo de tu cuenta de Huawei Cloud: IaC con Terraform (init → validate → plan → "
+            "apply con auto-curación), FinOps BSS, ops live por MCP e insights proactivos."
         ),
         "system_prompt": SYSTEM_PROMPT,
         "model_name": TERRAFORM_AGENT_MODEL,
@@ -114,8 +151,16 @@ DEFAULT_AGENTS = [
 
 
 def seed_agents(db: Session):
-    """Crea/actualiza el agente Terraform y elimina los agentes legacy."""
-    # 1. Upsert del agente Terraform.
+    """Crea/actualiza el agente Cloud Copilot y elimina los agentes legacy."""
+    # 0. Migración de nombre: renombrar el agente "Terraform Assistant" legacy
+    #    a "Cloud Copilot" preservando conversaciones/mensajes/tool_logs.
+    legacy_name = "Terraform Assistant"
+    old = db.query(Agent).filter(Agent.name == legacy_name).first()
+    if old and old.name != TERRAFORM_AGENT_NAME:
+        old.name = TERRAFORM_AGENT_NAME
+        logger.info("Renamed agent '%s' → '%s' (preserva historial)", legacy_name, TERRAFORM_AGENT_NAME)
+
+    # 1. Upsert del agente copilot.
     for agent_data in DEFAULT_AGENTS:
         existing = db.query(Agent).filter(Agent.name == agent_data["name"]).first()
         if not existing:

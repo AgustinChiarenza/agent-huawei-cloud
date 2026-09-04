@@ -33,44 +33,43 @@ function build() {
     <div class="solution-wrap">
       <header class="solution-hero">
         <span class="solution-mark">${tfMark(32)}</span>
-        <h1>Huawei IaC Studio</h1>
-        <p>Generá Terraform en lenguaje natural, corré el pipeline con auto-curación y observá tu cuenta en tiempo real. Una sola consola para infraestructura como código sobre Huawei Cloud.</p>
+        <h1>Huawei Cloud Copilot</h1>
+        <p>Un copilot reactivo sobre tu cuenta de Huawei Cloud. No es un chat de Terraform: es un agente que mira tu infra, mide costos, genera código y te avisa antes de que duermas un ECS de pago. Cuatro lanes, una sola consola.</p>
       </header>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${bolt(20)}</span><h2>Qué resuelve</h2></div>
-        <p>En lugar de escribir HCL a mano o pelear con plantillas, describís la infraestructura en español. El asistente genera los archivos <code>.tf</code> archivo por archivo, los escribe a disco y ejecuta el pipeline de Terraform. Si <code>validate</code> o <code>plan</code> fallan, intenta auto-curar el código y reintentar.</p>
+        <div class="sol-head"><span class="sol-ico">${bolt(20)}</span><h2>Cuatro lanes, un solo agente</h2></div>
+        <div class="sol-lanes">
+          <div class="sol-lane"><span class="sol-lane-ico">${tfMark(20)}</span><h3>IaC</h3><p>Generá Terraform en lenguaje natural. El copilot escribe los <code>.tf</code> archivo por archivo y corre <span class="empty-pipe">init → validate → plan → apply</span> con auto-curación si algo falla.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${cloud(20)}</span><h3>FinOps</h3><p>Facturación BSS exacta por servicio y por recurso, historial multi-mes e instancias dadas de baja. No es una estimación: es lo que cobró Huawei.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${refresh(20)}</span><h3>Ops</h3><p>Inventario live de toda la cuenta (RMS) + métricas CloudEye en vivo + queries por MCP. Read-only por diseño: nunca muta por atrás.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${shield(20)}</span><h3>Insights</h3><p>Un loop proactivo corre detectores cada pocos minutos (ECS ocioso, CPU spike, costo proyectado &gt; budget) y redacta alertas con el LLM. Llegan al topbar, no tenés que ir a buscarlas.</p></div>
+        </div>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${refresh(20)}</span><h2>Pipeline</h2></div>
-        <div class="sol-rail">
-          <div class="sol-rail-step"><span class="sol-node">1</span><span>init</span></div>
-          <div class="sol-rail-step"><span class="sol-node">2</span><span>validate</span></div>
-          <div class="sol-rail-step"><span class="sol-node">3</span><span>plan</span></div>
-          <div class="sol-rail-step"><span class="sol-node">4</span><span>apply</span></div>
-        </div>
-        <p>Cuando el plan es verde, se habilitan <code>apply</code> y <code>destroy</code>. El output del CLI se muestra inline con sintaxis HCL resaltada y los archivos se descargan individualmente o como ZIP.</p>
+        <div class="sol-head"><span class="sol-ico">${refresh(20)}</span><h2>Reactivo, no reactivo solo cuando preguntás</h2></div>
+        <p>El copilot vive en un loop del backend. Cada tick corre detectores puros sobre el snapshot de tu cuenta; los findings nuevos se deduplean por fingerprint en 24 h y solo esos disparan un insight redactado por el LLM. Mientras escribís en el chat, el agente ya detectó el ECS SHUTOFF que sigue cobrando y te lo toastó. Una vez por día arma un reporte FinOps/SRE automático.</p>
       </section>
 
       <section class="sol-block">
         <div class="sol-head"><span class="sol-ico">${shield(20)}</span><h2>Seguridad</h2></div>
-        <p>Las credenciales AK/SK se ingresan por el login y se inyectan al pipeline por entorno (<code>TF_VAR_*</code>). El agente <strong>nunca</strong> las escribe en el código <code>.tf</code> ni se persisten a disco: viven solo en la sesión del backend.</p>
+        <p>Las credenciales AK/SK se ingresan por el login y se inyectan al pipeline por entorno (<code>TF_VAR_*</code>). El copilot <strong>nunca</strong> las escribe en el código <code>.tf</code> ni se persisten a disco: viven solo en la sesión del backend. La mutación de recursos reales siempre pasa por Terraform plan/apply — el MCP es read-only por allowlist duro.</p>
       </section>
 
       <section class="sol-block">
         <div class="sol-head"><span class="sol-ico">${cloud(20)}</span><h2>Arquitectura</h2></div>
-        <p>Backend FastAPI que orquesta <strong>MaaS</strong> (modelo) + <strong>MCP Terraform</strong> (ejecución) + el SDK de Huawei Cloud (<strong>CloudEye/CES</strong> para métricas, <strong>RMS</strong> para inventario de toda la cuenta). El frontend es vanilla JS con gráficos SVG hand-rolled.</p>
+        <p>Backend FastAPI que orquesta <strong>MaaS</strong> (glm-5.2) + <strong>MCP Terraform</strong> (registry) + <strong>MCP hwc-ops</strong> (live + BSS) + el SDK de Huawei Cloud (<strong>CloudEye/CES</strong> métricas, <strong>RMS</strong> inventario). El frontend es vanilla JS con gráficos SVG hand-rolled. Todo corre en un <code>docker compose</code> en la misma red.</p>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${fileIcon(20)}</span><h2>Ejemplo de configuración</h2></div>
-        <p>El agente genera un archivo por recurso. Así se ve una salida típica para un ECS con security group — tres archivos, navegables por tabs:</p>
+        <div class="sol-head"><span class="sol-ico">${fileIcon(20)}</span><h2>Ejemplo de configuración IaC</h2></div>
+        <p>El lane IaC genera un archivo por recurso. Así se ve una salida típica para un ECS con security group — tres archivos, navegables por tabs:</p>
         ${codeTabsHtml()}
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><h2>Ejemplos de ejecución</h2></div>
+        <div class="sol-head"><h2>Atajos</h2></div>
         <div class="example-grid">${examples}</div>
       </section>
     </div>
@@ -139,6 +138,8 @@ output "security_group_id" {
 export function showSolutionView() {
   document.querySelector(".chat-area").style.display = "none";
   document.getElementById("obs-view").style.display = "none";
+  const fp = document.getElementById("finops-view"); if (fp) fp.style.display = "none";
+  const ins = document.getElementById("insights-view"); if (ins) ins.style.display = "none";
   const root = document.getElementById("solution-view");
   build();
   root.style.display = "block";

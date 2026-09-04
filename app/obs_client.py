@@ -64,6 +64,8 @@ _SERVICES: dict[str, tuple[str, str, str, str]] = {
             "huaweicloudsdkdcs.v2.dcs_client", "DcsClient"),
     "nat": ("huaweicloudsdknat.v2.region.nat_region", "NatRegion",
             "huaweicloudsdknat.v2.nat_client", "NatClient"),
+    "cts": ("huaweicloudsdkcts.v3.region.cts_region", "CtsRegion",
+            "huaweicloudsdkcts.v3.cts_client", "CtsClient"),
 }
 
 # Endpoints públicos por servicio (fallback si no hay constante de región).
@@ -79,6 +81,7 @@ _ENDPOINT_TPL: dict[str, str] = {
     "evs": "https://evs.{region}.myhuaweicloud.com",
     "dcs": "https://dcs.{region}.myhuaweicloud.com",
     "nat": "https://nat.{region}.myhuaweicloud.com",
+    "cts": "https://cts.{region}.myhuaweicloud.com",
 }
 
 
@@ -90,8 +93,8 @@ class Creds:
 
 
 def require_creds() -> Creds:
-    """Devuelve las credenciales logueadas o lanza ObsError."""
-    c = credentials.get_credentials()
+    """Devuelve las credenciales activas (request-scoped o singleton legacy) o lanza ObsError."""
+    c = credentials.resolve_creds()
     if c is None:
         raise ObsError("No hay credenciales. Iniciá sesión con AK/SK primero.")
     return Creds(ak=c.access_key, sk=c.secret_key, region=c.region)

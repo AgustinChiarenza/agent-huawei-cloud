@@ -79,6 +79,7 @@ class LoginRequest(BaseModel):
     access_key: str
     secret_key: str
     region: Optional[str] = None
+    alias: Optional[str] = None
 
 
 class LoginResponse(BaseModel):
@@ -86,6 +87,36 @@ class LoginResponse(BaseModel):
     access_key: str
     secret_key: str
     region: str
+
+
+# --- Usuarios de la app (multi-tenant) ---
+
+class UserCreate(BaseModel):
+    email: str
+    password: str
+    is_admin: bool = False
+
+
+class UserOut(BaseModel):
+    id: int
+    email: str
+    is_active: bool
+    is_admin: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class LoginAppRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: "UserOut"
 
 
 # --- MCP ---
@@ -150,6 +181,28 @@ class TFSelfHealResult(BaseModel):
     healed: bool = False
     files_written: list[str] = []
     error: Optional[str] = None
+    cost_delta: Optional[dict] = None  # estimación Δ costo pre-apply (cost_estimate.estimate_plan_delta)
+    guardrails: Optional[dict] = None  # resultado de tf_guardrails.evaluate (pre-apply)
+    apply_blocked: bool = False  # True si guardrails bloquea el apply
+
+
+class TFImportRequest(BaseModel):
+    """Body para /api/tf/import — traer infra existente al state."""
+    resource_type: str  # ecs, vpc, evs, eip, elb, rds, subnet, nat
+    resource_id: str
+    name: str
+    region: Optional[str] = None
+
+
+class TFModuleInstantiateRequest(BaseModel):
+    """Body para /api/tf/modules/{name}/instantiate."""
+    params: dict = {}
+    conversation_id: Optional[int] = None
+
+
+class TFDriftRequest(BaseModel):
+    """Body para /api/tf/drift* y /api/tf/guardrails/evaluate."""
+    conversation_id: int
 
 
 # --- Observabilidad (Huawei Cloud en tiempo real) ---
@@ -168,3 +221,7 @@ class ObsResourceMetricsRequest(BaseModel):
     resource_id: str
     window_min: int = 15
     period: int = 300
+
+
+# Resolver forward refs (TokenOut -> UserOut).
+TokenOut.model_rebuild()

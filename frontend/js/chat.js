@@ -31,7 +31,10 @@ async function sendSingleAgentMessage(rawText, text) {
   appendMessage("user", rawText);
 
   const selectedAgent = state.agents.find((a) => a.id === state.selectedAgentId);
-  const isTerraform = selectedAgent && /terraform/i.test(selectedAgent.name);
+  // El Cloud Copilot streamea (live tokens + pipeline server-side). Matchea
+  // el nombre canónico y el legacy "Terraform Assistant" — antes el regex
+  // /terraform/i no matcheaba "Cloud Copilot" y caía al path sin stream.
+  const isTerraform = selectedAgent && /copilot|terraform/i.test(selectedAgent.name);
 
   if (isTerraform) {
     await sendTerraformStream(rawText, text);
@@ -150,6 +153,17 @@ async function sendTerraformStream(rawText, text) {
           if (ev.step && pipelineOk.hasOwnProperty(ev.step)) {
             pipelineOk[ev.step] = !!ev.ok;
           }
+        } else if (ev.type === "cost_estimate" && ev.delta) {
+          const d = ev.delta;
+          const delta = d.monthly_delta || 0;
+          const sign = delta > 0 ? "+" : "";
+          const verb = delta > 0 ? "suma" : (delta < 0 ? "ahorra" : "no cambia");
+          const detail = [];
+          if (d.created_count) detail.push(`${d.created_count} creado(s)`);
+          if (d.deleted_count) detail.push(`${d.deleted_count} eliminado(s)`);
+          const detailStr = detail.length ? ` (${detail.join(", ")})` : "";
+          accumulated += `\n\n> 💰 **Estimación pre-apply**: este plan **${verb} ~$${Math.abs(delta).toFixed(2)}/mes**${detailStr}\n`;
+          renderLive();
         } else if (ev.type === "done") {
           accumulated = ev.answer || accumulated;
           state.currentConversationId = ev.conversation_id || state.currentConversationId;

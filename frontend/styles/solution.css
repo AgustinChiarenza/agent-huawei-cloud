@@ -46,6 +46,14 @@
 /* Reuso .example-grid / .example-card de sidebar.css */
 .sol-block .example-grid { margin-top: var(--space-2); }
 
+/* Grid de lanes (IaC / FinOps / Ops / Insights) */
+.sol-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.sol-lane { background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-4); }
+.sol-lane-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; margin-bottom: var(--space-2); color: var(--cat-1); }
+.sol-lane h3 { margin: 0 0 var(--space-2); font-family: var(--font-sans); font-size: var(--text-md); font-weight: 700; color: var(--text-strong); }
+.sol-lane p { font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.55; margin: 0; }
+.sol-lane code { background: var(--surface-1); padding: 1px 5px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; color: var(--text-strong); }
+
 @media (max-width: 720px) {
   .solution-view { padding: var(--space-5) var(--space-4); }
   .solution-hero h1 { font-size: 26px; }

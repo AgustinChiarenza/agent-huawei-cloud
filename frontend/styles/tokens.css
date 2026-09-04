@@ -1,5 +1,5 @@
 /* =========================================================================
-   Design tokens — Huawei IaC Studio
+   Design tokens — Huawei Cloud Copilot
    Dirección: consola editorial técnica (dark por defecto).
    Contrato: .claude/skills/design-system/SKILL.md (fuente #1).
 
@@ -91,7 +91,7 @@
 
   /* --- Tipografía — tres familias, roles no superpuestos ------------------- */
   /* sans = UI · mono = datos/logs/código · serif = SOLO h1/h2 + pull-quotes */
-  --font-sans:  "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-sans:  "Huawei Sans", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   --font-mono:  "JetBrains Mono", "SF Mono", "Fira Code", Consolas, monospace;
   --font-serif: "Source Serif 4", "Iowan Old Style", Georgia, "Times New Roman", serif;
   --font-display: var(--font-sans);  /* deprecated: h1/h2 → --font-serif, títulos → --font-sans */
@@ -113,8 +113,8 @@
   --text-2xl: 28px;
 
   /* --- Marca -------------------------------------------------------------- */
-  --brand-name: "Huawei IaC Studio";
-  --brand-tagline: "Terraform · Huawei Cloud";
+  --brand-name: "Huawei Cloud Copilot";
+  --brand-tagline: "IaC + FinOps + Ops con IA";
 
   /* --- Espaciado ---------------------------------------------------------- */
   --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;

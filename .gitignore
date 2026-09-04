@@ -5,3 +5,8 @@ dist/
 .env
 __pycache__/
 *.pyc
+
+# TLS cert/key — never commit (rotar el par si ya estuvo en historial)
+cert.pem
+key.pem
+*.pem

@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { state, CONST } from "./state.js";
 import { api } from "./api.js";
 import { esc, scrollToBottom } from "./dom.js";
 import { appendMessage, highlightHcl } from "./render.js";
@@ -182,6 +182,10 @@ async function writeAndRunTf(command) {
     const result = await api("/tf/run", {
       method: "POST",
       body: JSON.stringify({ conversation_id: state.tfConversationId, command }),
+      // apply/destroy crean/destruyen recursos reales (ECS, VPC, EIP) y pueden
+      // tardar varios minutos, especialmente con auto-curación de flavors.
+      timeoutMs: command === "apply" || command === "destroy" ? 600_000 : CONST.API_TIMEOUT_MS,
+      retryCount: 0,
     });
 
     const steps = outputEl.querySelectorAll(".tf-step");
@@ -249,6 +253,8 @@ export async function runTfPipeline() {
     const result = await api("/tf/pipeline", {
       method: "POST",
       body: JSON.stringify({ conversation_id: state.tfConversationId, command: "pipeline" }),
+      timeoutMs: 600_000,   // 10 min — init→validate→plan + auto-curación tarda varios minutos
+      retryCount: 0,        // no reintentar un pipeline largo
     });
 
     outputEl.innerHTML = "";

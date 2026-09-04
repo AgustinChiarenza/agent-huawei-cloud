@@ -66,6 +66,20 @@
 .cred-badge:hover { border-color: var(--semantic-success); }
 .cred-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--semantic-success); box-shadow: 0 0 6px var(--semantic-success); }
 
+/* Multi-cuenta: selector de cuenta/región en el topbar. */
+.account-selector {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 5px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2, var(--surface, #fff));
+  color: var(--text-strong);
+  border: 1px solid var(--border, #d0d5dd);
+  cursor: pointer;
+  max-width: 220px;
+}
+.account-selector:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 1px; }
+
 @media (max-width: 860px) {
   .login-overlay { grid-template-columns: 1fr; }
   .login-brand-panel { display: none; }

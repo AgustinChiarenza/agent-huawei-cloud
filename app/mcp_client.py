@@ -1,14 +1,21 @@
 """
-Client for the remote Terraform MCP (Model Context Protocol) server.
+Clientes MCP para el Cloud Copilot de Huawei Cloud.
 
-Esta app tiene un único agente (Terraform Assistant) que usa el MCP de Terraform
-(registro de módulos / lookups de versiones). Se eliminó todo el routing de
-herramientas de Huawei Cloud (ECS/VPC/EIP/...) y de Gmail que pertenecían a los
-agentes legacy.
+Dos MCPs, ambos locales (docker-compose, misma red → service names):
+  - **terraform-mcp** (MCP_TERRAFORM_URL): registro público de Terraform —
+    lookups de versión/source de providers y módulos. Streamable HTTP en /mcp.
+  - **hwc-ops-mcp** (MCP_HUAWEI_URL): Huawei Cloud Ops — tools live de ECS/VPC/
+    EIP/EVS/OBS/... (38 tools). El contenedor tiene AK/SK; el app le pasa la
+    región como argumento.
 
-Transporte: Streamable HTTP (JSON-RPC 2.0 sobre POST a /mcp), con fallback a
-HTTP JSON simple. Para soporte MCP completo (sesiones, SSE, notificaciones),
-usar el SDK `mcp`.
+Routing por intención (ver `_is_live_ops_query` / `_is_registry_query`):
+  - query de **lectura** sobre recursos reales (listar ECS, qué VPC tengo…) →
+    hwc-ops MCP (sólo tools read-only, nunca create/delete/update — eso va al
+    pipeline terraform local).
+  - query de **versión/source** de provider/módulo → terraform MCP.
+  - resto → skipped (el agente genera el .tf con el pipeline local).
+
+Transporte: Streamable HTTP (JSON-RPC 2.0 sobre POST a /mcp).
 """
 
 import os
@@ -22,13 +29,24 @@ import httpx
 logger = logging.getLogger(__name__)
 
 MCP_TERRAFORM_URL = os.getenv("MCP_TERRAFORM_URL", "").rstrip("/")
+MCP_HUAWEI_URL = os.getenv("MCP_HUAWEI_URL", "").rstrip("/")
 
-# Keywords que activan el lookup en el MCP de Terraform. Mantenemos la lista
-# corta: solo cosas que el MCP de Terraform sabe resolver (versiones/source de
-# módulos y providers). El resto se resuelve con el pipeline local.
+# Keywords que activan el pipeline de MCP (terraform registry y/o hwc-ops).
+# Incluye recursos de Huawei Cloud para que los queries de listing disparen el
+# routing por intención en call_tool.
 TOOL_KEYWORDS = [
     "terraform", "infraestructura", "modulo", "módulo", "module",
-    "provider", "huaweicloud", "ecs", "vpc", "obs", "rds", "elb",
+    "provider", "huaweicloud",
+    # recursos live (hwc-ops)
+    "ecs", "servidor", "server", "instancia", "vpc", "subnet", "subred",
+    "eip", "obs", "bucket", "balde", "evs", "volume", "disco", "flavor",
+    "imagen", "image", "ims", "elb", "loadbalancer", "dns", "zona",
+    "cbr", "backup", "ces", "alarma", "cts", "trace", "lts", "log",
+    "iam", "proyecto", "project", "rds",
+    # costos / billing (→ BSS tools)
+    "costo", "cost", "gasté", "gaste", "gasto", "billing", "facturación",
+    "facturacion", "factura", "presupuesto", "budget",
+    # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
 ]
 
@@ -39,8 +57,14 @@ def needs_tool(message: str) -> bool:
 
 
 def get_mcp_url_for_agent(agent_name: str) -> str:
-    """Solo el agente Terraform tiene MCP asociado."""
-    if "terraform" in agent_name.lower():
+    """El Cloud Copilot (único agente) tiene los MCP asociados.
+
+    Acepta el nombre canónico ("Cloud Copilot") y los legacy ("Terraform
+    Assistant") vía `seed.is_copilot_agent` — antes gateaba por "terraform"
+    en el nombre, lo que rompió el routing de MCP al renombrar el agente.
+    """
+    from .seed import is_copilot_agent
+    if is_copilot_agent(agent_name):
         return MCP_TERRAFORM_URL
     return ""
 
@@ -145,85 +169,247 @@ async def list_tools(url: str) -> list[dict]:
         return []
 
 
-# Keywords que mapean a tools del MCP de Terraform (registro de módulos).
-_TF_TOOL_HINTS: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"module|modulo|módulo|provider|huaweicloud", re.IGNORECASE), "get_latest_module_version"),
+# --- Routing por intención para el tool genérico "execute" ---
+
+# Recursos de Huawei Cloud → tool read-only del MCP hwc-ops. Sólo tools de
+# lectura (list/show); las acciones (create/delete/update) NO se rutean
+# automáticamente — esas van al pipeline terraform local para generar .tf.
+_HWC_RESOURCE_TOOLS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\b(ecs|servidor(?:es)?|server|instancia)\b", re.I), "ecs_list_servers"),
+    (re.compile(r"\bvpc\b", re.I), "vpc_list_vpcs"),
+    (re.compile(r"\b(subnet|subred)\b", re.I), "vpc_list_subnets"),
+    (re.compile(r"\b(eip|ip\s+p[úu]blica|public\s*ip)\b", re.I), "eip_list_public_ips"),
+    (re.compile(r"\b(obs|bucket|balde)\b", re.I), "obs_list_buckets"),
+    (re.compile(r"\b(evs|volume|disco)\b", re.I), "evs_list_volumes"),
+    (re.compile(r"\b(flavor|tipo\s+de\s+instancia)\b", re.I), "ecs_list_flavors"),
+    (re.compile(r"\b(imagen|image|ims)\b", re.I), "ims_list_images"),
+    (re.compile(r"\b(elb|load\s*balancer|balanceador)\b", re.I), "elb_list_loadbalancers"),
+    (re.compile(r"\b(dns|zona|zone)\b", re.I), "dns_list_zones"),
+    (re.compile(r"\b(cbr|backup|resguardo)\b", re.I), "cbr_list_vaults"),
+    (re.compile(r"\b(ces|alarma|alarm)\b", re.I), "ces_list_alarms"),
+    (re.compile(r"\b(cts|trace|auditor[íi]a)\b", re.I), "cts_list_traces"),
+    (re.compile(r"\b(lts|log|grupo\s+de\s+log)\b", re.I), "lts_list_log_groups"),
+    (re.compile(r"\b(iam|proyecto|project|usuario)\b", re.I), "iam_get_current_user_or_projects"),
 ]
 
+# Verbos de lectura. Sin un verbo de lectura no ruteamos a hwc-ops (evita
+# disparar lookups ruidosos ante "ecs" a secas en medio de un prompt de IaC).
+_READ_VERBS = re.compile(
+    r"\b(list|listar|mostrar|ver|show|tengo|tienes|cuantos?|cuántos?|qu[ée]|status|estado|existen|hay)\b",
+    re.I,
+)
+# Verbos de generación/acción → NO ruteamos a hwc-ops (van al pipeline terraform).
+_GEN_VERBS = re.compile(
+    r"\b(crear|generar|levantar|deploy|desplegar|borrar|eliminar|delete|update|actualizar|aplicar|apply|plan)\b",
+    re.I,
+)
 
-def _pick_terraform_tool(query: str, tools: list[dict]) -> dict | None:
-    """Elige una tool del MCP de Terraform relevante al query, por nombre.
 
-    A diferencia de la versión multi-agente, no cae back a tools[0] (eso llamaba
-    una tool arbitraria y generaba ruido). Si no hay match claro, devuelve None
-    y el agente genera el .tf sin MCP.
-    """
+def _hwc_region() -> str:
+    """Región para los tools de hwc-ops: la del login si hay, si no la default."""
+    try:
+        from . import credentials
+        c = credentials.get_credentials()
+        if c and c.region:
+            return c.region
+        return credentials.DEFAULT_REGION
+    except Exception:
+        return os.getenv("HUAWEI_DEFAULT_REGION", "la-south-2")
+
+
+def _is_live_ops_query(query: str) -> bool:
+    """True si el query pide listar/ver recursos reales de Huawei Cloud."""
+    if not query or _GEN_VERBS.search(query):
+        return False
+    has_resource = any(p.search(query) for p, _ in _HWC_RESOURCE_TOOLS)
+    return has_resource and bool(_READ_VERBS.search(query))
+
+
+def _pick_hwc_tool(query: str) -> tuple[str, dict] | None:
+    """Elige un tool read-only de hwc-ops + args (región) para el query."""
+    for pattern, tool in _HWC_RESOURCE_TOOLS:
+        if pattern.search(query):
+            return tool, {"region": _hwc_region()}
+    return None
+
+
+# --- Cost / billing routing → BSS tools (hwc-ops MCP extendido) ---
+_COST_RE = re.compile(
+    r"\b(costo|cost|gast[ée]|gasto|billing|facturaci[oó]n|factura|cu[aá]nto gast|presupuesto|budget)\b",
+    re.I,
+)
+# "por servicio" / "desglose" → breakdown; si no, total.
+_BREAKDOWN_RE = re.compile(r"\b(por\s+servicio|desglose|breakdown|detalle|por\s+recurso)\b", re.I)
+_CYCLE_RE = re.compile(r"\b(20\d{2})[-/](\d{1,2})\b")
+
+
+def _is_cost_query(query: str) -> bool:
+    return bool(query) and bool(_COST_RE.search(query))
+
+
+def _pick_bss_tool(query: str) -> tuple[str, dict]:
+    """Elige un tool BSS + args (cycle) para el query de costos."""
+    m = _CYCLE_RE.search(query or "")
+    cycle = f"{m.group(1)}-{int(m.group(2)):02d}" if m else None
+    if _BREAKDOWN_RE.search(query or ""):
+        return "bss_cycle_breakdown", ({"cycle": cycle} if cycle else {})
+    return "bss_total_cost", ({"cycle": cycle} if cycle else {})
+
+
+# ---------------------------------------------------------------------------
+# Allowlist DURO de tools read-only del MCP hwc-ops que el agente puede invocar.
+# Defense-in-depth: los tools de escritura (create/delete/update/batch_start/
+# stop/reboot/attach/bind) NUNCA se rutean — la mutación de infra va por
+# Terraform (plan/apply), nunca por el MCP. Aunque el routing cambiara y pickeara
+# un tool de escritura, el guard en call_tool lo bloquea.
+# ---------------------------------------------------------------------------
+_HWC_READONLY_TOOLS: frozenset[str] = frozenset(
+    [tool for _, tool in _HWC_RESOURCE_TOOLS]
+    + [
+        # tools read-only extra que no están en _HWC_RESOURCE_TOOLS pero son
+        # seguros por si se agregan al routing futuro:
+        "ecs_show_server", "ecs_list_flavors", "ims_show_image",
+        "elb_list_listeners", "dns_list_recordsets", "cbr_list_backups",
+        # BSS (billing) — todos read-only:
+        "bss_list_resource_records", "bss_total_cost", "bss_cycle_breakdown",
+    ]
+)
+
+
+# --- Terraform registry routing ---
+_TF_PROVIDER_RE = re.compile(r"\b(provider|proveedor)\b", re.I)
+_TF_MODULE_RE = re.compile(r"\b(modulo|módulo|module)\b", re.I)
+_TF_VERSION_RE = re.compile(r"\b(versi[oó]n|version|latest|[úu]ltima)\b", re.I)
+_HUAWEICLOUD_RE = re.compile(r"huaweicloud", re.I)
+
+
+def _is_registry_query(query: str) -> bool:
+    if not query:
+        return False
+    # "última versión del provider X" o "buscar módulo X (huaweicloud)"
+    return bool(
+        (_TF_PROVIDER_RE.search(query) or _TF_MODULE_RE.search(query))
+        and (_TF_VERSION_RE.search(query) or _HUAWEICLOUD_RE.search(query))
+    )
+
+
+def _pick_terraform_tool(query: str, tools: list[dict]) -> tuple[str, dict] | None:
+    """Elige tool del MCP de Terraform + args correctos para el query."""
     if not query or not tools:
         return None
-    names = {t["name"]: t for t in tools}
-    for pattern, target in _TF_TOOL_HINTS:
-        if pattern.search(query) and target in names:
-            return names[target]
+    names = {t["name"] for t in tools}
+    # "última versión del provider huaweicloud" → get_latest_provider_version
+    if _TF_PROVIDER_RE.search(query) and _TF_VERSION_RE.search(query) and "get_latest_provider_version" in names:
+        ns = "huaweicloud" if _HUAWEICLOUD_RE.search(query) else "hashicorp"
+        nm = "huaweicloud" if _HUAWEICLOUD_RE.search(query) else "aws"
+        return "get_latest_provider_version", {"namespace": ns, "name": nm}
+    # "buscar módulo X" → search_modules
+    if _TF_MODULE_RE.search(query) and "search_modules" in names:
+        m = re.search(r"(?:modulo|módulo|module)\s+(.+)", query, re.I)
+        mq = (m.group(1).strip() if m else "huaweicloud")
+        return "search_modules", {"module_query": mq[:80]}
     return None
 
 
 async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> dict:
-    """Call a tool on the remote Terraform MCP server.
+    """Call a tool on an MCP server.
 
-    If tool_name is generic ("execute"), it lists available tools and picks one
-    relevant to the query (terraform registry lookup). If none matches, returns
-    "skipped" so the agent proceeds without MCP instead of calling a random tool.
+    If tool_name is generic ("execute"), routes by intent:
+      - live read-only ops → hwc-ops MCP (MCP_HUAWEI_URL)
+      - terraform registry lookup → terraform MCP (url arg)
+      - else → "skipped" (the agent generates .tf locally).
     """
-    if not url:
-        return {"status": "skipped", "result": "MCP URL no configurada"}
-
     arguments = arguments or {}
-    logger.info("MCP call_tool url=%s tool=%s", url, tool_name)
 
     if tool_name == "execute":
         user_message = arguments.get("query", "")
+
+        # 0) Cost / billing query → hwc-ops BSS tools (bss_*)
+        if _is_cost_query(user_message) and MCP_HUAWEI_URL:
+            bss_tool, bss_args = _pick_bss_tool(user_message)
+            if bss_tool:
+                logger.info("MCP route → bss: tool=%s args=%s", bss_tool, bss_args)
+                return await call_tool(MCP_HUAWEI_URL, bss_tool, bss_args)
+            return {"status": "skipped", "result": "Sin tool BSS relevante para el query"}
+
+        # 1) Live Huawei Cloud ops (read-only) → hwc-ops MCP
+        if _is_live_ops_query(user_message) and MCP_HUAWEI_URL:
+            pick = _pick_hwc_tool(user_message)
+            if pick:
+                hwc_tool, hwc_args = pick
+                logger.info("MCP route → hwc-ops: tool=%s args=%s", hwc_tool, hwc_args)
+                return await call_tool(MCP_HUAWEI_URL, hwc_tool, hwc_args)
+            return {"status": "skipped", "result": "Sin tool hwc-ops relevante para el query"}
+
+        # 2) Terraform registry lookup → terraform MCP
+        if not url:
+            return {"status": "skipped", "result": "MCP URL no configurada"}
         tools = await list_tools(url)
         if not tools:
             return {"status": "error", "result": "No se encontraron tools en el servidor MCP"}
-
-        real_tool = _pick_terraform_tool(user_message, tools)
-        if not real_tool:
-            # Sin match claro → no llamamos una tool arbitraria. El agente
-            # genera el .tf con el pipeline local.
+        pick = _pick_terraform_tool(user_message, tools)
+        if not pick:
             return {"status": "skipped", "result": "Sin tool MCP relevante para el query"}
-        tool_name = real_tool["name"]
-        arguments = {}
+        tool_name, arguments = pick
+        logger.info("MCP route → terraform: tool=%s args=%s", tool_name, arguments)
+        # cae al bloque de abajo con el tool real sobre `url` (terraform)
+    elif not url:
+        return {"status": "skipped", "result": "MCP URL no configurada"}
 
-    try:
-        client, endpoint, headers = await _mcp_session(url)
+    # GUARD: el agente sólo puede llamar tools read-only del MCP hwc-ops.
+    # Los tools de escritura (ecs_create_server, vpc_delete_vpc, ...) están
+    # prohibidos — la mutación de infra va por Terraform (plan/apply). Este
+    # guard es la garantía real, independientemente del routing de arriba.
+    if url == MCP_HUAWEI_URL and tool_name not in _HWC_READONLY_TOOLS:
+        logger.warning("MCP guard: tool '%s' no es read-only → bloqueado", tool_name)
+        return {
+            "status": "skipped",
+            "result": (
+                f"Tool '{tool_name}' es de escritura sobre Huawei Cloud y no se "
+                f"invoca por MCP. Usá Terraform (plan/apply) para mutar infra."
+            ),
+        }
+
+    logger.info("MCP call_tool url=%s tool=%s", url, tool_name)
+
+    # BSS (billing) pagina hasta 5000 records → ~35s+. Timeout generoso.
+    call_timeout = 120.0 if tool_name.startswith("bss_") else 30.0
+
+    from . import tracing
+    with tracing.span("mcp.call_tool", tool=tool_name, url=url):
         try:
-            call_msg = _jsonrpc("tools/call", {"name": tool_name, "arguments": arguments})
-            resp = await client.post(endpoint, json=call_msg, headers=headers)
+            client, endpoint, headers = await _mcp_session(url, timeout=call_timeout)
+            try:
+                call_msg = _jsonrpc("tools/call", {"name": tool_name, "arguments": arguments})
+                resp = await client.post(endpoint, json=call_msg, headers=headers)
 
-            if resp.status_code != 200:
-                return {"status": "error", "result": f"HTTP {resp.status_code}: {resp.text[:300]}"}
+                if resp.status_code != 200:
+                    return {"status": "error", "result": f"HTTP {resp.status_code}: {resp.text[:300]}"}
 
-            data = _parse_response(resp)
-            if isinstance(data, dict) and "error" in data:
-                err = data["error"]
-                return {"status": "error", "result": f"Tool error: {err.get('message', err)}"}
+                data = _parse_response(resp)
+                if isinstance(data, dict) and "error" in data:
+                    err = data["error"]
+                    return {"status": "error", "result": f"Tool error: {err.get('message', err)}"}
 
-            if isinstance(data, dict) and "result" in data:
-                result = data["result"]
-                if isinstance(result, dict) and "content" in result:
-                    texts = [item["text"] for item in result["content"] if item.get("type") == "text"]
-                    return {"status": "success", "result": "\n".join(texts) if texts else result}
-                return {"status": "success", "result": result}
+                if isinstance(data, dict) and "result" in data:
+                    result = data["result"]
+                    if isinstance(result, dict) and "content" in result:
+                        texts = [item["text"] for item in result["content"] if item.get("type") == "text"]
+                        return {"status": "success", "result": "\n".join(texts) if texts else result}
+                    return {"status": "success", "result": result}
 
-            return {"status": "success", "result": data}
-        finally:
-            await client.aclose()
-    except Exception as e:
-        logger.error("MCP call_tool failed: %s", e)
-        return {"status": "error", "result": str(e)}
+                return {"status": "success", "result": data}
+            finally:
+                await client.aclose()
+        except Exception as e:
+            logger.error("MCP call_tool failed: %s", e)
+            return {"status": "error", "result": str(e)}
 
 
 async def check_all() -> dict:
-    """Health check del único MCP relevante (Terraform)."""
-    tf = await health_check(MCP_TERRAFORM_URL)
-    return {"terraform": tf}
+    """Health check de ambos MCPs (Terraform registry + Huawei Cloud Ops)."""
+    tf, hw = await asyncio.gather(
+        health_check(MCP_TERRAFORM_URL),
+        health_check(MCP_HUAWEI_URL),
+    )
+    return {"terraform": tf, "huawei": hw}

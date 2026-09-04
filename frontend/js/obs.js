@@ -16,6 +16,10 @@ let tagsLoaded = false;
 let searchTimer = null;
 let billingOverview = null; // KPIs de facturación ECS (flota)
 let billingRow = null; // recurso ECS con panel de facturación abierto
+let billingCycle = ""; // ciclo YYYY-MM seleccionado ("" = mes corriente)
+let fleetHistory = null; // serie mensual de costo de la flota (BSS)
+let breakdownData = null; // breakdown por servicio del ciclo seleccionado (BSS)
+let breakdownSvc = null; // servicio seleccionado en el breakdown (string service_type)
 
 const TYPE_LABEL = {
   ecs: "ECS", rds: "RDS", elb: "ELB", vpc: "VPC", cce: "CCE",
@@ -45,13 +49,37 @@ export function initObs() {
     searchTimer = setTimeout(applyClientFilters, 250);
   });
   document.getElementById("obs-clear-filters").addEventListener("click", clearFilters);
+  buildCycleSelect();
+  document.getElementById("obs-billing-cycle").addEventListener("change", (e) => {
+    billingCycle = e.target.value;
+    breakdownSvc = null;
+    refreshAll();
+  });
+}
+
+/** Dropdown de los últimos 12 meses (YYYY-MM) + "Mes corriente". */
+function buildCycleSelect() {
+  const sel = document.getElementById("obs-billing-cycle");
+  const now = new Date();
+  const opts = [`<option value="">Mes corriente</option>`];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const cyc = `${y}-${m}`;
+    const label = `${cyc}${i === 0 ? " (actual)" : ""}`;
+    opts.push(`<option value="${cyc}">${label}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  sel.value = billingCycle || "";
 }
 
 export async function showObsView() {
   document.querySelector(".chat-area").style.display = "none";
   document.getElementById("obs-view").style.display = "flex";
   if (!tagsLoaded) await loadTags();
-  await refreshAll();
+  buildCycleSelect();
+  await Promise.allSettled([refreshAll(), loadFleetHistory()]);
   startLive();
 }
 
@@ -59,6 +87,52 @@ export function hideObsView() {
   document.getElementById("obs-view").style.display = "none";
   document.querySelector(".chat-area").style.display = "";
   stopLive();
+}
+
+// --- Vista FinOps (breakdown + historial, promovidos a nav propia) ---
+let finopsWired = false;
+function buildFinopsCycleSelect() {
+  const sel = document.getElementById("finops-cycle");
+  if (!sel) return;
+  const now = new Date();
+  const opts = [`<option value="">Mes corriente</option>`];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const cyc = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    opts.push(`<option value="${cyc}">${cyc}${i === 0 ? " (actual)" : ""}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  sel.value = billingCycle || "";
+}
+async function refreshFinops() {
+  const cyc = billingCycle ? `?cycle=${billingCycle}` : "";
+  try {
+    const [bd] = await Promise.allSettled([
+      api("/obs/billing/breakdown" + cyc),
+      loadFleetHistory(),
+    ]);
+    if (bd.status === "fulfilled" && bd.value) { breakdownData = bd.value; renderBreakdown(bd.value); }
+    else { renderBreakdown(null); }
+  } catch (err) {
+    const box = document.getElementById("obs-finops-breakdown");
+    if (box) box.innerHTML = `<p class="muted">Error: ${esc(err.message)}</p>`;
+  }
+}
+export async function showFinopsView() {
+  document.querySelector(".chat-area").style.display = "none";
+  document.getElementById("finops-view").style.display = "flex";
+  if (!finopsWired) {
+    const sel = document.getElementById("finops-cycle");
+    sel.addEventListener("change", (e) => { billingCycle = e.target.value; breakdownSvc = null; refreshFinops(); });
+    document.getElementById("finops-refresh").addEventListener("click", refreshFinops);
+    finopsWired = true;
+  }
+  buildFinopsCycleSelect();
+  await refreshFinops();
+}
+export function hideFinopsView() {
+  document.getElementById("finops-view").style.display = "none";
+  document.querySelector(".chat-area").style.display = "";
 }
 
 function startLive() {
@@ -119,12 +193,14 @@ async function refreshAll() {
   }
 
   try {
-    const [ov, bill] = await Promise.allSettled([
+    const [ov, bill, bd] = await Promise.allSettled([
       api("/obs/overview?window_min=15"),
-      api("/obs/ecs/billing/overview").catch(() => null),
+      api("/obs/ecs/billing/overview" + (billingCycle ? `?cycle=${billingCycle}` : "")).catch(() => null),
+      api("/obs/billing/breakdown" + (billingCycle ? `?cycle=${billingCycle}` : "")).catch(() => null),
     ]);
     if (ov.status === "fulfilled" && ov.value) {
       if (bill.status === "fulfilled" && bill.value) billingOverview = bill.value;
+      if (bd.status === "fulfilled" && bd.value) { breakdownData = bd.value; renderBreakdown(bd.value); }
       renderCards(ov.value, billingOverview);
       document.getElementById("obs-region").textContent = `Región: ${ov.value.region || "—"}`;
     } else if (String(ov.reason?.message).includes("400")) {
@@ -217,9 +293,23 @@ function finopsCardsHtml(bill) {
   const srcTag = bill.source === "bss" && !bill.estimated
     ? '<span class="obs-billing-flag obs-billing-flag-ok">BSS exacto</span>'
     : '<span class="obs-billing-flag obs-billing-flag-warn">CES est.</span>';
+  const cyc = bill.cycle ? `${bill.cycle}${bill.is_current_month ? "" : " (cerrado)"}` : "mes";
+  const projLbl = bill.is_current_month === false ? "ECS · total del mes" : "ECS · proyectado mes";
+
+  // Cards extra desde el breakdown (total todos los servicios + ModelArts/MaaS).
+  let extra = "";
+  if (breakdownData && breakdownData.available) {
+    const maas = (breakdownData.by_service || []).find((s) => s.service_type === "hws.service.type.modelarts");
+    extra = `
+      <div class="obs-card obs-card-finops obs-card-allsvc"><div class="obs-card-val">${money(breakdownData.total)}</div><div class="obs-card-lbl">Total ${breakdownData.cycle} · todos los servicios</div></div>
+      <div class="obs-card obs-card-finops obs-card-maas"><div class="obs-card-val">${money(maas ? maas.amount : 0)}</div><div class="obs-card-lbl">ModelArts / MaaS ${breakdownData.cycle}</div></div>
+    `;
+  }
+
   return `
-    <div class="obs-card obs-card-finops"><div class="obs-card-val">${money(bill.total_month)}</div><div class="obs-card-lbl">ECS · gasto mes ${srcTag}</div></div>
-    <div class="obs-card obs-card-finops"><div class="obs-card-val">${money(bill.projected_month)}</div><div class="obs-card-lbl">ECS · proyectado mes</div></div>
+    ${extra}
+    <div class="obs-card obs-card-finops"><div class="obs-card-val">${money(bill.total_month)}</div><div class="obs-card-lbl">ECS · gasto ${cyc} ${srcTag}</div></div>
+    <div class="obs-card obs-card-finops"><div class="obs-card-val">${money(bill.projected_month)}</div><div class="obs-card-lbl">${projLbl}</div></div>
     <div class="obs-card obs-card-finops"><div class="obs-card-val">${bill.priced_count ?? 0}/${bill.ecs_count ?? 0}</div><div class="obs-card-lbl">ECS con precio</div></div>
     <div class="obs-card obs-card-wide obs-card-finops"><div class="obs-card-lbl">ECS por modo</div><div class="obs-chips">${modeBadges || "—"}</div></div>
   `;
@@ -276,6 +366,12 @@ function renderResources(items) {
       refreshAll();
     });
   });
+  box.querySelectorAll("[data-obs-import]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const { type, id, name, region } = btn.dataset;
+      importResource(type, id, name, region);
+    });
+  });
   // Re-marcar la fila seleccionada tras re-render (Live repinta la tabla).
   if (selected) {
     const row = box.querySelector(`[data-obs-select][data-id="${CSS.escape(selected.id)}"]`)?.closest("tr");
@@ -304,6 +400,8 @@ function rowHtml(r) {
     .map(([k, v]) => `<span class="obs-tag-chip" data-tag-filter="${esc(k)}=${esc(v)}">${esc(k)}=${esc(v)}</span>`).join("");
   const mt = r.metric_type || (METRIC_TYPES.includes(r.type) ? r.type : null);
   const isEcs = r.type === "ecs";
+  const IMPORTABLE = ["ecs", "vpc", "subnet", "evs", "eip", "elb", "rds", "nat"];
+  const canImport = IMPORTABLE.includes(r.type);
   const costo = isEcs && billingOverview?.by_id?.[r.id] != null ? money(billingOverview.by_id[r.id]) : '<span class="muted">—</span>';
   const modeChip = isEcs ? `<span class="obs-mode-chip obs-mode-${(MODE_LABEL[r.charging_mode] || "pay_per_use")}">${esc(MODE_SHORT[r.charging_mode] || "ppu")}</span>` : "";
   return `<tr data-row-id="${esc(String(r.id))}">
@@ -317,6 +415,7 @@ function rowHtml(r) {
     <td class="obs-actions-cell">
       ${mt ? `<button class="view-btn" data-obs-select data-type="${mt}" data-id="${r.id}" data-name="${esc(r.name || r.id)}">Métricas</button>` : ""}
       ${isEcs ? `<button class="view-btn view-btn-ghost" data-obs-billing data-id="${r.id}">Facturación</button>` : ""}
+      ${canImport ? `<button class="view-btn view-btn-ghost" data-obs-import data-type="${r.type}" data-id="${r.id}" data-name="${esc(r.name || r.id)}" data-region="${esc(r.region || "")}" title="Traer a Terraform state">⬇ Import</button>` : ""}
     </td>
   </tr>`;
 }
@@ -420,49 +519,213 @@ async function loadBilling(row) {
   title.innerHTML = `Facturación — ${esc(row.name || row.id)} <span class="obs-mode-chip obs-mode-${MODE_LABEL[row.charging_mode] || "pay_per_use"}">${esc(MODE_SHORT[row.charging_mode] || "ppu")}</span>`;
   box.innerHTML = skeletonCards(2);
   try {
-    const res = await api("/obs/ecs/billing", {
-      method: "POST",
-      body: JSON.stringify({
-        id: row.id, name: row.name, flavor: row.flavor, region: row.region,
-        created: row.created, charging_mode: row.charging_mode, status: row.status,
+    const [res, hist] = await Promise.allSettled([
+      api("/obs/ecs/billing", {
+        method: "POST",
+        body: JSON.stringify({
+          id: row.id, name: row.name, flavor: row.flavor, region: row.region,
+          created: row.created, charging_mode: row.charging_mode, status: row.status,
+          cycle: billingCycle || undefined,
+        }),
       }),
-    });
-    renderBilling(res);
+      api("/obs/ecs/billing/resource/history", {
+        method: "POST",
+        body: JSON.stringify({ id: row.id, name: row.name, flavor: row.flavor, region: row.region, months: 12 }),
+      }).catch(() => null),
+    ]);
+    renderBilling(res.status === "fulfilled" ? res.value : null,
+                  hist.status === "fulfilled" ? hist.value : null, row);
   } catch (err) {
     box.innerHTML = `<p class="muted">Sin datos de facturación: ${esc(err.message)}</p>`;
   }
 }
 
-function renderBilling(b) {
+function renderBilling(b, hist, row) {
   const box = document.getElementById("obs-metrics");
+  if (!b) { box.innerHTML = `<p class="muted">Sin datos de facturación.</p>`; return; }
   const mode = MODE_LONG[b.mode] || b.mode;
   const inferred = b.mode_inferred ? '<span class="obs-billing-flag">modo inferido</span>' : "";
   const noPrice = !b.prices_found ? '<span class="obs-billing-flag obs-billing-flag-warn">flavor sin precio en el catálogo</span>' : "";
-  const row = (k, v, sub) => `<div class="obs-bill-row"><span class="obs-bill-k">${k}</span><span class="obs-bill-v">${v}${sub ? `<span class="muted obs-bill-sub"> ${sub}</span>` : ""}</span></div>`;
+  const r = (k, v, sub) => `<div class="obs-bill-row"><span class="obs-bill-k">${k}</span><span class="obs-bill-v">${v}${sub ? `<span class="muted obs-bill-sub"> ${sub}</span>` : ""}</span></div>`;
   const hoursOn = b.hours_on_month != null ? `${b.hours_on_month} h` : "—";
+  const cycLbl = b.cycle ? `${b.cycle}${b.is_current_month ? " (abierto)" : " (cerrado)"}` : "este mes";
+  const projLbl = b.is_current_month === false ? "Total del mes (cerrado)" : "Proyectado fin de mes";
+  const histHtml = hist ? renderResourceHistoryBars(hist) : "";
   box.innerHTML = `
     <div class="obs-billing-card">
       <div class="obs-billing-head">
         <span class="obs-billing-mode">${esc(mode)}</span>${inferred}${noPrice}
       </div>
       <div class="obs-billing-grid">
-        <div class="obs-bill-kpi"><div class="obs-bill-kpi-val">${money(b.consumed_month)}</div><div class="obs-bill-kpi-lbl">Consumido este mes</div></div>
-        <div class="obs-bill-kpi"><div class="obs-bill-kpi-val">${money(b.projected_month)}</div><div class="obs-bill-kpi-lbl">Proyectado fin de mes</div></div>
+        <div class="obs-bill-kpi"><div class="obs-bill-kpi-val">${money(b.consumed_month)}</div><div class="obs-bill-kpi-lbl">Consumido ${esc(cycLbl)}</div></div>
+        <div class="obs-bill-kpi"><div class="obs-bill-kpi-val">${money(b.projected_month)}</div><div class="obs-bill-kpi-lbl">${projLbl}</div></div>
         <div class="obs-bill-kpi"><div class="obs-bill-kpi-val">${money(b.total_since_creation)}</div><div class="obs-bill-kpi-lbl">Total desde creación</div></div>
       </div>
       <div class="obs-billing-detail">
-        ${row("Flavor", esc(b.flavor || "—"))}
-        ${row("Spec catálogo", esc(b.resource_spec || "—"))}
-        ${row("Región", esc(b.region || "—"))}
-        ${row("Estado", esc(b.status || "—"))}
-        ${row("Creada", esc(b.created || "—"))}
-        ${row("Precio unitario", b.unit_price != null ? `${money(b.unit_price)} / ${esc(b.unit_label)}` : "—")}
-        ${row("Horas encendida (mes)", hoursOn, b.mode === "pay_per_use" || b.mode === "ri" ? `de ${b.hours_elapsed_month} h transcurridas` : "")}
-        ${row("Horas totales del mes", `${b.hours_total_month} h`)}
+        ${r("Flavor", esc(b.flavor || "—"))}
+        ${r("Spec catálogo", esc(b.resource_spec || "—"))}
+        ${r("Región", esc(b.region || "—"))}
+        ${r("Estado", esc(b.status || "—"))}
+        ${r("Creada", esc(b.created || "—"))}
+        ${r("Precio unitario", b.unit_price != null ? `${money(b.unit_price)} / ${esc(b.unit_label)}` : "—")}
+        ${r("Horas encendida (mes)", hoursOn, b.mode === "pay_per_use" || b.mode === "ri" ? `de ${b.hours_elapsed_month} h transcurridas` : "")}
+        ${r("Horas totales del mes", `${b.hours_total_month} h`)}
       </div>
+      ${histHtml}
       <div class="obs-billing-foot muted">${b.source === "bss" ? "Horas y costo <strong>exactos</strong> desde BSS (billing real de Huawei)." : "Estimado desde CES cpu_util (±5 min por ciclo on/off) + catálogo local."} ${b.mode === "yearly_monthly" ? "Prepaid: fee fijo mensual." : ""}</div>
     </div>
   `;
+}
+
+/** Mini bar chart mensual para un recurso (BSS exacto por ciclo). */
+function renderResourceHistoryBars(hist) {
+  const series = (hist.series || []).filter((s) => s.amount > 0 || s.hours);
+  if (!series.length) return "";
+  const max = Math.max(...series.map((s) => s.amount), 0.01);
+  const total = hist.total ?? 0;
+  const peak = hist.peak ? `${hist.peak.cycle} · $${money(hist.peak.amount)}` : "—";
+  const bars = series.map((s) => {
+    const h = Math.max(2, (s.amount / max) * 100);
+    const cur = (hist.peak && s.cycle === hist.peak.cycle) ? " obs-bar-peak" : "";
+    return `<div class="obs-bar-col" title="${s.cycle}: $${money(s.amount)} · ${s.hours != null ? s.hours + "h" : "—"}">
+      <div class="obs-bar-val">$${money(s.amount)}</div>
+      <div class="obs-bar${cur}" style="height:${h}%"></div>
+      <div class="obs-bar-lbl">${s.cycle.slice(5)}</div>
+    </div>`;
+  }).join("");
+  return `
+    <div class="obs-billing-history">
+      <div class="obs-billing-history-head">
+        <span>Historial mensual (BSS)</span>
+        <span class="muted">Total ${hist.cycles?.length || 0}m: $${money(total)} · pico ${esc(peak)}</span>
+      </div>
+      <div class="obs-bars">${bars}</div>
+    </div>
+  `;
+}
+
+/** Carga la serie mensual de la flota y la renderiza en el panel FinOps. */
+async function loadFleetHistory() {
+  const box = document.getElementById("obs-finops-history");
+  if (!box) return;
+  box.innerHTML = `<p class="muted">Cargando historial…</p>`;
+  try {
+    const h = await api("/obs/ecs/billing/history?months=12");
+    fleetHistory = h;
+    renderFleetHistory(h);
+  } catch (err) {
+    box.innerHTML = `<p class="muted">Sin historial: ${esc(err.message)}</p>`;
+  }
+}
+
+function renderFleetHistory(h) {
+  const box = document.getElementById("obs-finops-history");
+  if (!box) return;
+  const series = h.series || [];
+  if (!series.length) { box.innerHTML = `<p class="muted">Sin datos.</p>`; return; }
+  const max = Math.max(...series.map((s) => s.total || 0), 0.01);
+  const bars = series.map((s) => {
+    const tot = s.total || 0;
+    const hh = Math.max(2, (tot / max) * 100);
+    const cur = (h.peak && s.cycle === h.peak.cycle) ? " obs-bar-peak" : "";
+    return `<div class="obs-bar-col" title="${s.cycle}: $${money(tot)} · ${s.hours != null ? s.hours + "h" : "—"} · ${s.resource_count} recursos">
+      <div class="obs-bar-val">$${money(tot)}</div>
+      <div class="obs-bar${cur}" style="height:${hh}%"></div>
+      <div class="obs-bar-lbl">${s.cycle.slice(5)}</div>
+    </div>`;
+  }).join("");
+  const top = (h.per_resource || []).slice(0, 5)
+    .map((r) => `<span class="obs-chip">${esc(r.name || r.id)}: $${money(r.total)}</span>`).join("");
+  box.innerHTML = `
+    <div class="obs-finops-summary">
+      <span class="obs-chip obs-chip-ok">Total ${(h.cycles || []).length}m: $${money(h.total)}</span>
+      ${h.peak ? `<span class="obs-chip">Pico: ${esc(h.peak.cycle)} · $${money(h.peak.total)}</span>` : ""}
+      <span class="muted">BSS exacto por ciclo · incluye recursos dados de baja</span>
+    </div>
+    <div class="obs-bars obs-bars-fleet">${bars}</div>
+    <div class="obs-finops-top"><span class="muted">Top spenders (período):</span> ${top || "—"}</div>
+  `;
+}
+
+// --- Breakdown por servicio del ciclo seleccionado (BSS, todos los servicios) ---
+
+// Color estable por service_type (hash → HSL).
+const _SVC_COLORS = {};
+function svcColor(type) {
+  if (_SVC_COLORS[type]) return _SVC_COLORS[type];
+  let h = 0;
+  for (let i = 0; i < (type || "").length; i++) h = (h * 31 + type.charCodeAt(i)) % 360;
+  const c = `hsl(${h}, 62%, 52%)`;
+  _SVC_COLORS[type] = c;
+  return c;
+}
+
+function renderBreakdown(d) {
+  const box = document.getElementById("obs-finops-breakdown");
+  if (!box) return;
+  if (!d || !d.available) {
+    box.innerHTML = `<p class="muted">Breakdown no disponible (BSS).</p>`;
+    return;
+  }
+  const svcs = d.by_service || [];
+  if (!svcs.length) { box.innerHTML = `<p class="muted">Sin consumo en ${esc(d.cycle)}.</p>`; return; }
+
+  // Servicio seleccionado (default: el top spender).
+  if (!breakdownSvc || !svcs.some((s) => s.service_type === breakdownSvc)) {
+    breakdownSvc = svcs[0].service_type;
+  }
+  const sel = svcs.find((s) => s.service_type === breakdownSvc) || svcs[0];
+
+  // Pills de servicios (click → cambiar selección).
+  const pills = svcs.map((s) => {
+    const active = s.service_type === breakdownSvc ? " obs-svc-pill-active" : "";
+    const c = svcColor(s.service_type);
+    return `<button class="obs-svc-pill${active}" data-svc="${esc(s.service_type)}"
+      style="--svc:${c}; border-color:${active ? c : "var(--border-2)"}">
+      <span class="obs-svc-dot" style="background:${c}"></span>
+      <span class="obs-svc-name">${esc(s.label)}</span>
+      <span class="obs-svc-amt">$${money(s.amount)}</span>
+      <span class="obs-svc-n">${s.resource_count}</span>
+    </button>`;
+  }).join("");
+
+  // Tabla de recursos del servicio seleccionado.
+  const res = sel.resources || [];
+  const rows = res.map((r) => {
+    const del = r.deleted ? '<span class="obs-del-badge">dado de baja</span>' : "";
+    const hrs = r.hours != null ? `${r.hours}h` : "—";
+    const up = r.unit_price != null ? `$${money(r.unit_price)}` : "—";
+    return `<tr>
+      <td class="obs-res-name">${esc(r.name || r.id)}${del}</td>
+      <td class="obs-res-amt">$${money(r.amount)}</td>
+      <td>${hrs}</td>
+      <td>${up}</td>
+      <td class="muted">${esc(r.region || "—")}</td>
+    </tr>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="obs-breakdown-head">
+      <h3>Detalle del ciclo <span class="obs-cycle-tag">${esc(d.cycle)}</span></h3>
+      <span class="muted">Total: $${money(d.total)} · ${d.resource_count} recursos · BSS exacto</span>
+    </div>
+    <div class="obs-svc-pills">${pills}</div>
+    <div class="obs-svc-detail">
+      <div class="obs-svc-detail-head">
+        <span style="color:${svcColor(sel.service_type)};font-weight:700">● ${esc(sel.label)}</span>
+        <span class="muted">${sel.resource_count} recursos · $${money(sel.amount)}</span>
+      </div>
+      <table class="obs-table obs-breakdown-table"><thead><tr>
+        <th>Recurso</th><th>Monto</th><th>Horas</th><th>Precio unit.</th><th>Región</th>
+      </tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">Sin recursos.</td></tr>`}</tbody></table>
+    </div>
+  `;
+  box.querySelectorAll(".obs-svc-pill").forEach((b) => {
+    b.addEventListener("click", () => {
+      breakdownSvc = b.dataset.svc;
+      renderBreakdown(breakdownData);
+    });
+  });
 }
 
 // --- SVG area chart (hand-rolled, sin dependencias) ---
@@ -623,4 +886,61 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&am
 function skeletonCards(n) {
   return Array.from({ length: n }, () =>
     '<div class="obs-skeleton"><div class="obs-card-val">000</div></div>').join("");
+}
+
+// --- Import asistido: traer recurso existente a Terraform state ---
+async function importResource(type, id, name, region) {
+  const modal = document.getElementById("import-modal");
+  const body = document.getElementById("import-modal-body");
+  if (!modal || !body) return;
+  modal.classList.add("open");
+  body.innerHTML = `<p class="muted">Importando <b>${esc(type)}</b> ${esc(id)} al state de Terraform…</p>`;
+  try {
+    const res = await api("/tf/import", {
+      method: "POST",
+      body: JSON.stringify({ resource_type: type, resource_id: id, name: name || id, region: region || undefined }),
+      timeoutMs: Infinity,
+    });
+    if (!res.ok) {
+      body.innerHTML = `<div class="import-error">❌ Error en paso <b>${esc(res.step || "?")}</b>: ${esc(res.error || "desconocido")}</div>
+        <pre class="import-steps">${esc(JSON.stringify(res.steps || [], null, 2))}</pre>
+        <button class="view-btn" id="import-close">Cerrar</button>`;
+    } else if (res.hcl) {
+      body.innerHTML = `
+        <p class="import-ok">✅ <b>${esc(res.address)}</b> importado. HCL generado:</p>
+        <pre class="import-hcl">${esc(res.hcl)}</pre>
+        <div class="import-actions">
+          <button class="view-btn" id="import-copy">📋 Copiar</button>
+          <button class="view-btn view-btn-ghost" id="import-to-chat">Abrir en chat</button>
+          <button class="view-btn view-btn-ghost" id="import-close">Cerrar</button>
+        </div>`;
+      const hcl = res.hcl;
+      document.getElementById("import-copy").addEventListener("click", () => {
+        navigator.clipboard.writeText(hcl).then(() => toastImport("HCL copiado"));
+      });
+      document.getElementById("import-to-chat").addEventListener("click", () => {
+        const input = document.getElementById("user-input");
+        input.value = `Importé ${type} ${id} a Terraform. HCL generado:\n\n\`\`\`hcl\n${hcl}\n\`\`\``;
+        modal.classList.remove("open");
+        input.focus();
+      });
+    } else {
+      body.innerHTML = `<p class="import-ok">⚠️ Import parcial: ${esc(res.warning || "sin HCL generado")}</p>
+        <pre class="import-steps">${esc(JSON.stringify(res.steps || [], null, 2))}</pre>
+        <button class="view-btn" id="import-close">Cerrar</button>`;
+    }
+    const closeBtn = document.getElementById("import-close");
+    if (closeBtn) closeBtn.addEventListener("click", () => modal.classList.remove("open"));
+  } catch (err) {
+    body.innerHTML = `<div class="import-error">❌ ${esc(err.message)}</div><button class="view-btn" id="import-close">Cerrar</button>`;
+    document.getElementById("import-close").addEventListener("click", () => modal.classList.remove("open"));
+  }
+}
+
+function toastImport(msg) {
+  const el = document.createElement("div");
+  el.className = "import-toast";
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2000);
 }

@@ -1,11 +1,39 @@
 /* =========================================================================
-   Base / Reset — Huawei IaC Studio
+   Base / Reset — Huawei Cloud Copilot
    Contrato: .claude/skills/design-system/SKILL.md
    ========================================================================= */
 @layer reset, tokens, base, components, utilities;
 
 /* --- Fuentes self-hosted (zero-build, /vendor/fonts/) -------------------- */
 /* Variable woff2, font-display: swap, size-adjust para no comer layout shift */
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Huawei Sans";
+  src: url("../vendor/fonts/harmonyos-sans-light.ttf") format("truetype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: "Inter";
   src: url("../vendor/fonts/inter.woff2") format("woff2-variations");

@@ -7,11 +7,11 @@ import { hideTfActionBar } from "./terraform.js";
 import { tfMark } from "./icons.js";
 
 /**
- * Metadatos visuales del único agente (Terraform Assistant).
- * Se muestra como "Terraform Assistant" bajo la marca Huawei IaC Studio.
+ * Metadatos visuales del único agente (Cloud Copilot).
+ * Se muestra como "Cloud Copilot" bajo la marca Huawei Cloud Copilot.
  */
 export function agentMeta(a) {
-  return { icon: tfMark(18), label: a.name, accent: "terrabot", tag: "Terraform · IaC" };
+  return { icon: tfMark(18), label: a.name, accent: "terrabot", tag: "IaC · FinOps · Ops · Insights" };
 }
 
 export async function loadAgents() {
@@ -72,12 +72,12 @@ export function selectAgent(id) {
 
 /** Catálogo de ejemplos de ejecución (compartido con la página Solución). */
 export const EXAMPLES = [
-  { icon: "ecs", title: "ECS con VPC", prompt: "Creá una ECS con VPC y security group en la región la-south-2" },
+  { icon: "billing", title: "Gasto del mes", prompt: "¿Cuánto gasté en 2025-12?" },
+  { icon: "list", title: "Listar ECS", prompt: "Listar las ECS de la-south-2" },
+  { icon: "registry", title: "Versión del provider", prompt: "Última versión del provider huaweicloud" },
+  { icon: "ecs", title: "ECS con VPC", prompt: "Creá una ECS c5.large con VPC y security group en la-south-2" },
   { icon: "obs", title: "OBS bucket privado", prompt: "Diseñá un OBS bucket privado con versionado" },
-  { icon: "elb", title: "ELB + 2 ECS", prompt: "Levantá 2 ECS detrás de un ELB con health check" },
   { icon: "rds", title: "RDS PostgreSQL", prompt: "Creá una RDS PostgreSQL con HA y backup automático" },
-  { icon: "cce", title: "CCE cluster", prompt: "Levantá un cluster CCE con un node pool de 2 nodos" },
-  { icon: "vpc", title: "VPC + subnets", prompt: "Diseñá una VPC con 2 subnets en distinct AZs y un NAT gateway" },
 ];
 
 /** Carga un ejemplo en el input del composer. */
@@ -95,12 +95,13 @@ function renderWelcome(agent, meta) {
   wrap.innerHTML = `
     <div class="empty-hero">
       <span class="empty-mark">${tfMark(28)}</span>
-      <h1>Infraestructura como código, en lenguaje natural.</h1>
-      <p class="empty-sub">Pedile Terraform para Huawei Cloud. Genero los <code>.tf</code>, corro el pipeline
-        <span class="empty-pipe">init → validate → plan → apply</span> con auto-curación y te muestro las métricas en vivo.</p>
+      <h1>Conversá con tu cuenta de Huawei Cloud.</h1>
+      <p class="empty-sub">El copilot ya está mirando tu cuenta: genera infra
+        (<span class="empty-pipe">init → validate → plan → apply</span> con auto-curación), consulta facturación BSS,
+        lista recursos live y te alerta antes de que pierdas plata. Escribí abajo o tocá un atajo.</p>
     </div>
     <div class="example-section">
-      <div class="example-label">Ejemplos de ejecución</div>
+      <div class="example-label">Probá un comando</div>
       <div class="example-grid"></div>
     </div>
   `;
@@ -127,6 +128,9 @@ function exampleIcon(kind) {
     rds: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
     cce: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/>',
     vpc: '<path d="M3 6h18M3 12h18M3 18h18" opacity="0.4"/><rect x="5" y="3" width="6" height="18" rx="1"/><rect x="13" y="3" width="6" height="18" rx="1"/>',
+    billing: '<circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.5-1-1.5-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 2.8 6 1.4 6 4.2 0 1.3-1.2 2.2-3 2.2-1.5 0-2.5-.5-3-1.5"/><path d="M12 6v12"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>',
+    registry: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   };
   return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${k[kind] || k.ecs}</svg>`;
 }

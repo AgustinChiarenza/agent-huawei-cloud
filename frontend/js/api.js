@@ -1,18 +1,32 @@
 import { state, CONST } from "./state.js";
 
-/** Cliente API con timeout y reintentos. */
+/** Cliente API con timeout y reintentos.
+ *
+ * opts.timeoutMs: timeout por llamada (ms). Default CONST.API_TIMEOUT_MS.
+ *   Usar un valor alto (o Infinity) para endpoints largos como /tf/pipeline,
+ *   que corre init→validate→plan con auto-curación y puede tardar varios minutos.
+ *   Sin esto, el fetch aborta a los 180s y se reporta como "network error".
+ * opts.retryCount: reintentos explícitos (0 = sin reintentos). Default CONST.MAX_RETRIES.
+ */
 export async function api(path, opts = {}) {
   const url = `/api${path}`;
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-  const { retryCount = 0, ...fetchOpts } = opts;
+  // JWT bearer: si hay token en localStorage, lo adjuntamos a toda llamada /api/*.
+  const token = localStorage.getItem("hwc_jwt");
+  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
+  // Multi-cuenta: si hay credential id seleccionado, lo mandamos como header.
+  const credId = localStorage.getItem("hwc_credential_id");
+  if (credId && !headers["X-Credential-Id"]) headers["X-Credential-Id"] = credId;
+  const { retryCount = -1, timeoutMs = CONST.API_TIMEOUT_MS, ...fetchOpts } = opts;
+  const maxRetries = retryCount >= 0 ? retryCount : CONST.MAX_RETRIES;
 
-  for (let attempt = 0; attempt <= (retryCount > 0 ? retryCount : CONST.MAX_RETRIES); attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CONST.API_TIMEOUT_MS);
+    const timer = timeoutMs === Infinity ? null : setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const res = await fetch(url, { ...fetchOpts, headers, signal: controller.signal });
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
 
       if (!res.ok) {
         const text = await res.text().catch(() => "");
@@ -23,18 +37,23 @@ export async function api(path, opts = {}) {
       setConnectionStatus("ok");
       return data;
     } catch (err) {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
 
       const isAbort = err.name === "AbortError";
       const isNetwork = err.message.includes("Failed to fetch") || err.message.includes("NetworkError");
 
-      if (attempt < CONST.MAX_RETRIES && (isAbort || isNetwork)) {
+      if (attempt < maxRetries && (isAbort || isNetwork)) {
         setConnectionStatus("degraded");
         await sleep(CONST.RETRY_DELAY_MS * (attempt + 1));
         continue;
       }
 
       setConnectionStatus(isNetwork || isAbort ? "down" : "ok");
+      // Un abort por timeout es distinto de un network real: lo señalamos claro
+      // para que la UI no muestre "network error" cuando en realidad tardó mucho.
+      if (isAbort) {
+        throw new Error(`Timeout tras ${timeoutMs === Infinity ? "∞" : (timeoutMs / 1000) + "s"} esperando ${path}`);
+      }
       throw err;
     }
   }

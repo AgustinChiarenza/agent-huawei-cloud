@@ -1,31 +1,28 @@
 """
-Credenciales de Huawei Cloud (AK/SK + región) inyectadas desde el login del front.
+Credenciales de Huawei Cloud (AK/SK + región).
 
-El flujo es:
-  1. El usuario hace login en la UI con su Access Key / Secret Key / región.
-  2. El front POSTea a /api/auth/login, que llama a `set_credentials`.
-  3. `set_credentials` las guarda en memoria (singleton de sesión) Y las vuelca
-     a `os.environ` como TF_VAR_access_key / TF_VAR_secret_key / HUAWEI_DEFAULT_REGION.
-  4. Cuando `terraform_executor` levanta el subprocess `terraform plan/apply`,
-     este hereda el env del proceso padre (create_subprocess_exec con env=None),
-     así que Terraform lee las credenciales de TF_VAR_* sin que aparezcan nunca
-     en el código .tf ni en terraform.tfvars.
+Dos fuentes:
 
-El reconciliador de terraform_executor stripea access_key/secret_key de
-terraform.tfvars justamente para que TF_VAR_* (env) sea la única fuente y el
-agente no las pise con código.
+1. **Per-request (multi-usuario)**: cada ruta protegida carga las creds del
+   usuario desde `credential_store` (cifradas en DB) y las publica en
+   `request_creds_ctx` (ContextVar). Los consumidores (`obs_client`,
+   `terraform_executor`) leen de ahí. Vive solo durante el request.
 
-Es una PoC single-user: el store es un singleton de módulo. No se persisten a
-disco por seguridad; si el backend reinicia, hay que volver a loguearse.
+2. **Singleton legacy**: `set_credentials`/`get_credentials` para el loop
+   proactivo (`insights_loop`) que corre fuera de un request HTTP. La Fase 6 lo
+   reemplaza por un loop per-user.
+
+**Importante**: nunca se vuelcan AK/SK a `os.environ` del proceso. El subprocess
+de Terraform recibe un `env` explícito por request (ver `terraform_executor`).
 """
 
 import os
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-# Región por defecto si el usuario no provee una en el login.
 DEFAULT_REGION = os.getenv("HUAWEI_DEFAULT_REGION", "la-south-2")
 
 
@@ -53,30 +50,51 @@ def _mask(value: str) -> str:
     return f"{value[:4]}{'*' * (len(value) - 8)}{value[-4:]}"
 
 
-# Singleton de sesión (None = no logueado).
+# --- Creds por request (multi-usuario) ---
+request_creds_ctx: ContextVar["Credentials | None"] = ContextVar("request_creds", default=None)
+# Credential id seleccionado por request (header X-Credential-Id). None → usar la activa.
+request_credential_id_ctx: ContextVar[int | None] = ContextVar("request_credential_id", default=None)
+
+
+def set_request_creds(creds: Credentials | None) -> None:
+    request_creds_ctx.set(creds)
+
+
+def set_request_credential_id(cred_id: int | None) -> None:
+    request_credential_id_ctx.set(cred_id)
+
+
+def get_request_credential_id() -> int | None:
+    return request_credential_id_ctx.get()
+
+
+def get_request_creds() -> Credentials | None:
+    return request_creds_ctx.get()
+
+
+def resolve_creds() -> Credentials | None:
+    """Resuelve creds activas: request-scoped si hay, sino singleton legacy."""
+    c = request_creds_ctx.get()
+    if c is not None:
+        return c
+    return _current
+
+
+# --- Singleton legacy (loop proactivo hasta Fase 6) ---
 _current: Credentials | None = None
 
 
 def set_credentials(access_key: str, secret_key: str, region: str | None = None) -> Credentials:
-    """Guarda las credenciales en memoria y las vuelca a os.environ para el subprocess de Terraform."""
+    """Guarda creds en el singleton legacy (loop proactivo). No toca os.environ."""
     global _current
     access_key = (access_key or "").strip()
     secret_key = (secret_key or "").strip()
     region = (region or "").strip() or DEFAULT_REGION
-
     if not access_key or not secret_key:
         raise ValueError("Access Key y Secret Key son obligatorios")
-
-    creds = Credentials(access_key=access_key, secret_key=secret_key, region=region)
-    _current = creds
-
-    # Vuelca a env para que el subprocess `terraform` las herede (TF_VAR_*).
-    os.environ["TF_VAR_access_key"] = access_key
-    os.environ["TF_VAR_secret_key"] = secret_key
-    os.environ["HUAWEI_DEFAULT_REGION"] = region
-
-    logger.info("Credenciales Huawei Cloud seteadas (region=%s, ak=%s)", region, _mask(access_key))
-    return creds
+    _current = Credentials(access_key=access_key, secret_key=secret_key, region=region)
+    logger.info("Creds legacy seteadas (region=%s, ak=%s)", region, _mask(access_key))
+    return _current
 
 
 def get_credentials() -> Credentials | None:
@@ -84,40 +102,37 @@ def get_credentials() -> Credentials | None:
 
 
 def is_configured() -> bool:
-    return _current is not None
-
-
-def status() -> dict:
-    if _current is None:
-        return {"configured": False, "region": DEFAULT_REGION}
-    return _current.masked()
+    return resolve_creds() is not None
 
 
 def clear() -> None:
-    """Logout: limpia el store y las env vars."""
+    """Logout legacy: limpia el singleton y el ContextVar."""
     global _current
     _current = None
-    os.environ.pop("TF_VAR_access_key", None)
-    os.environ.pop("TF_VAR_secret_key", None)
-    # No borramos HUAWEI_DEFAULT_REGION (puede estar en .env original).
-    logger.info("Credenciales Huawei Cloud limpiadas (logout)")
+    request_creds_ctx.set(None)
+    logger.info("Creds limpiadas (logout)")
 
 
-def _require_login() -> None:
-    """Login obligatorio: arrancamos SIN credenciales.
+def status() -> dict:
+    c = resolve_creds()
+    if c is None:
+        return {"configured": False, "region": DEFAULT_REGION}
+    return c.masked()
 
-    El usuario debe cargar AK/SK desde el login del front en cada entrada.
-    Si el .env (o el env del contenedor) trae TF_VAR_access_key/secret_key,
-    los sacamos de os.environ para que el subprocess de terraform NO autentique
-    sin un login explícito. Así `terraform plan` falla con auth error hasta que
-    el usuario se loguee, que es lo pedido.
-    """
+
+def _init_credentials() -> None:
+    """Auto-login legacy desde .env (TF_VAR_*). Solo para el loop proactivo.
+    No reescribe os.environ. Si el operador las puso en .env, viven ahí (su decisión)."""
     global _current
-    _current = None
-    for k in ("TF_VAR_access_key", "TF_VAR_secret_key"):
-        os.environ.pop(k, None)
-    logger.info("Login obligatorio: arrancando sin credenciales (TF_VAR_* limpiadas del env)")
+    ak = os.environ.get("TF_VAR_access_key", "").strip()
+    sk = os.environ.get("TF_VAR_secret_key", "").strip()
+    region = os.environ.get("HUAWEI_DEFAULT_REGION", "").strip() or DEFAULT_REGION
+    if ak and sk:
+        _current = Credentials(access_key=ak, secret_key=sk, region=region)
+        logger.info("Auto-login legacy desde .env (region=%s, ak=%s)", region, _mask(ak))
+    else:
+        _current = None
+        logger.info("Sin TF_VAR_* en env: arrancando sin creds legacy (login manual)")
 
 
-_require_login()
-
+_init_credentials()

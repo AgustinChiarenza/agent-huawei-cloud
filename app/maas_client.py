@@ -26,6 +26,12 @@ def _check_config():
         raise ValueError(
             "MaaS no configurado. Definí MAAS_BASE_URL y MAAS_API_KEY en .env"
         )
+    # SSRF/hardening: en prod exigir HTTPS para no mandar el API key (y los
+    # prompts del usuario) en claro. Env-gated para no romper dev local (http).
+    if os.getenv("MAAS_REQUIRE_HTTPS", "0") == "1" and not MAAS_BASE_URL.startswith("https://"):
+        raise ValueError(
+            f"MAAS_BASE_URL debe ser https:// en prod (MAAS_REQUIRE_HTTPS=1). Got: {MAAS_BASE_URL}"
+        )
 
 
 async def chat_completion(
@@ -63,10 +69,12 @@ async def chat_completion(
 
     logger.info("MaaS request to %s model=%s messages=%d", url, payload["model"], len(messages))
 
-    async with httpx.AsyncClient(timeout=480.0) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
+    from . import tracing
+    with tracing.span("llm.chat_completion", model=payload["model"], messages=len(messages)):
+        async with httpx.AsyncClient(timeout=480.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
 
     # OpenAI-compatible response format.
     # Algunos modelos (p. ej. reasoning) pueden devolver content: null o
@@ -122,6 +130,12 @@ async def chat_completion_stream(
                 if not choices:
                     continue
                 delta = choices[0].get("delta", {}) or {}
-                token = delta.get("content") or delta.get("reasoning_content") or ""
+                # glm-5.2 (y modelos con thinking) emiten el razonamiento interno
+                # en `reasoning_content` y la respuesta final en `content`. Si
+                # cedemos reasoning_content, el CoT del modelo se filtra al chat
+                # del usuario. Streamamos SOLO `content`; si un modelo pusiera
+                # toda su respuesta en reasoning_content (content null), lo
+                # tomamos recién al final como fallback (ver abajo).
+                token = delta.get("content") or ""
                 if token and isinstance(token, str):
                     yield token

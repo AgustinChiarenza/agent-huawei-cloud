@@ -1,0 +1,72 @@
+# Compose production: app non-root + postgres + jaeger (OTel) + MCPs.
+# Uso: docker compose -f docker-compose.prod.yml up --build -d
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "443:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://agent_huawei_cloud:agent_huawei_cloud@postgres:5432/agent_huawei_cloud
+      - HWC_AUTO_MIGRATE=1
+      # OTel → Jaeger local (OTLP gRPC 4317 / HTTP 4318).
+      - HWC_OTEL_ENABLED=1
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+      - OTEL_SERVICE_NAME=huawei-iac-studio
+    depends_on:
+      postgres:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    volumes:
+      - bsscache:/app/data/bss_cache
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: agent_huawei_cloud
+      POSTGRES_USER: agent_huawei_cloud
+      POSTGRES_PASSWORD: agent_huawei_cloud
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent_huawei_cloud"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Jaeger all-in-one (collector OTLP HTTP :4318 + UI :16686).
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"   # UI
+      - "4318:4318"     # OTLP HTTP
+    restart: unless-stopped
+
+  terraform-mcp:
+    image: swr.la-south-2.myhuaweicloud.com/imagenes-varias/terraform-mcp-server:dev
+    command: ["streamable-http", "--transport-host", "0.0.0.0", "--transport-port", "8080"]
+    ports:
+      - "8088:8080"
+    restart: unless-stopped
+
+  hwc-ops-mcp:
+    image: hwc-ops-bss:dev
+    command: ["-t", "http", "-p", "8080"]
+    environment:
+      HUAWEI_ACCESS_KEY: ${TF_VAR_access_key}
+      HUAWEI_SECRET_KEY: ${TF_VAR_secret_key}
+    ports:
+      - "8888:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  bsscache:

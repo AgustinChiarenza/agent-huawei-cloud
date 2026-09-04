@@ -11,8 +11,9 @@
   width: 34px; height: 34px; flex: 0 0 auto;
   display: inline-grid; place-items: center; border-radius: 9px;
   background: var(--brand-gradient); color: var(--text-on-brand);
-  font-weight: 800; font-size: 16px; box-shadow: var(--elev-2);
+  box-shadow: var(--elev-2);
 }
+.brand-logo svg { width: 20px; height: 20px; }
 .brand-text { line-height: 1.2; min-width: 0; }
 .brand-name { font-size: var(--text-md); font-weight: 700; color: var(--text-strong); letter-spacing: -0.02em; white-space: nowrap; }
 .brand-tag { font-size: 10px; color: var(--text-secondary); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -96,6 +97,19 @@
 .collapse-btn:hover { background: var(--surface-hover); color: var(--text-strong); }
 .collapse-btn svg { width: 16px; height: 16px; transition: transform var(--duration-normal) var(--ease-out); }
 .app.sidebar-collapsed .collapse-btn svg { transform: rotate(180deg); }
+
+/* Link secundario "Solución" en el footer del sidebar */
+.side-link {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-md);
+  color: var(--text-secondary); font-size: var(--text-xs); font-weight: 500;
+  padding: 4px var(--space-2); cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast);
+}
+.side-link:hover { color: var(--text-strong); background: var(--surface-hover); }
+.side-link svg { width: 15px; height: 15px; }
+.app.sidebar-collapsed .side-link-label { display: none; }
+.app.sidebar-collapsed .side-link { padding: 4px; }
 
 /* === Módulo MCP compacto === */
 .mcp-status { display: flex; flex-direction: column; gap: var(--space-2); }
