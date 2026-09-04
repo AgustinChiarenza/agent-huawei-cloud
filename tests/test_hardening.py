@@ -139,3 +139,47 @@ def test_x_credential_id_valido_pasa(client):
     ).json()["access_token"]
     headers = {**_auth_header(tok), "X-Credential-Id": "7"}
     assert client.get("/api/auth/status", headers=headers).status_code == 200
+
+
+# --- Uploads con tope de tamaño (antes: read() del archivo entero a memoria) ---
+
+def test_extract_rechaza_archivo_gigante(client, monkeypatch):
+    from app import main as main_module
+    monkeypatch.setattr(main_module, "MAX_UPLOAD_DOC_MB", 1)
+    tok = client.post(
+        "/api/users/register", json={"email": "up@example.com", "password": "password123"}
+    ).json()["access_token"]
+    big = b"x" * (2 * 1024 * 1024)
+    res = client.post(
+        "/api/extract",
+        files={"file": ("gordo.pdf", big, "application/pdf")},
+        headers=_auth_header(tok),
+    )
+    assert res.status_code == 413, res.text
+    assert "MB" in res.json()["detail"]
+
+
+def test_stt_rechaza_audio_gigante(client, monkeypatch):
+    from app import main as main_module
+    monkeypatch.setattr(main_module, "MAX_UPLOAD_AUDIO_MB", 1)
+    tok = client.post(
+        "/api/users/register", json={"email": "up2@example.com", "password": "password123"}
+    ).json()["access_token"]
+    res = client.post(
+        "/api/stt",
+        files={"audio": ("a.webm", b"y" * (2 * 1024 * 1024), "audio/webm")},
+        headers=_auth_header(tok),
+    )
+    assert res.status_code == 413, res.text
+
+
+def test_tts_rechaza_texto_gigante(client, monkeypatch):
+    from app import main as main_module
+    monkeypatch.setattr(main_module, "MAX_TTS_CHARS", 100)
+    tok = client.post(
+        "/api/users/register", json={"email": "up3@example.com", "password": "password123"}
+    ).json()["access_token"]
+    res = client.post(
+        "/api/tts", json={"text": "a" * 500}, headers=_auth_header(tok)
+    )
+    assert res.status_code == 413, res.text

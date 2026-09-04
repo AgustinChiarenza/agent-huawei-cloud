@@ -562,13 +562,44 @@ async def mcp_health():
     return result
 
 
+# --- Uploads ---
+
+# Topes de subida. `UploadFile.read()` sin argumento se trae el archivo ENTERO a
+# memoria: con un worker único, un POST de unos cientos de MB tumbaba el proceso.
+MAX_UPLOAD_DOC_MB = int(os.getenv("MAX_UPLOAD_DOC_MB", "10"))
+MAX_UPLOAD_AUDIO_MB = int(os.getenv("MAX_UPLOAD_AUDIO_MB", "25"))
+# El TTS se factura por caracter: sin tope, un request podía mandar megas de texto.
+MAX_TTS_CHARS = int(os.getenv("MAX_TTS_CHARS", "5000"))
+_UPLOAD_CHUNK = 1024 * 1024
+
+
+async def _read_capped(upload: UploadFile, max_mb: int) -> bytes:
+    """Lee un upload en chunks y corta con 413 si se pasa del tope."""
+    from fastapi import HTTPException
+    limit = max_mb * 1024 * 1024
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(_UPLOAD_CHUNK)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"El archivo supera el límite de {max_mb} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 # --- STT / TTS (Deepgram) ---
 
 @app.post("/api/stt")
 async def speech_to_text(audio: UploadFile = File(...)):
     """Accept audio file, return transcript via Deepgram STT."""
     from fastapi import HTTPException
-    audio_bytes = await audio.read()
+    audio_bytes = await _read_capped(audio, MAX_UPLOAD_AUDIO_MB)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="No audio data received")
     mimetype = audio.content_type or "audio/webm"
@@ -589,6 +620,11 @@ async def text_to_speech(req: TTSRequest):
     from fastapi.responses import Response
     if not req.text:
         raise HTTPException(status_code=400, detail="No text provided")
+    if len(req.text) > MAX_TTS_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"El texto supera los {MAX_TTS_CHARS} caracteres.",
+        )
     try:
         audio_bytes = await deepgram_client.synthesize(req.text)
     except ValueError as e:
@@ -643,7 +679,7 @@ async def extract_file(file: UploadFile = File(...)):
     """Upload a PDF or Word file and return extracted text."""
     from fastapi import HTTPException
 
-    content = await file.read()
+    content = await _read_capped(file, MAX_UPLOAD_DOC_MB)
     if not content:
         raise HTTPException(status_code=400, detail="Archivo vacio")
 
