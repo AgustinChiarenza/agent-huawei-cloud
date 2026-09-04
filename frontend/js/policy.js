@@ -6,6 +6,16 @@ import { state } from "./state.js";
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+// Extrae el mensaje humano de un error de la API (HTTP xxx: {"detail":"..."}).
+function errMsg(e) {
+  const m = String(e?.message || e || "");
+  const j = m.match(/HTTP \d+: (.*)/s);
+  if (j) {
+    try { return JSON.parse(j[1]).detail || j[1]; } catch { return j[1].slice(0, 200); }
+  }
+  return m.slice(0, 200);
+}
+
 let guardrailsPolicies = null;
 
 export function initPolicy() {
@@ -25,7 +35,29 @@ export function initPolicy() {
 export async function showPolicyView() {
   document.querySelector(".chat-area").style.display = "none";
   document.getElementById("policy-view").style.display = "flex";
+  await checkPolicyPrereqs();
   await loadGuardrails();
+}
+
+// --- Prereqs: creds + conversación ---
+async function checkPolicyPrereqs() {
+  const banner = document.getElementById("policy-prereqs");
+  if (!banner) return;
+  let creds = false;
+  try {
+    const st = await api("/auth/status");
+    creds = !!st.configured;
+  } catch { /* ignore */ }
+  const cid = convId();
+  const missing = [];
+  if (!creds) missing.push("Conectá tu AK/SK de Huawei Cloud (login → Conectar Huawei).");
+  if (!cid) missing.push("Elegí o creá una conversación de Terraform con un plan antes de evaluar.");
+  if (missing.length) {
+    banner.style.display = "";
+    banner.innerHTML = `<strong>Faltan prerequisitos:</strong><ul>${missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>`;
+  } else {
+    banner.style.display = "none";
+  }
 }
 
 export function hidePolicyView() {
@@ -51,7 +83,7 @@ async function loadGuardrails() {
     guardrailsPolicies = data;
     renderGuardrails(data);
   } catch (e) {
-    list.innerHTML = `<div class="policy-error">Error: ${esc(e.message)}</div>`;
+    list.innerHTML = `<div class="policy-error">${esc(errMsg(e))}</div>`;
   }
 }
 
@@ -84,7 +116,7 @@ async function evaluateGuardrails() {
     const res = await api("/tf/guardrails/evaluate", { method: "POST", body: JSON.stringify({ conversation_id: cid }) });
     renderGuardrailsResult(res);
   } catch (e) {
-    if (out) out.innerHTML = `<div class="policy-error">Error: ${esc(e.message)}</div>`;
+    if (out) out.innerHTML = `<div class="policy-error">${esc(errMsg(e))}</div>`;
   }
 }
 
@@ -144,7 +176,7 @@ async function runDrift(mode) {
     const res = await api(path, { method: "POST", body: JSON.stringify({ conversation_id: cid }) });
     renderDrift(mode, res);
   } catch (e) {
-    if (out) out.innerHTML = `<div class="policy-error">Error: ${esc(e.message)}</div>`;
+    if (out) out.innerHTML = `<div class="policy-error">${esc(errMsg(e))}</div>`;
   }
 }
 

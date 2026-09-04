@@ -299,6 +299,9 @@
 .policy-status { font-size: .75rem; color: var(--text-muted); }
 .policy-loading, .policy-empty, .policy-error { padding: .5rem; font-size: .8rem; color: var(--text-muted); }
 .policy-error { color: var(--bad, #c62828); }
+.policy-prereqs { background: rgba(255,152,0,.10); border: 1px solid rgba(255,152,0,.45); border-radius: 8px; padding: .6rem .8rem; font-size: .82rem; }
+.policy-prereqs ul { margin: .35rem 0 0 1.1rem; padding: 0; }
+.policy-prereqs li { margin-top: .2rem; }
 
 .guardrails-list { display: flex; flex-direction: column; gap: .5rem; }
 .guardrail-card { background: var(--surface-2); border: 1px solid var(--border-1); border-radius: 8px; padding: .6rem .75rem; }

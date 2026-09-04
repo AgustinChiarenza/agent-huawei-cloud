@@ -115,10 +115,7 @@
             <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-5.4A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></svg></span><span class="nav-label">Chat</span>
           </button>
           <button class="nav-btn" data-view="obs" id="view-obs">
-            <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-6 4 14 2-8h7"/></svg></span><span class="nav-label">Observabilidad</span>
-          </button>
-          <button class="nav-btn" data-view="finops" id="view-finops">
-            <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.5-1-1.5-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 2.8 6 1.4 6 4.2 0 1.3-1.2 2.2-3 2.2-1.5 0-2.5-.5-3-1.5"/><path d="M12 6v12"/></svg></span><span class="nav-label">FinOps</span>
+            <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-6 4 14 2-8h7"/></svg></span><span class="nav-label">Ops &amp; FinOps</span>
           </button>
           <button class="nav-btn" data-view="modules" id="view-modules">
             <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.4H22l-6 4.6 2.4 7.4L12 17l-6.4 4.4L8 14 2 9.4h7.6z"/></svg></span><span class="nav-label">Módulos</span>
@@ -147,7 +144,8 @@
       <div class="sidebar-footer">
         <div class="mcp-mini">
           <span class="mcp-mini-label">MCP</span>
-          <span id="mcp-terraform" class="mcp-badge unknown">…</span>
+          <span id="mcp-terraform" class="mcp-badge unknown" title="Terraform registry">TF</span>
+          <span id="mcp-huawei" class="mcp-badge unknown" title="Huawei Cloud Ops">HWC</span>
         </div>
         <button class="side-link" id="view-solution" title="Cómo funciona la solución">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h6v17H6a2 2 0 0 0-2 2z"/><path d="M20 5a2 2 0 0 0-2-2h-6v17h6a2 2 0 0 1 2 2z"/></svg>
@@ -266,29 +264,16 @@
             </div>
           </div>
         </div>
-      </section>
 
-      <!-- FinOps -->
-      <section id="finops-view" class="finops-view obs-view" style="display:none">
-        <header class="obs-header">
-          <div>
-            <h1>FinOps · costos y facturación</h1>
-            <p class="obs-sub">Facturación BSS exacta de Huawei Cloud: gasto por servicio y por recurso, historial multi-mes e instancias dadas de baja.</p>
-          </div>
-          <div class="obs-controls">
-            <label class="obs-cycle-toggle" for="finops-cycle">
-              <span class="obs-cycle-label">📅 Mes:</span>
-              <select id="finops-cycle" class="obs-billing-cycle" title="Ciclo de facturación (mes)"></select>
-            </label>
-            <button id="finops-refresh" class="view-btn">↻ Actualizar</button>
-          </div>
-        </header>
         <div class="obs-panel obs-finops-panel">
-          <h2>Historial mensual ECS</h2>
+          <h2>💰 FinOps · historial mensual y facturación</h2>
           <div id="obs-finops-history" class="obs-finops-history"></div>
           <div id="obs-finops-breakdown" class="obs-finops-breakdown"></div>
         </div>
       </section>
+
+      <!-- FinOps (merged into Ops & FinOps above) -->
+      <section id="finops-view" class="finops-view obs-view" style="display:none"></section>
 
       <!-- Solución -->
       <section id="solution-view" class="solution-view" style="display:none"></section>
@@ -388,6 +373,8 @@
             </label>
           </div>
         </header>
+
+        <div id="policy-prereqs" class="policy-prereqs" style="display:none"></div>
 
         <div class="policy-cols">
           <div class="policy-col">

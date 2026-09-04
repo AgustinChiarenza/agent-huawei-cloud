@@ -10,6 +10,7 @@ export async function loadMCPStatus() {
     if (!res.ok) return;
     const status = await res.json();
     setBadge("mcp-terraform", status.terraform);
+    setBadge("mcp-huawei", status.huawei);
   } catch { /* timeout o red — ignoramos silenciosamente */ }
 }
 
