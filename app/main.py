@@ -102,6 +102,11 @@ def _ensure_schema():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Lo PRIMERO: los secretos. Arrancar con la JWT_SECRET de ejemplo significa
+    # firmar tokens con una clave que está publicada en el repo.
+    from . import config_check
+    config_check.validar_al_arrancar()
+
     # Startup: migrate schema (alembic en prod / create_all en dev) and seed agents.
     from . import migrate
     if migrate.is_enabled():
