@@ -22,6 +22,15 @@ from . import credentials  # noqa: E402 — env por-request para el subprocess
 TF_WORK_DIR = Path(os.getenv("TF_WORK_DIR", "/tmp/terraform_workdirs"))
 TF_BINARY = os.getenv("TF_BINARY", "terraform")
 TF_TIMEOUT = int(os.getenv("TF_TIMEOUT", "120"))  # seconds
+# apply/destroy tocan infra real y tardan MUCHO más que un plan: con los 120s de
+# TF_TIMEOUT un apply normal se cortaba a la mitad. Timeout propio y generoso.
+TF_APPLY_TIMEOUT = int(os.getenv("TF_APPLY_TIMEOUT", "1800"))  # seconds
+# Margen para que terraform cierre ordenado tras el SIGTERM (escribe el state).
+TF_TERM_GRACE_SEC = float(os.getenv("TF_TERM_GRACE_SEC", "15"))
+
+
+def _timeout_for(command: str) -> int:
+    return TF_APPLY_TIMEOUT if command in ("apply", "destroy") else TF_TIMEOUT
 
 # Allowlist de nombres de archivo Terraform aceptados. Cualquier otro nombre
 # debe terminar en .tf / .tfvars / .tfplan para ser escrito a disco.
@@ -699,6 +708,36 @@ def parse_file_output(model_text: str) -> TFFileSet:
     return TFFileSet(files=files, errors=errors)
 
 
+async def _terminate(proc, grace: float = TF_TERM_GRACE_SEC) -> None:
+    """Corta un terraform colgado y espera a que muera.
+
+    Sin esto, al vencer el timeout sólo se cancelaba el `communicate()`: el
+    proceso seguía vivo creando o destruyendo infra REAL, con el lock del state
+    tomado, mientras la app ya había reportado "timed out". El siguiente intento
+    del usuario se encontraba con el state lockeado o con recursos duplicados.
+
+    SIGTERM primero — terraform lo maneja: termina la operación en curso y
+    escribe el state — y SIGKILL sólo si no afloja dentro del margen.
+    """
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=grace)
+        logger.info("terraform: proceso terminado con SIGTERM tras el timeout")
+        return
+    except asyncio.TimeoutError:
+        logger.warning("terraform: no respondió al SIGTERM en %ss → SIGKILL", grace)
+    try:
+        proc.kill()
+        await proc.wait()
+    except ProcessLookupError:
+        pass
+
+
 async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | None = None) -> TFResult:
     """Run a terraform command and return the result.
 
@@ -759,6 +798,8 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
         except Exception:  # noqa: BLE001
             pass
 
+    proc = None
+    timeout = _timeout_for(command)
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
@@ -769,7 +810,7 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
         )
         stdout, stderr = await asyncio.wait_for(
             proc.communicate(),
-            timeout=TF_TIMEOUT,
+            timeout=timeout,
         )
 
         stdout_str = stdout.decode("utf-8", errors="replace")
@@ -793,10 +834,16 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
         return result
 
     except asyncio.TimeoutError:
-        logger.error("terraform %s timed out after %ds", command, TF_TIMEOUT)
+        logger.error("terraform %s timed out after %ds", command, timeout)
+        await _terminate(proc)
         return TFResult(
             command=command, success=False,
-            stdout="", stderr=f"Command timed out after {TF_TIMEOUT}s",
+            stdout="",
+            stderr=(
+                f"terraform {command} superó el timeout de {timeout}s y se abortó. "
+                f"Si era un apply, puede haber recursos a medio crear: revisá el "
+                f"state y la consola de Huawei antes de reintentar."
+            ),
             returncode=-1, working_dir=str(work_dir),
         )
     except FileNotFoundError:
@@ -806,8 +853,14 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
             stdout="", stderr=f"terraform binary not found: {TF_BINARY}",
             returncode=-1, working_dir=str(work_dir),
         )
+    except asyncio.CancelledError:
+        # El cliente cortó (fetch abortado, SSE cerrado): no dejamos el proceso
+        # suelto tocando infra.
+        await _terminate(proc)
+        raise
     except Exception as e:
         logger.error("terraform %s failed: %s", command, e)
+        await _terminate(proc)
         return TFResult(
             command=command, success=False,
             stdout="", stderr=str(e),
