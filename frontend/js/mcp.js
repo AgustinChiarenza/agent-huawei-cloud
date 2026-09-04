@@ -1,5 +1,3 @@
-import { authHeaders } from "./api.js";
-
 // Health check del MCP de Terraform con timeout corto y sin reintentos.
 const MCP_TIMEOUT_MS = 7000;
 
@@ -7,7 +5,7 @@ export async function loadMCPStatus() {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MCP_TIMEOUT_MS);
-    const res = await fetch("/api/mcp/health", { headers: authHeaders(), signal: controller.signal });
+    const res = await fetch("/api/mcp/health", { signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) return;
     const status = await res.json();

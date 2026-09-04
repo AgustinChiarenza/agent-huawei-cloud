@@ -1,7 +1,6 @@
 import { state, CONST } from "./state.js";
 import { appendMessage } from "./render.js";
 import { sendMessageWithVoice } from "./chat.js";
-import { authHeaders } from "./api.js";
 
 export function toggleRecording() {
   if (state.isRecording) stopRecording();
@@ -68,7 +67,6 @@ async function sendAudioForTranscription(blob) {
 
     const res = await fetch("/api/stt", {
       method: "POST",
-      headers: authHeaders(),
       body: formData,
       signal: controller.signal,
     });
