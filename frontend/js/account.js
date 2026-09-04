@@ -46,7 +46,7 @@ export async function loadAccountSelector() {
     sel.innerHTML = creds
       .map(
         (c) =>
-          `<option value="${c.id}" ${c.id === active.id ? "selected" :}>${esc(
+          `<option value="${c.id}" ${c.id === active.id ? "selected" : ""}>${esc(
             c.alias || c.region
           )} · ${esc(c.region)}</option>`
       )

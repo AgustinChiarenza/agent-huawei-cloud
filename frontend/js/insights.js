@@ -599,13 +599,3 @@ async function applyAction(id) {
     loadActions();
   } catch (e) { toast("Error al aplicar"); }
 }
-
-function toast(msg) {
-  const stack = document.getElementById("toast-stack");
-  if (!stack) return;
-  const t = document.createElement("div");
-  t.className = "toast";
-  t.textContent = msg;
-  stack.appendChild(t);
-  setTimeout(() => t.remove(), 3500);
-}
