@@ -40,8 +40,11 @@ COPY alembic.ini ./
 COPY entrypoint.sh /app/entrypoint.sh
 
 # data/ y /tmp/tls deben ser escribibles por el runtime user (BSS cache, uploads,
-# y certs self-signed efímeros cuando no se montan certs reales).
-RUN mkdir -p data/bss_cache media /tmp/tls \
+# work dirs de Terraform y certs self-signed efímeros cuando no se montan certs reales).
+# tf_workdirs va montado como volumen nombrado: si no existe en la imagen como hwc,
+# Docker crea el mountpoint como root y el proceso (USER hwc) no puede escribir →
+# PermissionError en write_files → "Error interno en el stream."
+RUN mkdir -p data/bss_cache data/tf_workdirs media /tmp/tls \
     && chown -R hwc:hwc /app /tmp/tls \
     && chmod +x /app/entrypoint.sh
 

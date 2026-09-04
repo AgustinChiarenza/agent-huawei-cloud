@@ -398,13 +398,17 @@ async def run_terraform_pipeline(
             "Ingresá tus credenciales desde el login del front y volvé a correr el pipeline."
         )
     else:
-        # Plan falló por un error de código/config, no de creds. Surfacear el
-        # error real de terraform para que el usuario sepa qué corregir, en vez
-        # de un mensaje genérico que no explica nada.
-        real_err = terraform_executor.extract_error_summary(plan_tf) if plan_tf else ""
+        # Validate o plan falló por un error de código/config, no de creds.
+        # Surfacear el error real de terraform para que el usuario sepa qué
+        # corregir, en vez de un mensaje genérico que no explica nada.
+        # Si plan_tf es None, el loop se cortó en validate → usar validate_tf.
+        failed_cmd = plan_tf if plan_tf else validate_tf
+        real_err = terraform_executor.extract_error_summary(failed_cmd) if failed_cmd else ""
+        cmd_stderr = failed_cmd.stderr.strip() if (failed_cmd and failed_cmd.stderr) else ""
+        which = "plan" if plan_tf else "validate"
         pipeline_error = (
-            "terraform plan falló después de la auto-curación. "
-            f"Error real de terraform:\n{real_err or plan_tf.stderr.strip() or 'desconocido'}"
+            f"terraform {which} falló después de la auto-curación. "
+            f"Error real de terraform:\n{real_err or cmd_stderr or 'desconocido'}"
         )
 
     return TFSelfHealResult(
