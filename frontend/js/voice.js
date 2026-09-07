@@ -1,4 +1,5 @@
 import { state, CONST } from "./state.js";
+import { authHeaders } from "./api.js";
 import { appendMessage } from "./render.js";
 import { sendMessageWithVoice } from "./chat.js";
 
@@ -67,6 +68,7 @@ async function sendAudioForTranscription(blob) {
 
     const res = await fetch("/api/stt", {
       method: "POST",
+      headers: authHeaders(),
       body: formData,
       signal: controller.signal,
     });

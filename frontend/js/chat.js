@@ -1,5 +1,5 @@
 import { state, CONST } from "./state.js";
-import { api } from "./api.js";
+import { api, authHeaders } from "./api.js";
 import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
 import { appendMessage, renderContentWithFiles } from "./render.js";
 import { showTfActionBar } from "./terraform.js";
@@ -110,7 +110,7 @@ async function sendTerraformStream(rawText, text) {
   try {
     const res = await fetch("/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         agent_id: state.selectedAgentId,
         message: text,
@@ -231,7 +231,7 @@ export async function sendMessageWithVoice(text) {
 
     const res = await fetch("/api/chat-voice", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         agent_id: state.selectedAgentId,
         message: fullText,

@@ -1,5 +1,17 @@
 import { state, CONST } from "./state.js";
 
+/** Headers de auth (JWT + multi-cuenta) para adjuntar a fetch manuales
+ * (p. ej. SSE /api/chat/stream y /api/chat-voice que no usan el wrapper api()).
+ * Mergea sobre los headers que ya tenga el caller. */
+export function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  const token = localStorage.getItem("hwc_jwt");
+  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
+  const credId = localStorage.getItem("hwc_credential_id");
+  if (credId && !headers["X-Credential-Id"]) headers["X-Credential-Id"] = credId;
+  return headers;
+}
+
 /** Cliente API con timeout y reintentos.
  *
  * opts.timeoutMs: timeout por llamada (ms). Default CONST.API_TIMEOUT_MS.
@@ -10,13 +22,7 @@ import { state, CONST } from "./state.js";
  */
 export async function api(path, opts = {}) {
   const url = `/api${path}`;
-  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-  // JWT bearer: si hay token en localStorage, lo adjuntamos a toda llamada /api/*.
-  const token = localStorage.getItem("hwc_jwt");
-  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
-  // Multi-cuenta: si hay credential id seleccionado, lo mandamos como header.
-  const credId = localStorage.getItem("hwc_credential_id");
-  if (credId && !headers["X-Credential-Id"]) headers["X-Credential-Id"] = credId;
+  const headers = authHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) });
   const { retryCount = -1, timeoutMs = CONST.API_TIMEOUT_MS, ...fetchOpts } = opts;
   const maxRetries = retryCount >= 0 ? retryCount : CONST.MAX_RETRIES;
 
