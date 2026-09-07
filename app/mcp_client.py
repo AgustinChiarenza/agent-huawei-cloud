@@ -10,11 +10,12 @@ Dos MCPs, ambos locales (docker-compose, misma red → service names):
     request coincide con la del contenedor (`MCP_HUAWEI_ACCOUNT_AK`): si no,
     le estaríamos mostrando la infra del operador a otro usuario.
 
-Routing por intención (ver `_is_live_ops_query` / `_is_registry_query`):
-  - query de **lectura** sobre recursos reales (listar ECS, qué VPC tengo…) →
-    hwc-ops MCP (sólo tools read-only, nunca create/delete/update — eso va al
-    pipeline terraform local).
-  - query de **versión/source** de provider/módulo → terraform MCP.
+Ruteo:
+  - consultas sobre la infra real → el modelo elige las tools del hwc-ops MCP y
+    las encadena (ver `_correr_agente` y `app/agent/loop.py`). Sólo read-only:
+    crear, modificar o borrar va por el pipeline de Terraform.
+  - query de **versión/source** de provider/módulo → terraform MCP, que sigue
+    resolviéndose por patrón (es un lookup de registry público, no de la cuenta).
   - resto → skipped (el agente genera el .tf con el pipeline local).
 
 Transporte: Streamable HTTP (JSON-RPC 2.0 sobre POST a /mcp).
@@ -253,37 +254,26 @@ async def list_tools(url: str) -> list[dict]:
 
 # --- Routing por intención para el tool genérico "execute" ---
 
-# Recursos de Huawei Cloud → tool read-only del MCP hwc-ops. Sólo tools de
-# lectura (list/show); las acciones (create/delete/update) NO se rutean
-# automáticamente — esas van al pipeline terraform local para generar .tf.
-_HWC_RESOURCE_TOOLS: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"\b(ecs|servidor(?:es)?|server|instancia)\b", re.I), "ecs_list_servers"),
-    (re.compile(r"\bvpc\b", re.I), "vpc_list_vpcs"),
-    (re.compile(r"\b(subnet|subred)\b", re.I), "vpc_list_subnets"),
-    (re.compile(r"\b(eip|ip\s+p[úu]blica|public\s*ip)\b", re.I), "eip_list_public_ips"),
-    (re.compile(r"\b(obs|bucket|balde)\b", re.I), "obs_list_buckets"),
-    (re.compile(r"\b(evs|volume|disco)\b", re.I), "evs_list_volumes"),
-    (re.compile(r"\b(flavor|tipo\s+de\s+instancia)\b", re.I), "ecs_list_flavors"),
-    (re.compile(r"\b(imagen|image|ims)\b", re.I), "ims_list_images"),
-    (re.compile(r"\b(elb|load\s*balancer|balanceador)\b", re.I), "elb_list_loadbalancers"),
-    (re.compile(r"\b(dns|zona|zone)\b", re.I), "dns_list_zones"),
-    (re.compile(r"\b(cbr|backup|resguardo)\b", re.I), "cbr_list_vaults"),
-    (re.compile(r"\b(ces|alarma|alarm)\b", re.I), "ces_list_alarms"),
-    (re.compile(r"\b(cts|trace|auditor[íi]a)\b", re.I), "cts_list_traces"),
-    (re.compile(r"\b(lts|log|grupo\s+de\s+log)\b", re.I), "lts_list_log_groups"),
-    (re.compile(r"\b(iam|proyecto|project|usuario)\b", re.I), "iam_get_current_user_or_projects"),
-]
-
-# Verbos de lectura. Sin un verbo de lectura no ruteamos a hwc-ops (evita
-# disparar lookups ruidosos ante "ecs" a secas en medio de un prompt de IaC).
-_READ_VERBS = re.compile(
-    r"\b(list|listar|mostrar|ver|show|tengo|tienes|cuantos?|cuántos?|qu[ée]|status|estado|existen|hay)\b",
-    re.I,
-)
-# Verbos de generación/acción → NO ruteamos a hwc-ops (van al pipeline terraform).
-_GEN_VERBS = re.compile(
-    r"\b(crear|generar|levantar|deploy|desplegar|borrar|eliminar|delete|update|actualizar|aplicar|apply|plan)\b",
-    re.I,
+# Tools read-only de inventario del MCP hwc-ops. Antes esto era una lista de
+# (regex, tool) que servía para DECIDIR cuál llamar; ahora esa decisión la toma
+# el modelo y de acá sólo queda lo que siempre importó: qué tools tiene permitido
+# pedir. Los patrones se borraron con el ruteo.
+_HWC_INVENTORY_TOOLS: tuple[str, ...] = (
+    "ecs_list_servers",
+    "vpc_list_vpcs",
+    "vpc_list_subnets",
+    "eip_list_public_ips",
+    "obs_list_buckets",
+    "evs_list_volumes",
+    "ecs_list_flavors",
+    "ims_list_images",
+    "elb_list_loadbalancers",
+    "dns_list_zones",
+    "cbr_list_vaults",
+    "ces_list_alarms",
+    "cts_list_traces",
+    "lts_list_log_groups",
+    "iam_get_current_user_or_projects",
 )
 
 
@@ -299,51 +289,15 @@ def _hwc_region() -> str:
         return os.getenv("HUAWEI_DEFAULT_REGION", "la-south-2")
 
 
-def _is_live_ops_query(query: str) -> bool:
-    """True si el query pide listar/ver recursos reales de Huawei Cloud."""
-    if not query or _GEN_VERBS.search(query):
-        return False
-    has_resource = any(p.search(query) for p, _ in _HWC_RESOURCE_TOOLS)
-    return has_resource and bool(_READ_VERBS.search(query))
-
-
-def _pick_hwc_tool(query: str) -> tuple[str, dict] | None:
-    """Elige un tool read-only de hwc-ops + args (región) para el query."""
-    for pattern, tool in _HWC_RESOURCE_TOOLS:
-        if pattern.search(query):
-            return tool, {"region": _hwc_region()}
-    return None
-
-
-# --- Cost / billing routing → BSS tools (hwc-ops MCP extendido) ---
-_COST_RE = re.compile(
-    r"\b(costo|cost|gast[ée]|gasto|billing|facturaci[oó]n|factura|cu[aá]nto gast|presupuesto|budget)\b",
-    re.I,
-)
-# "por servicio" / "desglose" → breakdown; si no, total.
-_BREAKDOWN_RE = re.compile(r"\b(por\s+servicio|desglose|breakdown|detalle|por\s+recurso)\b", re.I)
-_CYCLE_RE = re.compile(r"\b(20\d{2})[-/](\d{1,2})\b")
-
-
-def _is_cost_query(query: str) -> bool:
-    return bool(query) and bool(_COST_RE.search(query))
-
-
-def _pick_bss_tool(query: str) -> tuple[str, dict]:
-    """Elige un tool BSS + args (cycle) para el query de costos."""
-    m = _CYCLE_RE.search(query or "")
-    cycle = f"{m.group(1)}-{int(m.group(2)):02d}" if m else None
-    if _BREAKDOWN_RE.search(query or ""):
-        return "bss_cycle_breakdown", ({"cycle": cycle} if cycle else {})
-    return "bss_total_cost", ({"cycle": cycle} if cycle else {})
-
-
 # --- Seam de decisión -------------------------------------------------------
 
-# Con AGENT_TOOL_CALLING=1 la decisión la toma el modelo, viendo el catálogo
-# real de tools del MCP. En 0 sigue el ruteo por regex, que es lo que había.
-# Están las dos para poder compararlas con los mismos evals antes de cortar.
-AGENT_TOOL_CALLING = os.getenv("AGENT_TOOL_CALLING", "0") == "1"
+# La decisión de qué tool llamar la toma el modelo, viendo el catálogo real del
+# MCP. El ruteo por regex que había antes se borró: medido con los mismos evals,
+# pasaba 7/11 contra 11/11, y fallaba en cosas que ningún patrón iba a cubrir
+# ("qué VPCs hay" no matcheaba el verbo; una pregunta conceptual sobre VPCs
+# disparaba una consulta real a la cuenta).
+# AGENT_TOOL_CALLING=0 apaga las tools por completo — no vuelve al ruteo viejo.
+AGENT_TOOL_CALLING = os.getenv("AGENT_TOOL_CALLING", "1") == "1"
 
 _PROMPT_DECISION = (
     "Sos el router de herramientas de un copiloto de Huawei Cloud. Decidí si el "
@@ -359,10 +313,9 @@ _PROMPT_DECISION = (
 async def decide_tool_async(query: str) -> tuple[str | None, dict]:
     """Qué tool de hwc-ops corresponde a `query`, y con qué args.
 
-    Punto único de decisión, separado de la ejecución a propósito. Con
-    AGENT_TOOL_CALLING=1 la toma el modelo con el catálogo real del MCP; si no,
-    la regex de siempre. `(None, {})` = no va al MCP (generación de infra,
-    charla suelta).
+    Punto único de decisión, separado de la ejecución a propósito. La toma el
+    modelo, con el catálogo real del MCP. `(None, {})` = no va al MCP
+    (generación de infra, pregunta conceptual, charla suelta).
     """
     if not query:
         return None, {}
@@ -392,28 +345,10 @@ async def decide_tool_async(query: str) -> tuple[str | None, dict]:
                     logger.warning("decide_tool: el modelo pidió '%s', que no está permitida", nombre)
                     return None, {}
                 return nombre, _args_de(elegida)
-        except Exception as e:  # noqa: BLE001 — si el modelo falla, cae a la regex
-            logger.warning("decide_tool: function calling falló (%s); uso el ruteo por regex", e)
+        except Exception as e:  # noqa: BLE001 — sin tools, pero el chat sigue
+            logger.warning("decide_tool: function calling falló: %s", e)
 
-    return _decide_tool_regex(query)
-
-
-def _decide_tool_regex(query: str) -> tuple[str | None, dict]:
-    """El ruteo de siempre. Queda como fallback y como punto de comparación."""
-    if not query:
-        return None, {}
-    if _is_cost_query(query):
-        return _pick_bss_tool(query)
-    if _is_live_ops_query(query):
-        pick = _pick_hwc_tool(query)
-        if pick:
-            return pick[0], pick[1]
     return None, {}
-
-
-def decide_tool(query: str) -> tuple[str | None, dict]:
-    """Versión sync — sólo la regex. Para llamadores que no son async."""
-    return _decide_tool_regex(query)
 
 
 # ---------------------------------------------------------------------------
@@ -424,10 +359,10 @@ def decide_tool(query: str) -> tuple[str | None, dict]:
 # un tool de escritura, el guard en call_tool lo bloquea.
 # ---------------------------------------------------------------------------
 _HWC_READONLY_TOOLS: frozenset[str] = frozenset(
-    [tool for _, tool in _HWC_RESOURCE_TOOLS]
+    list(_HWC_INVENTORY_TOOLS)
     + [
-        # tools read-only extra que no están en _HWC_RESOURCE_TOOLS pero son
-        # seguros por si se agregan al routing futuro:
+        # tools read-only de detalle, que el modelo suele pedir después de una
+        # de inventario:
         "ecs_show_server", "ecs_list_flavors", "ims_show_image",
         "elb_list_listeners", "dns_list_recordsets", "cbr_list_backups",
         # BSS (billing) — todos read-only:
@@ -550,7 +485,7 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
             if resultado is not None:
                 return resultado
 
-        # 1) Ops live y costos → hwc-ops MCP. La decisión vive en decide_tool.
+        # 1) Una sola tool (el modelo eligió pero el loop no aplicó).
         hwc_tool, hwc_args = await decide_tool_async(user_message)
         if hwc_tool and MCP_HUAWEI_URL:
             if not _hwc_ops_allowed():

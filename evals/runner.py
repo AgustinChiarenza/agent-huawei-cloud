@@ -107,9 +107,12 @@ def ejecutar(caso: dict, con_llm: bool) -> Resultado:
     t0 = time.monotonic()
     kind = caso["kind"]
     try:
-        if caso["needs_llm"]:
-            if not con_llm:
-                return Resultado(caso["id"], kind, None, "salteado (necesita --llm)", 0)
+        # `needs_llm` decide SI se corre; el `kind` decide CÓMO. Eran lo mismo
+        # cuando el único caso con modelo era el de HCL; desde que el ruteo lo
+        # decide el modelo, los de routing también cuestan plata.
+        if caso["needs_llm"] and not con_llm:
+            return Resultado(caso["id"], kind, None, "salteado (necesita --llm)", 0)
+        if kind == "hcl":
             ok, detalle = asyncio.run(_run_hcl(caso))
         else:
             check = CHECKS.get(kind)

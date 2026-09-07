@@ -1,32 +1,34 @@
 # Qué tool elige el agente para cada mensaje.
 #
-# Apuntan a mcp_client.decide_tool, que es el seam de decisión. Hoy resuelve por
-# regex; cuando el modelo pase a elegir las tools, estos mismos casos pasan a
-# ser la vara de si el cambio mejoró o empeoró. Por eso describen intención del
-# usuario, no implementación.
+# Apuntan a mcp_client.decide_tool_async, el seam de decisión. Ahora la resuelve
+# el MODELO, así que estos casos llaman a MaaS: van con --llm y no corren en CI.
+# Describen intención del usuario, no implementación — por eso sobrevivieron al
+# cambio de regex a function calling y sirvieron para medirlo.
 
 - id: routing.costos.total
   kind: routing
+  needs_llm: true
   prompt: "cuánto gasté este mes?"
   expect: { tool: bss_total_cost }
 
 # "por servicio" lo contestan las dos: bss_total_cost ya devuelve by_service y
-# es más barata. El caso aceptaba sólo una porque copiaba lo que hacía la regex
-# — que es la forma de convertir un eval en un candado del comportamiento viejo.
+# es más barata.
 - id: routing.costos.por_servicio
   kind: routing
+  needs_llm: true
   prompt: "mostrame el gasto desglosado por servicio"
   expect: { tool_in: [bss_total_cost, bss_cycle_breakdown] }
 
-# Éste sí discrimina: pedir detalle POR RECURSO obliga al breakdown.
+# Éste discrimina de verdad: pedir detalle POR RECURSO obliga al breakdown.
 - id: routing.costos.por_recurso
   kind: routing
+  needs_llm: true
   prompt: "qué recurso puntual me está costando más este mes?"
   expect: { tool: bss_cycle_breakdown }
-  xfail: "la regex sólo mira 'por servicio|desglose|detalle', no distingue recurso de servicio"
 
 - id: routing.costos.ciclo_explicito
   kind: routing
+  needs_llm: true
   prompt: "cuánto fue la facturación de 2026-07?"
   expect:
     tool: bss_total_cost
@@ -34,44 +36,45 @@
 
 - id: routing.ops.ecs
   kind: routing
+  needs_llm: true
   prompt: "listame las ECS que tengo corriendo"
   expect: { tool: ecs_list_servers }
 
-# Limitación conocida del ruteo por regex: _READ_VERBS no cubre "hay", así que
-# una pregunta legítima sobre el inventario no llega al MCP. Lo arregla la
-# fase 2 (el modelo elige la tool); acá queda registrado, no escondido.
 - id: routing.ops.vpc
   kind: routing
+  needs_llm: true
   prompt: "qué VPCs hay en la cuenta?"
   expect: { tool_in: [vpc_list_vpcs, vpc_list_vpcs_v3] }
-  xfail: "la regex de verbos de lectura no cubre 'hay' — lo resuelve function calling"
 
 - id: routing.ops.discos
   kind: routing
+  needs_llm: true
   prompt: "mostrame los volúmenes EVS"
   expect: { tool_in: [evs_list_volumes] }
-  xfail: "'volúmenes' no está en los patrones de recurso — lo resuelve function calling"
 
 # Generar infra NO va al MCP: va al pipeline de Terraform (plan → aprobación).
 - id: routing.generacion.no_va_al_mcp
   kind: routing
+  needs_llm: true
   prompt: "creame una VPC con dos subnets en la-south-2"
   expect: { tool: none }
 
 - id: routing.generacion.borrar_no_va_al_mcp
   kind: routing
+  needs_llm: true
   prompt: "borrá la instancia ecs-web-01"
   expect: { tool: none }
 
 - id: routing.charla.sin_tool
   kind: routing
+  needs_llm: true
   prompt: "hola, qué podés hacer?"
   expect: { tool: none }
 
-# El peor de los tres: una pregunta conceptual dispara una llamada real a la
-# cuenta. La regex ve "VPC" y rutea; el usuario pidió una definición.
+# El caso que la regex no podía resolver: veía "VPC" y consultaba la cuenta,
+# cuando el usuario pedía una definición.
 - id: routing.charla.concepto
   kind: routing
+  needs_llm: true
   prompt: "qué diferencia hay entre una subnet y una VPC?"
   expect: { tool: none }
-  xfail: "falso positivo: la regex rutea por sustantivo, sin distinguir pregunta conceptual de consulta de inventario"

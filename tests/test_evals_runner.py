@@ -68,6 +68,14 @@ def test_los_casos_llm_se_saltean_sin_flag():
     assert r.ok is None and "--llm" in r.detalle
 
 
+def test_needs_llm_y_kind_son_independientes():
+    """Un caso de routing con needs_llm usa check_routing, no el camino de HCL."""
+    r = runner.ejecutar(_caso(kind="routing", needs_llm=True), con_llm=False)
+    assert r.ok is None, "sin --llm se saltea igual"
+    r2 = runner.ejecutar(_caso(kind="routing", needs_llm=False), con_llm=False)
+    assert r2.ok is True, "sin needs_llm corre por check_routing"
+
+
 def test_el_detalle_va_en_una_linea():
     r = runner.ejecutar(_caso(kind="inventado"), con_llm=False)
     assert "\n" not in r.detalle

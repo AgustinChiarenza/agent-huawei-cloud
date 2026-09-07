@@ -20,20 +20,30 @@ python -m evals.runner --json           # salida para máquinas
 
 ## Los dos tipos de caso
 
-**offline** no llaman al modelo. Ruteo de tools, allowlist de escritura,
-narrativa del daily report. Son la red de regresión: van en cada push.
+**offline** no llaman al modelo: allowlist de escritura, narrativa del daily
+report, y que cada módulo del registry compile. Son la red de regresión de cada
+push.
 
-**llm** (`needs_llm: true`) generan HCL con el `SYSTEM_PROMPT` real del agente y
-lo validan con `terraform validate`, después de pasar por el reconciliador — el
-mismo camino que en producción. Necesitan `MAAS_API_KEY` y el binario de
-terraform.
+**llm** (`needs_llm: true`) cuestan plata. Dos familias:
+
+- *ruteo*: qué tool elige el agente para cada mensaje. Antes eran offline porque
+  decidía una regex; desde que decide el modelo, necesitan MaaS.
+- *HCL*: generan Terraform con el `SYSTEM_PROMPT` real y lo validan con
+  `terraform validate` después de pasar por el reconciliador — el mismo camino
+  que producción.
 
 ## Dónde apuntan
 
-Los casos de ruteo apuntan a `mcp_client.decide_tool`, que es el **seam de
-decisión**: hoy resuelve por regex y mañana lo va a resolver el modelo con
-function calling. Los casos describen intención del usuario, no implementación,
-así que sobreviven ese cambio y se vuelven la vara para medirlo.
+Los casos de ruteo apuntan a `mcp_client.decide_tool_async`, el **seam de
+decisión**. Describen intención del usuario, no implementación: por eso
+sobrevivieron al cambio de regex a function calling y sirvieron para medirlo.
+
+| | resultado |
+|---|---|
+| ruteo por regex | 7/11 + 4 limitaciones conocidas |
+| function calling | 11/11 |
+
+Esa medición es la que justificó borrar la regex.
 
 ## `xfail`: limitaciones conocidas
 
@@ -41,17 +51,9 @@ Un caso con `xfail: "<motivo>"` falla sin poner la corrida en rojo, pero queda
 escrito qué está roto y por qué. Si empieza a pasar, el runner lo marca
 `XPASS` — la señal de que ya se puede sacar.
 
-Hoy quedan tres, todos de ruteo, y los resuelve la fase 2 (function calling):
-
-| caso | qué falla |
-|---|---|
-| `routing.ops.vpc` | la regex de verbos de lectura no cubre "hay" |
-| `routing.ops.discos` | "volúmenes" no está en los patrones de recurso |
-| `routing.charla.concepto` | una pregunta conceptual dispara una llamada real a la cuenta |
-
-Los dos casos de HCL que fallaban en la primera corrida ya pasan: eran bugs
-reales del reconciliador y de los templates de módulos, encontrados por estos
-evals y arreglados.
+Hoy no queda ninguno: **27/27**. Los cinco que hubo se cerraron —tres los
+resolvió function calling, dos eran bugs reales del reconciliador y de los
+templates de módulos, encontrados por estos evals.
 
 ## Historia
 

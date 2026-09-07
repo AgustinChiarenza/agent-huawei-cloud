@@ -599,11 +599,10 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
 
     if should_use_tool:
-        _tool_label = (
-            "Consultando facturación BSS en Huawei Cloud… (la 1ª vez puede tardar ~1 min, después cachea)"
-            if mcp_client._is_cost_query(req.message)
-            else "Consultando MCP…"
-        )
+        # Antes la etiqueta se elegía con una regex de costos, que ya no existe.
+        # Como el modelo decide qué consultar recién adentro, la etiqueta cubre
+        # los dos casos — el aviso de la demora de BSS sigue siendo útil.
+        _tool_label = "Consultando tu cuenta de Huawei Cloud… (si toca facturación, la 1ª vez puede tardar ~1 min)"
         yield {"type": "stage", "stage": "tool", "label": _tool_label}
         try:
             call_result = await mcp_client.call_tool(
