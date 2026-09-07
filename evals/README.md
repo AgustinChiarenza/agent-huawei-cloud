@@ -41,18 +41,17 @@ Un caso con `xfail: "<motivo>"` falla sin poner la corrida en rojo, pero queda
 escrito qué está roto y por qué. Si empieza a pasar, el runner lo marca
 `XPASS` — la señal de que ya se puede sacar.
 
-Hoy hay cinco:
+Hoy quedan tres, todos de ruteo, y los resuelve la fase 2 (function calling):
 
 | caso | qué falla |
 |---|---|
 | `routing.ops.vpc` | la regex de verbos de lectura no cubre "hay" |
 | `routing.ops.discos` | "volúmenes" no está en los patrones de recurso |
 | `routing.charla.concepto` | una pregunta conceptual dispara una llamada real a la cuenta |
-| `tf.ecs_basica` | el reconciliador no propaga `access_key`/`secret_key` al bloque `module` |
-| `tf.obs_bucket` | idem |
 
-Los tres de ruteo los resuelve la fase 2 (function calling). Los dos de HCL son
-un bug puntual del reconciliador, encontrado por estos evals.
+Los dos casos de HCL que fallaban en la primera corrida ya pasan: eran bugs
+reales del reconciliador y de los templates de módulos, encontrados por estos
+evals y arreglados.
 
 ## Historia
 

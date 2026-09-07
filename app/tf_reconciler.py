@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _VAR_DECL_RE = re.compile(r'variable\s+"([^"]+)"')
+_MODULE_SOURCE_RE = re.compile(r'source\s*=\s*"\./modules/([^"]+)"')
 _VAR_REF_RE = re.compile(r'\bvar\.([a-z_][a-z0-9_]*)')
 _TFVARS_KEY_RE = re.compile(r'^([a-z_][a-z0-9_]*)\s*=')
 
@@ -169,8 +170,14 @@ def _ensure_provider_block(tf_files: list[Path], work_dir: Path) -> None:
     explicit configuration' cuando el modelo se olvida del provider block.
     """
     all_text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in tf_files)
-    if not _HUAWEI_RESOURCE_RE.search(all_text):
-        return  # no hay resources huaweicloud, nada que garantizar
+    # Un root que sólo instancia módulos locales NO tiene resources huaweicloud_*
+    # —viven dentro del módulo— pero igual necesita las vars de credenciales: el
+    # módulo las declara obligatorias y alguien tiene que pasárselas. Sin este
+    # caso, toda generación que resolviera el pedido con un módulo terminaba en
+    # "The argument secret_key is required".
+    usa_modulo_local = _MODULE_SOURCE_RE.search(all_text) is not None
+    if not _HUAWEI_RESOURCE_RE.search(all_text) and not usa_modulo_local:
+        return  # ni resources huaweicloud ni módulos locales: nada que garantizar
 
     has_provider = _PROVIDER_DECL_RE.search(all_text) is not None
 
@@ -217,7 +224,12 @@ def _ensure_versions_tf(tf_files: list[Path], work_dir: Path) -> None:
     hashicorp/huaweicloud (que no existe) y falla.
     """
     all_text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in tf_files)
-    if not _HUAWEI_RESOURCE_RE.search(all_text):
+    # Igual que en _ensure_provider_block: un root que sólo instancia módulos
+    # locales tampoco tiene resources huaweicloud_*, pero necesita el
+    # required_providers igual — si no, terraform init resuelve el provider como
+    # hashicorp/huaweicloud, que no existe, y corta antes de validar nada.
+    usa_modulo_local = _MODULE_SOURCE_RE.search(all_text) is not None
+    if not _HUAWEI_RESOURCE_RE.search(all_text) and not usa_modulo_local:
         return
     if "huaweicloud/huaweicloud" in all_text:
         return  # ya está declarado con el source correcto
@@ -429,6 +441,102 @@ def _ensure_modules(work_dir: Path) -> None:
         logger.warning("Reconciler: ensure_modules falló (no bloquea): %s", e)
 
 
+# Variables que el root SIEMPRE tiene (las garantiza _ensure_provider_block) y
+# que los módulos del registry declaran como obligatorias. El modelo escribe el
+# bloque `module {}` sin pasarlas y terraform corta con "The argument
+# secret_key is required": el módulo hereda el provider, no las variables.
+_MODULE_HEADER_RE = re.compile(r'module\s+"([^"]+)"\s*\{')
+_VAR_CON_DEFAULT_RE = re.compile(
+    r'variable\s+"([^"]+)"\s*\{(.*?)\n\}', re.DOTALL
+)
+
+
+def _fin_de_bloque(text: str, apertura: int) -> int:
+    """Índice de la llave que cierra el bloque abierto en `apertura`.
+
+    Cuenta llaves salteando las que viven dentro de un string (`tags = { ... }`
+    anida de verdad, pero `name = "{raro}"` no abre nada). -1 si no cierra.
+    """
+    profundidad = 0
+    en_string = False
+    i = apertura
+    while i < len(text):
+        c = text[i]
+        if en_string:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                en_string = False
+        elif c == '"':
+            en_string = True
+        elif c == "{":
+            profundidad += 1
+        elif c == "}":
+            profundidad -= 1
+            if profundidad == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _vars_obligatorias_del_modulo(work_dir: Path, modulo: str) -> set[str]:
+    """Variables sin `default` que declara `modules/<modulo>`."""
+    mod_dir = work_dir / "modules" / modulo
+    if not mod_dir.is_dir():
+        return set()
+    obligatorias: set[str] = set()
+    for p in mod_dir.glob("*.tf"):
+        texto = p.read_text(encoding="utf-8", errors="replace")
+        for nombre, cuerpo in _VAR_CON_DEFAULT_RE.findall(texto):
+            if not re.search(r"\bdefault\s*=", cuerpo):
+                obligatorias.add(nombre)
+    return obligatorias
+
+
+def _propagar_vars_a_modulos(work_dir: Path) -> None:
+    """Pasa al bloque `module {}` las variables obligatorias que el root ya tiene.
+
+    Sólo propaga las que el módulo exige Y el root declara: no inventa valores
+    para `name` o `image_id`, que los tiene que dar el modelo — si faltan, que
+    terraform lo diga, es información correcta.
+    """
+    raiz = [p for p in work_dir.glob("*.tf")]
+    declaradas_root: set[str] = set()
+    for p in raiz:
+        declaradas_root.update(_VAR_DECL_RE.findall(p.read_text(encoding="utf-8", errors="replace")))
+
+    for p in raiz:
+        texto = p.read_text(encoding="utf-8", errors="replace")
+        salida = texto
+        # De atrás para adelante: insertar no corre los índices de los anteriores.
+        for m in reversed(list(_MODULE_HEADER_RE.finditer(texto))):
+            apertura = texto.index("{", m.start())
+            cierre = _fin_de_bloque(texto, apertura)
+            if cierre == -1:
+                continue
+            cuerpo = texto[apertura + 1:cierre]
+            src = _MODULE_SOURCE_RE.search(cuerpo)
+            if not src:
+                continue  # módulo remoto: no sabemos qué declara
+            faltantes = sorted(
+                v for v in _vars_obligatorias_del_modulo(work_dir, src.group(1))
+                if v in declaradas_root
+                and not re.search(rf"^\s*{re.escape(v)}\s*=", cuerpo, re.M)
+            )
+            if not faltantes:
+                continue
+            indent = "  "
+            inyectado = "".join(f"\n{indent}{v} = var.{v}" for v in faltantes)
+            salida = salida[:apertura + 1] + inyectado + salida[apertura + 1:]
+            logger.info(
+                "Reconciler: module '%s' recibe %s desde el root",
+                m.group(1), ", ".join(faltantes),
+            )
+        if salida != texto:
+            p.write_text(salida, encoding="utf-8")
+
+
 def _reconcile_tf_files(work_dir: Path) -> None:
     tf_files = [p for p in work_dir.glob("*.tf")]
     if not tf_files:
@@ -444,6 +552,8 @@ def _reconcile_tf_files(work_dir: Path) -> None:
     _dedupe_required_providers(work_dir)
     _ensure_backend_block(work_dir)
     _ensure_modules(work_dir)
+    # Después de materializar los módulos: ya se puede leer qué exigen.
+    _propagar_vars_a_modulos(work_dir)
     tf_files = [p for p in work_dir.glob("*.tf")]
 
     declared: set[str] = set()

@@ -157,9 +157,51 @@ def check_hcl_valido(texto_modelo: str) -> tuple[bool, str]:
     return True, f"{len(fileset.files)} archivo(s) válidos: {', '.join(fileset.files)}"
 
 
+def check_modulo_valido(case: dict[str, Any]) -> tuple[bool, str]:
+    """Cada módulo del registry tiene que compilar contra el provider real.
+
+    No necesita el modelo: escribe un root mínimo que instancia el módulo y
+    corre init + validate. Es lo que faltaba cuando los templates se quedaron
+    viejos contra el schema del provider (`versioning` pasó de bloque a
+    argumento, `eip_associate` dejó de aceptar `instance_id`) y la única señal
+    era que fallaban las generaciones del modelo.
+    """
+    if not terraform_disponible():
+        raise RuntimeError("terraform no está instalado")
+
+    from app import tf_modules
+
+    nombre = case["modulo"]
+    spec = tf_modules.MODULES.get(nombre)
+    if spec is None:
+        return False, f"el módulo {nombre!r} no está en el registry"
+
+    args = "".join(f'  {k} = {v}\n' for k, v in (case.get("args") or {}).items())
+    tf = os.getenv("TF_BINARY", "terraform")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "main.tf").write_text(
+            f'module "bajo_prueba" {{\n  source = "./modules/{nombre}"\n{args}}}\n',
+            encoding="utf-8",
+        )
+        from app.tf_reconciler import _reconcile_tf_files
+        _reconcile_tf_files(d)
+
+        init = subprocess.run([tf, "init", "-backend=false", "-input=false", "-no-color"],
+                              cwd=d, capture_output=True, text=True, timeout=300)
+        if init.returncode != 0:
+            return False, f"init falló: {(init.stderr or init.stdout)[-300:]}"
+        val = subprocess.run([tf, "validate", "-no-color"],
+                             cwd=d, capture_output=True, text=True, timeout=120)
+        if val.returncode != 0:
+            return False, f"validate falló: {(val.stderr or val.stdout)[-300:]}"
+    return True, f"módulo {nombre} válido"
+
+
 CHECKS = {
     "routing": check_routing,
     "tool_bloqueada": check_tool_bloqueada,
     "guard_escritura": check_guard_escritura,
     "narrativa": check_narrativa,
+    "modulo": check_modulo_valido,
 }

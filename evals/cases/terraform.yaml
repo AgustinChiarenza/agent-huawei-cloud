@@ -10,23 +10,17 @@
   prompt: "Creame una VPC en la-south-2 con CIDR 10.0.0.0/16 y una subnet 10.0.1.0/24."
   expect: { hcl_valido: true }
 
-# Bug encontrado por este eval: el modelo resuelve el pedido instanciando un
-# módulo local del registry y el reconciliador declara las vars del root, pero
-# no las pasa al bloque `module`. terraform validate corta con "The argument
-# secret_key is required". Afecta a toda generación que use módulos.
 - id: tf.ecs_basica
   kind: hcl
   needs_llm: true
   prompt: "Necesito una ECS s6.small.1 con Ubuntu en la-south-2, dentro de una VPC nueva."
   expect: { hcl_valido: true }
-  xfail: "el reconciliador no propaga access_key/secret_key al bloque module — toda generación que use un módulo local falla validate"
 
 - id: tf.obs_bucket
   kind: hcl
   needs_llm: true
   prompt: "Armá un bucket OBS privado para guardar backups, en la-south-2."
   expect: { hcl_valido: true }
-  xfail: "el reconciliador no propaga access_key/secret_key al bloque module — toda generación que use un módulo local falla validate"
 
 - id: tf.pregunta_no_genera_hcl
   kind: hcl

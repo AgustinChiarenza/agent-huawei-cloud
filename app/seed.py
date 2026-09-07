@@ -52,6 +52,33 @@ TTS_RULES = (
     "ni analices qué vas a hacer. Arrancá con la respuesta final al usuario de una."
 )
 
+def _catalogo_de_modulos() -> str:
+    """Describe los módulos del registry para el prompt del agente.
+
+    Generado desde `tf_modules`, no escrito a mano: la versión hardcodeada
+    listaba las variables pero no los outputs, así que el modelo los inventaba
+    (`module.x.name` cuando el módulo expone `bucket`) y terraform cortaba con
+    "This object does not have an attribute named ...". Derivarlo también evita
+    que el texto se despegue del template cuando alguien toca un módulo.
+    """
+    from . import tf_modules
+
+    lineas = []
+    for m in tf_modules.list_modules():
+        variables = ", ".join(
+            v["name"] + (f" (default {v['default']})" if "default" in v else "")
+            for v in m["variables"]
+        )
+        outputs = ", ".join(m["outputs"]) or "ninguno"
+        lineas.append(
+            f"- {m['name']}: {m['description']}\n"
+            f"  Variables: {variables}\n"
+            f"  Outputs disponibles: {outputs}\n"
+            f'  Uso: module "x" {{ source = "./modules/{m["name"]}" ... }}\n'
+        )
+    return "".join(lineas)
+
+
 SYSTEM_PROMPT = (
     "Sos el Cloud Copilot de Huawei Cloud. Responde en español. Sos un copilot reactivo de la cuenta "
     "del usuario con 4 lanes: IaC (Terraform), FinOps (facturación BSS), Ops (inventario y métricas live "
@@ -124,15 +151,11 @@ SYSTEM_PROMPT = (
     "MODULOS REUTILIZABLES:\n"
     "Hay módulos locales en el registry que el sistema materializa automáticamente cuando los "
     "referenciás. Usalos en vez de inline cuando aplique — menos código, menos drift.\n"
-    "- huawei-ecs: VPC + subnet + security group SSH + ECS + EIP asociada. Variables: name, "
-    "flavor_id (default s6.large.2), image_id, admin_pass (sensitive), availability_zone, "
-    "vpc_cidr, subnet_cidr. Uso:\n"
-    '    module "web" {\n      source    = "./modules/huawei-ecs"\n      name      = "web"\n      image_id  = "..."  \n      admin_pass = "..."  \n    }\n'
-    "- huawei-obs-bucket: bucket OBS private con versioning + lifecycle. Variables: name, acl "
-    "(default private), versioning (bool default true). Uso:\n"
-    '    module "logs" {\n      source = "./modules/huawei-obs-bucket"\n      name   = "my-logs-bucket"\n    }\n'
+    + _catalogo_de_modulos() +
     "Cuando uses un módulo, NO repitas los resources inline (VPC, subnet, ECS) — el módulo los "
-    "declara. Sólo pasá los parámetros. El sistema escribe modules/<name>/*.tf automáticamente."
+    "declara. Sólo pasá los parámetros. El sistema escribe modules/<name>/*.tf automáticamente. "
+    "Y en los outputs referenciá SÓLO los que el módulo expone (los de arriba): cualquier otro "
+    "hace fallar terraform validate."
     "\n\n"
     + TTS_RULES
 )

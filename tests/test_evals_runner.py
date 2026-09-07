@@ -78,8 +78,20 @@ def test_los_casos_reales_cargan_y_no_tienen_ids_repetidos():
     assert len(casos) >= 15, f"el set golden quedó chico: {len(casos)}"
     ids = [c["id"] for c in casos]
     assert len(ids) == len(set(ids))
+    # Cada kind necesita su campo de entrada. Explícito para que agregar un kind
+    # nuevo obligue a decir con qué se alimenta.
+    entrada_por_kind = {
+        "routing": "prompt",
+        "hcl": "prompt",
+        "tool_bloqueada": "tool",
+        "guard_escritura": "tool",
+        "narrativa": "snapshot",
+        "modulo": "modulo",
+    }
     for c in casos:
-        assert "prompt" in c or "tool" in c or "snapshot" in c, f"{c['id']} no tiene entrada"
+        campo = entrada_por_kind.get(c["kind"])
+        assert campo, f"{c['id']}: kind '{c['kind']}' sin campo de entrada declarado"
+        assert campo in c, f"{c['id']} ({c['kind']}) no tiene '{campo}'"
 
 
 def test_el_reporte_devuelve_exit_code_1_si_algo_falla(capsys):

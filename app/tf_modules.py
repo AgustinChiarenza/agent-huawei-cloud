@@ -93,10 +93,13 @@ _HUAWEI_ECS_FILES = {
         '    charge_mode = "traffic"\n'
         '  }\n'
         '}\n\n'
+        # La EIP se asocia al PUERTO de la instancia, no a la instancia: el
+        # provider no tiene `instance_id` acá (verificado contra
+        # `terraform providers schema`). Con instance_id, validate cortaba con
+        # "An argument named instance_id is not expected here".
         'resource "huaweicloud_vpc_eip_associate" "this" {\n'
-        '  public_ip   = huaweicloud_vpc_eip.this.address\n'
-        '  network_id  = huaweicloud_vpc_subnet.this.id\n'
-        '  instance_id = huaweicloud_compute_instance.this.id\n'
+        '  public_ip = huaweicloud_vpc_eip.this.address\n'
+        '  port_id   = huaweicloud_compute_instance.this.network[0].port\n'
         '}\n'
     ),
     "outputs.tf": (
@@ -131,14 +134,15 @@ _HUAWEI_OBS_BUCKET_FILES = {
         '  access_key = var.access_key\n'
         '  secret_key = var.secret_key\n'
         '}\n\n'
+        # `versioning` es un ARGUMENTO bool, no un bloque, y `lifecycle_rule`
+        # exige `name` (verificado contra `terraform providers schema`).
         'resource "huaweicloud_obs_bucket" "this" {\n'
         '  bucket        = var.name\n'
         '  acl           = var.acl\n'
         '  force_destroy = false\n'
-        '  versioning {\n'
-        '    enabled = var.versioning\n'
-        '  }\n'
+        '  versioning    = var.versioning\n'
         '  lifecycle_rule {\n'
+        '    name    = "expira-versiones-viejas"\n'
         '    enabled = true\n'
         '    prefix  = ""\n'
         '    noncurrent_version_expiration {\n'
@@ -182,13 +186,34 @@ MODULES: dict[str, dict[str, Any]] = {
 }
 
 
+_OUTPUT_RE = re.compile(r'output\s+"([^"]+)"')
+
+
+def module_outputs(module_name: str) -> list[str]:
+    """Outputs que expone un módulo, leídos de su propio outputs.tf.
+
+    Derivados del template, no de una lista escrita a mano: así no pueden
+    desincronizarse cuando alguien toca el módulo.
+    """
+    spec = MODULES.get(module_name)
+    if spec is None:
+        return []
+    return _OUTPUT_RE.findall(spec["files"].get("outputs.tf", ""))
+
+
 def list_modules() -> list[dict]:
-    """Lista módulos para el front/LLM (sin el HCL crudo)."""
+    """Lista módulos para el front/LLM (sin el HCL crudo).
+
+    Incluye los outputs: sin eso el modelo los inventa (`module.x.name` cuando
+    el módulo expone `bucket`) y terraform corta con "This object does not have
+    an attribute named ...".
+    """
     return [
         {
             "name": m["name"],
             "description": m["description"],
             "variables": m["variables"],
+            "outputs": module_outputs(m["name"]),
         }
         for m in MODULES.values()
     ]

@@ -1,0 +1,21 @@
+# Cada módulo del registry tiene que compilar contra el provider real.
+#
+# No llaman al modelo — son deterministas — pero necesitan el binario de
+# terraform, así que se saltean donde no está. Existen porque los templates se
+# quedaron viejos contra el schema del provider (`versioning` pasó de bloque a
+# argumento; `eip_associate` dejó de aceptar `instance_id`) y la única señal era
+# que fallaban las generaciones del modelo, que es una señal indirecta y cara.
+
+- id: modules.huawei_ecs
+  kind: modulo
+  modulo: huawei-ecs
+  args:
+    name: '"eval"'
+    image_id: '"img-eval"'
+    admin_pass: '"Sup3rSecreta!"'
+
+- id: modules.huawei_obs_bucket
+  kind: modulo
+  modulo: huawei-obs-bucket
+  args:
+    name: '"eval-bucket"'
