@@ -10,8 +10,9 @@ Grafana se configura con `SERVE_FROM_SUB_PATH=true` + `ROOT_URL=.../grafana/` pa
 que todos sus assets internos se sirvan bajo `/grafana/` y el proxy path-preserving
 funcione sin reescribir el HTML.
 
-Websockets (live panels) no se proxyean → Grafana cae a polling para refrescar
-dashboards. Aceptable para un dashboard embebido read-only.
+Las respuestas se leen eager (resp.content): los payloads de Grafana (HTML, JS
+bundles, JSON de dashboards) no son grandes y esto evita bugs de streaming con
+httpx. Websockets (live panels) no se proxyean → Grafana cae a polling.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import logging
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, Response
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,8 @@ async def grafana_root() -> RedirectResponse:
     f"{_PREFIX}/{{path:path}}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
 )
-async def grafana_proxy(path: str, request: Request) -> StreamingResponse:
-    """Forwardea `/grafana/{path}` al container interno de Grafana."""
+async def grafana_proxy(path: str, request: Request) -> Response:
+    """Forwardea `/grafana/{path}` al container interno de Grafana (eager)."""
     target_url = f"{GRAFANA_INTERNAL}{_PREFIX}/{path}"
     if request.url.query:
         target_url += f"?{request.url.query}"
@@ -59,19 +60,13 @@ async def grafana_proxy(path: str, request: Request) -> StreamingResponse:
     fwd_headers["X-Forwarded-Prefix"] = _PREFIX
 
     body = await request.body()
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=False)
-    resp = await client.request(request.method, target_url, headers=fwd_headers, content=body)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0), follow_redirects=False) as client:
+        resp = await client.request(request.method, target_url, headers=fwd_headers, content=body)
 
     resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP}
+    # Reescribir Location absoluta del container → path relativo al proxy.
     loc = resp_headers.get("location")
     if loc and loc.startswith(GRAFANA_INTERNAL):
         resp_headers["location"] = loc[len(GRAFANA_INTERNAL):]
 
-    async def gen():
-        try:
-            async for chunk in resp.aiter_raw():
-                yield chunk
-        finally:
-            await client.aclose()
-
-    return StreamingResponse(gen(), status_code=resp.status_code, headers=resp_headers)
+    return Response(content=resp.content, status_code=resp.status_code, headers=resp_headers)

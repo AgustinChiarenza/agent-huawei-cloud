@@ -52,6 +52,12 @@ async def security_headers_middleware(request, call_next):
     # al inyectar los <script> tags. Para los assets estáticos no aplica CSP.
     request.state.csp_nonce = nonce
     response = await call_next(request)
+    # /grafana/* es un reverse proxy a Grafana, que setea sus propios headers
+    # (CSP, X-Frame-Options con ALLOW_EMBEDDING). Si inyectamos los nuestros
+    # (X-Frame-Options: DENY + CSP con nonce) rompemos el iframe y los scripts
+    # del SPA. Pasamos los headers de Grafana sin tocarlos.
+    if request.url.path.startswith("/grafana"):
+        return response
     for k, v in _BASE_HEADERS.items():
         response.headers.setdefault(k, v)
     # CSP solo en documentos HTML (no en /static/* ni en /api/*).
