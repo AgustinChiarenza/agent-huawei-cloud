@@ -2,14 +2,17 @@
 // Pulse — capa reactiva del copilot. El agente "vive" aunque no escribas.
 // (1) Pulse strip bajo el topbar: estado del loop + última revisión + alertas.
 // (2) SSE de alertas → actualiza la campana Y tuesta los insights nuevos
-//     in-context (no te enterás solo si vas a la tab Insights).
+//     in-context (no te enterás solo si vas a la tab Insights). Va por
+//     fetch+ReadableStream, no EventSource: EventSource no manda headers y el
+//     endpoint requiere el bearer JWT.
 // (3) Status poll cada 15s para last_scan_ts.
 // =========================================================================
-import { api } from "./api.js";
+import { api, authHeaders } from "./api.js";
 import { esc } from "./dom.js";
 
 let statusPoll = null;
-let alertSSE = null;
+let alertStream = null;   // AbortController de la conexión SSE activa
+let alertRetryMs = 2000;
 const seenIds = new Set();
 let booted = false;
 
@@ -75,36 +78,86 @@ let firstBatch = true;
 const MAX_TOASTS = 3;
 
 function startAlertSSE() {
-  if (alertSSE) return;
-  try {
-    alertSSE = new EventSource("/api/insights/stream");
-    alertSSE.onmessage = (ev) => {
-      let data;
-      try { data = JSON.parse(ev.data); } catch { return; }
-      if (!data || data.error) return;
-      setBellCount(data.count || 0);
-      const items = data.items || [];
-      const fresh = [];
-      for (const it of items) {
-        if (!it || it.acknowledged) continue;
-        const id = String(it.id);
-        if (seenIds.has(id)) continue;
-        seenIds.add(id);
-        fresh.push(it);
-      }
-      if (!fresh.length) return;
-      // Primer batch (backlog al abrir la app) → no spamear toasts.
-      if (firstBatch) { firstBatch = false; return; }
-      // Si llegan muchas juntas → una sola toast agregada.
-      if (fresh.length > MAX_TOASTS) {
-        toastAggregate(fresh.length);
-        return;
-      }
-      for (const it of fresh) toastAlert(it);
-    };
-    alertSSE.onerror = () => { /* el navegador reconecta solo */ };
-  } catch { /* sin SSE → fallback poll del count */ setInterval(pollUnread, 20000); }
+  if (alertStream) return;
+  connectAlertStream();
   pollUnread();
+}
+
+/** Abre el stream de alertas y lo mantiene abierto, reconectando con backoff.
+ *
+ * No usamos EventSource: no permite mandar headers, así que el JWT nunca
+ * viajaba, el endpoint devolvía 401 y el navegador reintentaba para siempre —
+ * la campana y las toasts nunca funcionaron. Con fetch mandamos el bearer
+ * (mismo patrón que chat.js) y manejamos la reconexión a mano.
+ */
+async function connectAlertStream() {
+  const ctrl = new AbortController();
+  alertStream = ctrl;
+  try {
+    const res = await fetch("/api/insights/stream", {
+      headers: authHeaders(),
+      signal: ctrl.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    alertRetryMs = 2000;  // conexión sana → reset del backoff
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sep;
+      while ((sep = buffer.indexOf("\n\n")) !== -1) {
+        const rawEvent = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        const dataLine = rawEvent.split("\n").find((l) => l.startsWith("data:"));
+        if (!dataLine) continue;
+        let data;
+        try { data = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
+        handleAlertEvent(data);
+      }
+    }
+  } catch { /* red caída, 401 por token vencido, etc. → reconectamos abajo */ }
+  finally {
+    if (alertStream === ctrl) alertStream = null;
+  }
+  if (ctrl.signal.aborted) return;
+  // El server corta a las SSE_MAX_SEC (1h) además de los cortes de red: mientras
+  // esperamos, el poll mantiene el contador de la campana vivo.
+  pollUnread();
+  setTimeout(connectAlertStream, alertRetryMs);
+  alertRetryMs = Math.min(alertRetryMs * 2, 60000);
+}
+
+/** Cierra el stream (logout / teardown). */
+export function stopAlertSSE() {
+  if (alertStream) alertStream.abort();
+  alertStream = null;
+}
+
+function handleAlertEvent(data) {
+  if (!data || data.error || data.type === "close") return;
+  setBellCount(data.count || 0);
+  const items = data.items || [];
+  const fresh = [];
+  for (const it of items) {
+    if (!it || it.acknowledged) continue;
+    const id = String(it.id);
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    fresh.push(it);
+  }
+  if (!fresh.length) return;
+  // Primer batch (backlog al abrir la app) → no spamear toasts.
+  if (firstBatch) { firstBatch = false; return; }
+  // Si llegan muchas juntas → una sola toast agregada.
+  if (fresh.length > MAX_TOASTS) {
+    toastAggregate(fresh.length);
+    return;
+  }
+  for (const it of fresh) toastAlert(it);
 }
 
 async function pollUnread() {

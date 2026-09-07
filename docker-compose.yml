@@ -87,11 +87,16 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=15d"
       - "--web.enable-lifecycle"
+    # Sólo loopback del host: Prometheus no tiene auth propia y expone las mismas
+    # métricas de la cuenta que el exporter. Para verlo desde afuera, túnel SSH.
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # Token de scrape (gitignored). Tiene que coincidir con PROM_SCRAPE_TOKEN
+      # del .env. Se genera con: make scrape-token
+      - ./prometheus/scrape_token:/etc/prometheus/scrape_token:ro
       - promdata:/prometheus
     depends_on:
       app:
@@ -99,12 +104,14 @@ services:
     restart: unless-stopped
 
   # Grafana — dashboard de Huawei Cloud sobre Prometheus. Auth anónima Viewer
-  # (herramienta interna); datasources + dashboard via provisioning. Embebido
-  # en el frontend via iframe (kiosk mode) en la vista "Observabilidad".
+  # (datasources + dashboard via provisioning), embebido en el frontend via
+  # iframe (kiosk mode). La anónima es aceptable porque Grafana NO se publica:
+  # sólo se llega por el proxy /grafana de la app, que exige sesión.
   grafana:
     image: grafana/grafana:11.4.0
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Sin default: con `admin` cualquiera que llegue a Grafana entra como admin.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?definí GRAFANA_ADMIN_PASSWORD en .env}
       GF_SECURITY_ALLOW_EMBEDDING: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
@@ -112,7 +119,9 @@ services:
       GF_SERVER_HTTP_PORT: "3000"
       GF_SERVER_ROOT_URL: http://localhost/grafana/
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
-      GF_PANELS_DISABLE_SANITIZE_HTML: "true"
+      # Sanitizado de HTML ACTIVADO. El proxy sirve Grafana en el MISMO origen que
+      # la app, así que un XSS en un panel correría donde vive el JWT.
+      GF_PANELS_DISABLE_SANITIZE_HTML: "false"
     # Sin ports: Grafana se alcanza via el proxy de FastAPI (/grafana, mismo
     # origen HTTPS). El container app lo reacha por la red docker en grafana:3000.
     expose:

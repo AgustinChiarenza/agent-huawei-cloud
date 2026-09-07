@@ -19,8 +19,10 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
+
+from .auth import uid_from_request
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +37,27 @@ _HOP_BY_HOP = frozenset({
     "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length",
 })
 
+# Credenciales de la app: no tienen nada que hacer del otro lado. Grafana no las
+# usa (auth anónima) y reenviarlas expone el JWT del usuario a otro proceso.
+_NO_FORWARD = frozenset({"authorization", "cookie", "x-credential-id"})
+
+
+def _require_session(request: Request) -> None:
+    """Exige sesión de la app para tocar Grafana.
+
+    El middleware de auth sólo cubre /api/*, así que este proxy quedaba abierto:
+    con el 443 publicado y GF_AUTH_ANONYMOUS_ENABLED, cualquiera veía los
+    dashboards con los datos de la cuenta. Acepta bearer (fetch del front) o la
+    cookie de sesión (el iframe, que es un documento y no puede mandar headers).
+    """
+    if uid_from_request(request) is None:
+        raise HTTPException(status_code=401, detail="Requiere sesión para ver Grafana.")
+
 
 @router.get(_PREFIX, include_in_schema=False)
-async def grafana_root() -> RedirectResponse:
+async def grafana_root(request: Request) -> RedirectResponse:
     """`/grafana` → `/grafana/` (Grafana sirve el SPA bajo el sub-path)."""
+    _require_session(request)
     return RedirectResponse(url=f"{_PREFIX}/", status_code=307)
 
 
@@ -48,12 +67,14 @@ async def grafana_root() -> RedirectResponse:
 )
 async def grafana_proxy(path: str, request: Request) -> Response:
     """Forwardea `/grafana/{path}` al container interno de Grafana (eager)."""
+    _require_session(request)
     target_url = f"{GRAFANA_INTERNAL}{_PREFIX}/{path}"
     if request.url.query:
         target_url += f"?{request.url.query}"
 
     fwd_headers = {
-        k: v for k, v in request.headers.items() if k.lower() not in _HOP_BY_HOP
+        k: v for k, v in request.headers.items()
+        if k.lower() not in _HOP_BY_HOP and k.lower() not in _NO_FORWARD
     }
     fwd_headers["X-Forwarded-Host"] = request.headers.get("host", "")
     fwd_headers["X-Forwarded-Proto"] = request.url.scheme

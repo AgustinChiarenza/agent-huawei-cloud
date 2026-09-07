@@ -363,15 +363,28 @@ def prometheus_metrics():
 
 
 @app.get("/api/obs/prometheus")
-def obs_prometheus_export():
+def obs_prometheus_export(request: Request):
     """Exporter CES→Prometheus: métricas de recursos Huawei en formato exposition.
 
-    Scrape target para Prometheus (sin JWT — está en PUBLIC_API_PATHS). Como no
-    hay usuario en el contexto, carga la cred activa del operador (la más reciente
-    de cualquier usuario, o HWC_EXPORTER_USER_ID si está seteado). Cacheado 30s.
+    **Requiere autenticación.** Devuelve el inventario de la cuenta (ids, nombres,
+    regiones, métricas CES) usando las credenciales Huawei de un usuario real, así
+    que no puede ser público: con el 443 publicado, cualquiera se lo bajaba sin
+    autenticarse. Se acepta el JWT normal (para el frontend) o el token de scrape
+    en `Authorization: Bearer` (para Prometheus, que no tiene sesión). Cacheado 30s.
     """
+    from fastapi import HTTPException
     from fastapi.responses import Response
-    # Si no hay creds del request (scrape sin JWT), usar la cred del operador.
+
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else None
+    uid = getattr(request.state, "user_id", None)
+    if uid is None and not auth_module.is_valid_scrape_token(token):
+        raise HTTPException(
+            status_code=401,
+            detail="Requiere JWT o el token de scrape (PROM_SCRAPE_TOKEN).",
+        )
+
+    # Sin usuario en el contexto (scrape de Prometheus), usar la cred del operador.
     if credentials.get_request_creds() is None:
         try:
             with SessionLocal() as db:
@@ -542,6 +555,34 @@ def users_login(req: LoginAppRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="Usuario inactivo.")
     token = create_access_token(user.id)
     return TokenOut(access_token=token, user=UserOut.model_validate(user))
+
+
+@app.post("/api/users/session")
+def users_session(request: Request, user: User = Depends(current_user)):
+    """Emite la cookie de sesión a partir del JWT del header.
+
+    Existe sólo para el iframe de Grafana: es un documento, no un fetch, así que
+    el browser no puede adjuntarle el bearer. El front la pide después del login
+    y al rehidratar. La cookie es httpOnly + SameSite=Lax y no se acepta en
+    /api/*, así que no abre superficie de CSRF sobre la API.
+    """
+    from fastapi.responses import JSONResponse
+
+    resp = JSONResponse({"status": "ok"})
+    auth_module.set_session_cookie(
+        resp, create_access_token(user.id), secure=request.url.scheme == "https"
+    )
+    return resp
+
+
+@app.post("/api/users/logout")
+def users_logout():
+    """Cierra la sesión del browser: borra la cookie de /grafana."""
+    from fastapi.responses import JSONResponse
+
+    resp = JSONResponse({"status": "ok"})
+    auth_module.clear_session_cookie(resp)
+    return resp
 
 
 @app.get("/api/users/me", response_model=UserOut)

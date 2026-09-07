@@ -19,3 +19,6 @@ venv/
 
 # Config local de Claude Code (por máquina)
 **/.claude/settings.local.json
+
+# Token de scrape de Prometheus (secreto, por instalación)
+prometheus/scrape_token

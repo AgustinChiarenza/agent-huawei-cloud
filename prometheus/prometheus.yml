@@ -15,6 +15,11 @@ scrape_configs:
     tls_config:
       insecure_skip_verify: true
     metrics_path: /api/obs/prometheus
+    # El exporter dejó de ser público (usa las credenciales Huawei de un usuario
+    # y devuelve el inventario de la cuenta). Token compartido, no un JWT.
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/scrape_token
     scrape_interval: 30s
     static_configs:
       - targets: ["app:8000"]

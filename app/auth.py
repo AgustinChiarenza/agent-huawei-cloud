@@ -12,6 +12,7 @@ El secreto viene de `JWT_SECRET` (env). Si no está, la app falla al arrancar
 
 import logging
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -41,8 +42,23 @@ PUBLIC_API_PATHS = {
     "/api/users/login",
     "/api/users/register",
     "/api/metrics",  # Prometheus suele ir detrás de proxy/ingress con su propio auth
-    "/api/obs/prometheus",  # exporter CES→Prom (scrape target, sin JWT)
+    "/api/users/logout",  # borrar la cookie no requiere sesión válida
 }
+
+# Token de scrape para el exporter CES→Prometheus. El endpoint NO puede ser
+# público: usa las credenciales Huawei de un usuario real y devuelve el
+# inventario de la cuenta (ids, nombres, regiones, métricas). Con el puerto 443
+# publicado, cualquiera en internet se lo bajaba sin autenticarse.
+# Prometheus lo manda como `Authorization: Bearer` (ver prometheus/prometheus.yml).
+PROM_SCRAPE_TOKEN = os.getenv("PROM_SCRAPE_TOKEN", "").strip()
+
+
+def is_valid_scrape_token(token: str | None) -> bool:
+    """Compara en tiempo constante contra PROM_SCRAPE_TOKEN. False si no hay token
+    configurado: sin secreto no se abre el endpoint."""
+    if not PROM_SCRAPE_TOKEN or not token:
+        return False
+    return secrets.compare_digest(token, PROM_SCRAPE_TOKEN)
 
 
 def _ensure_secret() -> None:
@@ -151,6 +167,12 @@ async def auth_middleware(request: Request, call_next):
         request.state.user_id = uid  # puede ser None; las rutas públicas no lo exigen
         return await call_next(request)
 
+    # Excepción acotada: el exporter acepta además el token de scrape, porque
+    # Prometheus no tiene sesión de usuario. No abre ninguna otra ruta y sin
+    # PROM_SCRAPE_TOKEN configurado no habilita nada.
+    if uid is None and path == "/api/obs/prometheus" and is_valid_scrape_token(token):
+        return await call_next(request)
+
     # Ruta protegida: exigimos token válido + usuario activo.
     if uid is None:
         return _unauthorized("No autenticado: falta o es inválido el token Bearer.")
@@ -168,6 +190,34 @@ def _decode_uid(token: str) -> int | None:
         return int(payload.get("sub", ""))
     except (jwt.PyJWTError, ValueError):
         return None
+
+
+# Cookie de sesión: sólo para /grafana. El iframe del dashboard es un documento,
+# no un fetch: el browser no puede adjuntarle un header Authorization, así que el
+# bearer no sirve ahí. Es httpOnly + SameSite=Lax (bloquea envíos cross-site) y
+# NO se acepta en /api/*, para no abrir superficie de CSRF en la API.
+SESSION_COOKIE = "hwc_session"
+
+
+def set_session_cookie(response, token: str, secure: bool) -> None:
+    response.set_cookie(
+        SESSION_COOKIE, token,
+        max_age=JWT_EXPIRES_MIN * 60,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_session_cookie(response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+
+
+def uid_from_request(request: Request) -> int | None:
+    """user_id del bearer o, si no hay, de la cookie de sesión. Para /grafana."""
+    token = _extract_bearer(request) or request.cookies.get(SESSION_COOKIE)
+    return _decode_uid(token) if token else None
 
 
 def _extract_bearer(request: Request) -> str | None:

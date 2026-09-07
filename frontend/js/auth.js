@@ -6,11 +6,20 @@
 // =========================================================================
 import { state } from "./state.js";
 import { api } from "./api.js";
+import { stopAlertSSE } from "./pulse.js";
 
 const JWT_KEY = "hwc_jwt";
 const USER_KEY = "hwc_user";
+const CRED_ID_KEY = "hwc_credential_id";
 
 // --- JWT helpers ---
+/** Emite la cookie de sesión que necesita el iframe de Grafana (ver
+ *  /api/users/session). Best-effort: si falla, la app funciona igual y sólo el
+ *  dashboard embebido pide login. */
+async function ensureSessionCookie() {
+  try { await api("/users/session", { method: "POST", retryCount: 0 }); } catch { /* noop */ }
+}
+
 function saveJwt(token, user) {
   localStorage.setItem(JWT_KEY, token);
   if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
@@ -18,6 +27,9 @@ function saveJwt(token, user) {
 function clearJwt() {
   localStorage.removeItem(JWT_KEY);
   localStorage.removeItem(USER_KEY);
+  // La cuenta Huawei seleccionada es por sesión: si queda, el próximo usuario
+  // que entre en este browser arranca mandando un X-Credential-Id ajeno.
+  localStorage.removeItem(CRED_ID_KEY);
 }
 export function getJwt() { return localStorage.getItem(JWT_KEY); }
 
@@ -68,6 +80,10 @@ function showHwConnectForm() {
   const regionEl = document.getElementById("login-region");
   if (regionEl && !regionEl.value) regionEl.value = "la-south-2";
   form.onsubmit = handleHwConnect;
+  // "Desconectar Huawei" sólo tiene sentido si ya hay cuentas guardadas.
+  wireDisconnectButton();
+  const dbtn = document.getElementById("disconnect-hwc-btn");
+  if (dbtn) dbtn.style.display = state.credentials?.configured ? "" : "none";
 }
 
 async function handleAppLogin(e) {
@@ -86,6 +102,7 @@ async function handleAppLogin(e) {
       body: JSON.stringify({ email, password }),
     });
     saveJwt(res.access_token, res.user);
+    await ensureSessionCookie();
     // ¿Ya tiene creds de Huawei? Si sí, entramos directo; si no, pedimos AK/SK.
     const st = await api("/auth/status");
     if (st.configured) {
@@ -116,6 +133,7 @@ async function handleRegister() {
       body: JSON.stringify({ email, password }),
     });
     saveJwt(res.access_token, res.user);
+    await ensureSessionCookie();
     showHwConnectForm();
   } catch (err) {
     showAppLoginError(err.message || "No se pudo registrar.");
@@ -146,7 +164,12 @@ async function handleHwConnect(e) {
     btn.innerHTML = "Verificando cuenta…";
     const verify = await api("/auth/verify");
     if (!verify.ok) {
-      try { await api("/auth/logout", { method: "POST" }); } catch { /* ignore */ }
+      // Deshacer SÓLO la cred que acabamos de guardar. Antes se llamaba a
+      // /auth/logout, que borra todas: agregar una segunda cuenta con la AK mal
+      // tipeada te borraba la cuenta buena que ya tenías.
+      if (res.credential_id) {
+        try { await api(`/auth/credentials/${res.credential_id}`, { method: "DELETE" }); } catch { /* ignore */ }
+      }
       showLoginError(verify.error || "No se pudo verificar la cuenta.");
       return;
     }
@@ -193,6 +216,7 @@ export async function rehydrate() {
   try {
     const me = await api("/users/me");
     localStorage.setItem(USER_KEY, JSON.stringify(me));
+    await ensureSessionCookie();  // la cookie puede haber vencido antes que el JWT
     const st = await api("/auth/status");
     if (st.configured) {
       state.credentials = st;
@@ -230,10 +254,44 @@ export function updateCredBadge(creds) {
   }
 }
 
-/** Logout: limpia JWT + creds Huawei y vuelve al login. */
+/** Logout de la app: tira el JWT y vuelve al login.
+ *
+ * NO borra las credenciales Huawei del usuario: antes llamaba a /auth/logout,
+ * que borra TODAS las cuentas guardadas (con sus alias) — cerrar sesión te
+ * dejaba que reconectar todo a mano. Para desconectar Huawei está el botón
+ * propio en el modal de conexión (`disconnectHuawei`).
+ */
 export async function logout() {
-  try { await api("/auth/logout", { method: "POST" }); } catch { /* ignore */ }
+  stopAlertSSE();
+  try { await api("/users/logout", { method: "POST", retryCount: 0 }); } catch { /* noop */ }
   clearJwt();
   state.credentials = { configured: false };
   showLogin();
+}
+
+/** Desconecta Huawei: borra TODAS las creds del usuario. Destructivo y explícito.
+ *  Vive en el modal de conexión (botón fantasma), separado del logout de la app. */
+export async function disconnectHuawei() {
+  try { await api("/auth/logout", { method: "POST" }); } catch { /* ignore */ }
+  localStorage.removeItem(CRED_ID_KEY);
+  state.credentials = { configured: false };
+  updateCredBadge(state.credentials);
+}
+
+/** Muestra el botón de desconectar sólo si hay algo que desconectar. */
+export function wireDisconnectButton() {
+  const btn = document.getElementById("disconnect-hwc-btn");
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = "1";
+  btn.addEventListener("click", async () => {
+    if (!window.confirm("Esto borra TODAS las cuentas Huawei guardadas. ¿Seguro?")) return;
+    btn.disabled = true;
+    try {
+      await disconnectHuawei();
+      showLoginError("Cuentas Huawei desconectadas.");
+    } finally {
+      btn.disabled = false;
+      btn.style.display = "none";
+    }
+  });
 }

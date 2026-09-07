@@ -19,14 +19,19 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Los defaults booleanos van como "true"/"false", NUNCA como 1/0: PostgreSQL
+    # rechaza `BOOLEAN DEFAULT 1` con DatatypeMismatch y la migración muere, así
+    # que la app no podía arrancar nunca contra una base Postgres limpia (con una
+    # base ya existente no se notaba: el baseline no vuelve a correr). SQLite
+    # acepta true/false desde 3.23. Mismo criterio que 0002.
     # users
     op.create_table(
         "users",
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
         sa.Column("email", sa.String(255), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(255), nullable=False),
-        sa.Column("is_active", sa.Boolean(), server_default=sa.text("1")),
-        sa.Column("is_admin", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("is_active", sa.Boolean(), server_default=sa.text("true")),
+        sa.Column("is_admin", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("created_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")),
         sqlite_autoincrement=True,
     )
@@ -56,8 +61,8 @@ def upgrade() -> None:
         sa.Column("system_prompt", sa.Text(), nullable=False),
         sa.Column("model_name", sa.String(100), nullable=False),
         sa.Column("temperature", sa.Float(), server_default=sa.text("0.7")),
-        sa.Column("enabled", sa.Boolean(), server_default=sa.text("1")),
-        sa.Column("is_multi", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("enabled", sa.Boolean(), server_default=sa.text("true")),
+        sa.Column("is_multi", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("created_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")),
         sqlite_autoincrement=True,
     )
@@ -113,7 +118,7 @@ def upgrade() -> None:
         sa.Column("body", sa.Text(), nullable=False),
         sa.Column("data_json", sa.Text(), nullable=True),
         sa.Column("fingerprint", sa.String(120), nullable=False),
-        sa.Column("acknowledged", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("acknowledged", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("created_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")),
         sqlite_autoincrement=True,
