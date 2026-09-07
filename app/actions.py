@@ -231,11 +231,16 @@ async def execute(db: Session, action_id: int, user_id: int) -> ProposedAction |
 
 
 async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
-    """Resize via Terraform: import + plan + apply en un work dir dedicado.
+    """Resize via Terraform: import + sintetizar bloque completo + pisar flavor + plan + apply.
+
+    El bloque vacío con solo `flavor_id` (viejo `resize_hcl`) falla en plan porque
+    el provider exige `name` y `network`. Acá importamos el recurso, sintetizamos
+    el HCL completo desde el state + schema (tf_state), pisamos solo `flavor_id`
+    al nuevo valor y dejamos que plan detecte el drift de flavor.
 
     params_json debe traer `new_flavor` y `region`. target_name es el address TF.
     """
-    from . import action_templates, cost_estimate, terraform_executor
+    from . import action_templates, cost_estimate, terraform_executor, tf_state
 
     params = json.loads(a.params_json) if a.params_json else {}
     new_flavor = params.get("new_flavor")
@@ -244,9 +249,12 @@ async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
         raise ValueError("resize requiere params.new_flavor")
 
     name = a.target_name or a.target_id
-    files = action_templates.resize_hcl(name, new_flavor, region)
+    safe_name = name.replace("-", "_").replace(".", "_")
     # Work dir dedicado por acción (conversation_id sintético negativo para aislar).
     action_conv_id = -(10_000_000 + a.id)
+
+    # 1. Escribir el esqueleto (versions/providers/variables + bloque vacío) y init.
+    files = action_templates.resize_hcl(name, new_flavor, region)
     terraform_executor.write_files(action_conv_id, files)
 
     steps: list[dict] = []
@@ -255,7 +263,7 @@ async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
     if not init.success:
         return {"ok": False, "steps": steps, "error": init.output}
 
-    safe_name = name.replace("-", "_").replace(".", "_")
+    # 2. Importar el recurso existente al state.
     imp = await terraform_executor.tf_import(
         action_conv_id, f"huaweicloud_compute_instance.{safe_name}", a.target_id
     )
@@ -263,6 +271,20 @@ async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
     if not imp.success:
         return {"ok": False, "steps": steps, "error": imp.output}
 
+    # 3. Sintetizar el bloque completo desde state + schema y pisar flavor_id.
+    work_dir = terraform_executor.get_work_dir(action_conv_id)
+    full_hcl = await tf_state.synthesize_from_workdir(
+        work_dir, "huaweicloud_compute_instance", safe_name
+    )
+    if not full_hcl:
+        steps.append({"step": "synthesize", "ok": False})
+        return {"ok": False, "steps": steps,
+                "error": "no se pudo sintetizar el HCL desde el state tras el import"}
+    full_hcl = tf_state.override_attribute(full_hcl, "flavor_id", new_flavor)
+    (work_dir / "main.tf").write_text(full_hcl, encoding="utf-8")
+    steps.append({"step": "synthesize", "ok": True})
+
+    # 4. Plan (ahora válido: name + network presentes, solo flavor difiere).
     plan = await terraform_executor.tf_plan_out(action_conv_id)
     steps.append({"step": "plan", "ok": plan.success})
     if not plan.success:
@@ -271,7 +293,6 @@ async def _execute_resize(a: ProposedAction) -> dict[str, Any]:
     # Cost delta del resize.
     cost_delta = None
     try:
-        work_dir = terraform_executor.get_work_dir(action_conv_id)
         plan_json = await cost_estimate.parse_plan_json(work_dir)
         cost_delta = cost_estimate.estimate_plan_delta(plan_json)
     except Exception:  # noqa: BLE001

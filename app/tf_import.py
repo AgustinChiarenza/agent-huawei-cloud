@@ -124,21 +124,30 @@ async def import_resource(resource_type: str, resource_id: str, name: str, regio
         return {"ok": False, "error": f"terraform import falló: {imp.stderr[:500]}", "step": "import",
                 "steps": steps, "work_dir": str(work_dir)}
 
-    # 4. plan -generate-config-out.
+    # 4. plan -generate-config-out (intento primario; funciona para recursos sin
+    #    required args/blocks). Si falla —p. ej. huaweicloud_compute_instance exige
+    #    `name` y `network` y generate-config no suprime esa validación— se
+    #    sintetiza el HCL desde el state + schema del provider (tf_state).
     plan = await terraform_executor.tf_plan_generate_config(conv_id)
     steps.append({"step": "plan_generate", "ok": plan.success, "stderr": plan.stderr[-500:] if plan.stderr else ""})
-    if not plan.success:
-        # Fallback: el import funcionó pero generate-config no (¿TF viejo?). Devolver state igual.
-        return {"ok": True, "hcl": None, "address": address, "resource_type": resource_type,
-                "resource_id": resource_id, "work_dir": str(work_dir), "steps": steps,
-                "warning": f"import OK pero generate-config-out falló: {plan.stderr[:300]}. El recurso está en state; generá el HCL a mano."}
 
-    # 5. Leer generated.tf.
+    hcl: str | None = None
     generated = work_dir / "generated.tf"
-    if not generated.exists():
-        return {"ok": True, "hcl": None, "address": address, "resource_type": resource_type,
-                "resource_id": resource_id, "work_dir": str(work_dir), "steps": steps,
-                "warning": "import OK pero generated.tf no se creó."}
-    hcl = generated.read_text(encoding="utf-8", errors="replace")
+    if plan.success and generated.exists():
+        hcl = generated.read_text(encoding="utf-8", errors="replace")
+
+    if hcl is None:
+        # Fallback robusto: sintetizar desde state + schema (no valida config).
+        from . import tf_state
+        try:
+            hcl = await tf_state.synthesize_from_workdir(work_dir, tf_type, safe)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("tf_import: synthesize falló: %s", e)
+        steps.append({"step": "synthesize", "ok": hcl is not None})
+        if hcl is None:
+            return {"ok": True, "hcl": None, "address": address, "resource_type": resource_type,
+                    "resource_id": resource_id, "work_dir": str(work_dir), "steps": steps,
+                    "warning": "import OK pero ni generate-config ni synthesize produjeron HCL. El recurso está en state; generá el HCL a mano."}
+
     return {"ok": True, "hcl": hcl, "address": address, "resource_type": resource_type,
             "resource_id": resource_id, "work_dir": str(work_dir), "steps": steps}
