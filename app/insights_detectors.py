@@ -52,7 +52,9 @@ def gather_snapshot() -> dict:
         snap["partial"] = True
         logger.warning("insights: overview falló: %s", e)
     try:
-        snap["billing"] = observability_service.ecs_billing_overview()
+        # Costo de TODOS los recursos (BSS por servicio), no solo ECS.
+        # Mantiene el detail ECS (top_n, by_mode) para idle detection.
+        snap["billing"] = observability_service.billing_overview()
     except Exception as e:  # noqa: BLE001
         snap["billing"] = None
         snap["partial"] = True

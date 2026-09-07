@@ -721,6 +721,8 @@ def _series_avg(points: list[dict]) -> float | None:
 _FACADE: dict[str, str] = {
     "bss_cycle_breakdown": "obs_billing",
     "bss_ecs_usage": "obs_billing",
+    "billing_history": "obs_billing",
+    "billing_overview": "obs_billing",
     "ecs_billing": "obs_billing",
     "ecs_billing_history": "obs_billing",
     "ecs_billing_overview": "obs_billing",

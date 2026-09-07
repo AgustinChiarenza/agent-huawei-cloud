@@ -404,6 +404,56 @@ def ecs_billing_overview(cycle: str | None = None) -> dict[str, Any]:
     return result
 
 
+def billing_overview(cycle: str | None = None) -> dict[str, Any]:
+    """KPIs de costo de TODOS los recursos del ciclo (BSS exacto por servicio).
+
+    Combina el detail de ECS (top_spenders, by_mode, hours — para idle detection
+    y fallback CES) con el total de **todos** los servicios vía
+    `bss_cycle_breakdown` (ECS + RDS + ELB + EVS + NAT + CCE + …). `total_month`
+    y `projected_month` reflejan la flota entera, no solo ECS.
+
+    Si BSS no está disponible (sin permiso / SDK), degrada a `ecs_billing_overview`
+    y marca `scope: "ecs_only"` para que el reporte lo aclare.
+    """
+    ecs_ov = ecs_billing_overview(cycle)
+    # Shallow copy: ecs_billing_overview cachea el dict que devuelve; mutarlo
+    # contaminaría la próxima lectura.
+    out = dict(ecs_ov)
+    cycle_str = ecs_ov.get("cycle")
+
+    try:
+        bd = bss_cycle_breakdown(cycle_str)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("billing_overview: bss_cycle_breakdown falló: %s", e)
+        bd = None
+
+    if not bd or not bd.get("available"):
+        out["scope"] = "ecs_only"
+        out["ecs_total_month"] = ecs_ov.get("total_month")
+        return out
+
+    all_total = float(bd.get("total") or 0.0)
+    hours_elapsed = ecs_ov.get("hours_elapsed_month") or 0.0
+    hours_total = ecs_ov.get("hours_total_month") or 0.0
+    is_current = ecs_ov.get("is_current_month", False)
+
+    # Proyección lineal del total BSS para el mes corriente (BSS laggea ~1 día,
+    # pero es lo mejor que tenemos sin pricing por servicio no-ECS).
+    if is_current and hours_elapsed > 0 and hours_total > 0:
+        projected = round(all_total / hours_elapsed * hours_total, 2)
+    else:
+        projected = round(all_total, 2)
+
+    out["ecs_total_month"] = ecs_ov.get("total_month")  # ECS-only para referencia
+    out["total_month"] = round(all_total, 2)
+    out["projected_month"] = projected
+    out["by_service"] = bd.get("by_service", [])
+    out["resource_count"] = bd.get("resource_count")
+    out["source"] = "bss"
+    out["scope"] = "all_resources"
+    return out
+
+
 # --- Historial mensual: costos por mes (flota + por recurso) ---------------
 
 def _recent_cycles(months: int) -> list[str]:
@@ -495,6 +545,44 @@ def ecs_billing_history(months: int = 6) -> dict[str, Any]:
         "total": total,
         "peak": peak,
         "per_resource": pr_list,
+        "fetched_at": int(time.time() * 1000),
+    }
+
+
+def billing_history(months: int = 6) -> dict[str, Any]:
+    """Serie mensual de costo de TODOS los recursos (BSS exacto por ciclo).
+
+    Reemplaza a `ecs_billing_history` para el sparkline del daily report:
+    incluye ECS + RDS + ELB + EVS + NAT + CCE + etc., no solo ECS. Cada ciclo
+    usa `bss_cycle_breakdown` (cacheado en disco para meses cerrados).
+
+    Devuelve {cycles, series: [{cycle, total, resource_count}], total, peak,
+    fetched_at}. `months` acotado a [1, 24].
+    """
+    cycles = _recent_cycles(months)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(10, len(cycles))) as ex:
+        breakdowns = list(ex.map(credentials.bind_creds(bss_cycle_breakdown), cycles))
+
+    series: list[dict] = []
+    for cyc, bd in zip(cycles, breakdowns, strict=True):
+        if bd and bd.get("available"):
+            series.append({
+                "cycle": cyc,
+                "total": bd.get("total"),
+                "resource_count": bd.get("resource_count"),
+            })
+        else:
+            series.append({"cycle": cyc, "total": None, "resource_count": None})
+
+    valid = [s for s in series if s["total"] is not None]
+    total = round(sum(s["total"] for s in valid), 2) if valid else None
+    peak = max(valid, key=lambda s: s["total"], default=None)
+    return {
+        "cycles": cycles,
+        "series": series,
+        "total": total,
+        "peak": peak,
         "fetched_at": int(time.time() * 1000),
     }
 

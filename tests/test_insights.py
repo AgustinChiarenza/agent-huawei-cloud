@@ -181,6 +181,76 @@ def test_build_struct_budget_over():
         ins.BUDGET_MONTHLY = None
 
 
+def test_build_struct_exposes_all_resource_scope():
+    """El billing con scope=all_resources propaga total/by_service/scope al struct."""
+    snap = _snap(ecs=[_ecs("i-1", "web-1", "ACTIVE")])
+    snap["billing"].update({
+        "total_month": 250.0,        # todos los recursos
+        "projected_month": 400.0,
+        "scope": "all_resources",
+        "ecs_total_month": 42.5,
+        "by_service": [{"service_type": "hws.service.type.ec2", "amount": 42.5}],
+        "resource_count": 7,
+        "source": "bss",
+        "hours_total_month": 720,
+    })
+    s = ins.build_report_struct(snap)
+    assert s["cost"]["scope"] == "all_resources"
+    assert s["cost"]["total_month"] == 250.0
+    assert s["cost"]["ecs_total_month"] == 42.5
+    assert s["cost"]["resource_count"] == 7
+    assert len(s["cost"]["by_service"]) == 1
+
+
+# --- billing_overview: todos los recursos, no solo ECS ---------------------
+def test_billing_overview_aggregates_all_resources(monkeypatch):
+    """billing_overview combina ECS detail con el total BSS de todos los servicios."""
+    from app import obs_billing
+
+    ecs_ov = {
+        "cycle": "2026-09", "is_current_month": True,
+        "total_month": 42.5, "projected_month": 80.0,
+        "top_n": [], "by_mode": {}, "by_id": {},
+        "hours_elapsed_month": 240.0, "hours_total_month": 720.0,
+        "source": "bss", "estimated": False,
+    }
+    breakdown = {
+        "cycle": "2026-09", "available": True, "total": 250.0,
+        "resource_count": 7,
+        "by_service": [{"service_type": "hws.service.type.ec2", "amount": 42.5}],
+    }
+    monkeypatch.setattr(obs_billing, "ecs_billing_overview", lambda cycle=None: ecs_ov)
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", lambda cycle=None: breakdown)
+
+    out = obs_billing.billing_overview("2026-09")
+    assert out["scope"] == "all_resources"
+    assert out["total_month"] == 250.0          # todos los recursos, no 42.5
+    assert out["ecs_total_month"] == 42.5        # ECS-only preservado
+    assert out["resource_count"] == 7
+    # Proyección lineal: 250 / 240 * 720 = 750
+    assert out["projected_month"] == 750.0
+    assert out["source"] == "bss"
+
+
+def test_billing_overview_degrades_to_ecs_only_when_bss_unavailable(monkeypatch):
+    from app import obs_billing
+
+    ecs_ov = {
+        "cycle": "2026-09", "is_current_month": True,
+        "total_month": 42.5, "projected_month": 80.0,
+        "hours_elapsed_month": 240.0, "hours_total_month": 720.0,
+        "source": "ces_estimate", "estimated": True,
+    }
+    monkeypatch.setattr(obs_billing, "ecs_billing_overview", lambda cycle=None: ecs_ov)
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown",
+                        lambda cycle=None: {"available": False, "total": None})
+
+    out = obs_billing.billing_overview("2026-09")
+    assert out["scope"] == "ecs_only"
+    assert out["total_month"] == 42.5  # sin BSS → queda el ECS
+    assert out["ecs_total_month"] == 42.5
+
+
 def test_fallback_narrative_never_empty():
     s = ins.build_report_struct({"overview": None, "billing": None, "resources": []})
     n = ins._fallback_narrative(s)

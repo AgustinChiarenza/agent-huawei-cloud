@@ -210,6 +210,10 @@ def build_report_struct(snap: dict) -> dict:
             "projected_month": projected_month,
             "daily_run_rate": daily_run_rate,
             "source": source,
+            "scope": bill.get("scope") or "ecs_only",
+            "ecs_total_month": bill.get("ecs_total_month"),
+            "by_service": bill.get("by_service") or [],
+            "resource_count": bill.get("resource_count"),
             "estimated": bill.get("estimated"),
             "budget": budget_status,
         },
@@ -259,9 +263,13 @@ def _security_struct(snap: dict) -> dict:
 
 
 def build_cost_trend(months: int = 6) -> dict:
-    """Serie mensual de costo de flota (BSS exacto) para sparkline. Defensivo."""
+    """Serie mensual de costo de TODOS los recursos (BSS exacto) para sparkline.
+
+    Antes usaba `ecs_billing_history` (solo ECS); ahora `billing_history` cubre
+    toda la flota (ECS + RDS + ELB + EVS + NAT + …). Defensivo.
+    """
     try:
-        hist = observability_service.ecs_billing_history(months)
+        hist = observability_service.billing_history(months)
         series = [
             {"cycle": a.get("cycle"), "total": a.get("total")}
             for a in (hist.get("series") or [])
@@ -295,14 +303,16 @@ def _build_narrative_prompt(s: dict) -> str:
         f"{fleet.get('running', '?')} running, {fleet.get('stopped', '?')} stopped.",
     ]
     if cost.get("available"):
+        scope = cost.get("scope") or "ecs_only"
+        label = "Costo mes (todos los recursos)" if scope == "all_resources" else "Costo ECS mes"
         lines.append(
-            f"Costo ECS mes: consumido {_fmt_money(cost.get('total_month'))}, "
+            f"{label}: consumido {_fmt_money(cost.get('total_month'))}, "
             f"proyectado {_fmt_money(cost.get('projected_month'))}, fuente={cost.get('source')}."
         )
         if cost.get("daily_run_rate") is not None:
             lines.append(f"Run-rate diario estimado: {_fmt_money(cost.get('daily_run_rate'))}.")
     else:
-        lines.append("Costo ECS: no disponible (BSS/catálogo sin permiso o sin precios para la región).")
+        lines.append("Costo: no disponible (BSS/catálogo sin permiso o sin precios para la región).")
     b = cost.get("budget")
     if b:
         lines.append(
