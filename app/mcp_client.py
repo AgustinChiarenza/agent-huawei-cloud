@@ -46,11 +46,11 @@ MCP_HUAWEI_ACCOUNT_AK = (
     os.getenv("MCP_HUAWEI_ACCOUNT_AK") or os.getenv("TF_VAR_access_key", "")
 ).strip()
 
-# Con la imagen de mcp-bss/ (que parchea `_get_credentials`), el MCP toma las
+# Con la imagen de MCP/mcp-huawei-cloud-master/hwc-ops-bss (que parchea `_get_credentials`), el MCP toma las
 # credenciales de headers por request en vez de las suyas de entorno: ahí cada
 # usuario consulta SU cuenta y la restricción de arriba deja de hacer falta.
 # Requiere las dos puntas: esta variable acá y HWC_REQUIRE_PER_REQUEST_CREDS=1
-# en el contenedor (ver mcp-bss/per_request_creds.py).
+# en el contenedor (ver mcp_server_hwc_ops/per_request_creds.py).
 MCP_HUAWEI_PER_REQUEST_CREDS = os.getenv("MCP_HUAWEI_PER_REQUEST_CREDS", "0") == "1"
 
 _HWC_AK_HEADER = "X-Huawei-Access-Key"

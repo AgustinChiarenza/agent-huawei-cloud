@@ -1,10 +1,9 @@
-"""Parche de credenciales por request del MCP hwc-ops (mcp-bss/).
+"""Parche de credenciales por request del MCP hwc-ops.
 
-La imagen base (`mcp-server-hwc-ops`) es de terceros y no se puede correr acá,
-pero sí se puede verificar la parte que escribimos nosotros: el reemplazo de
-`_get_credentials` y su comportamiento. Se arma un doble del paquete
-`mcp_server_hwc_ops` con la misma forma que usa mcp-bss/bss_tools.py
-(`from .server import mcp, _get_credentials`).
+Estos tests corren sin Docker: arman un doble del paquete `mcp_server_hwc_ops`
+con la misma forma que el real (`from .server import mcp, _get_credentials`) y
+verifican el reemplazo de `_get_credentials`. El comportamiento contra el server
+de verdad se prueba levantando el stack (ver README del MCP).
 """
 import importlib.util
 import sys
@@ -14,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-MODULE_PATH = ROOT / "mcp-bss" / "per_request_creds.py"
+MODULE_PATH = ROOT / "MCP/mcp-huawei-cloud-master/hwc-ops-bss/mcp_server_hwc_ops" / "per_request_creds.py"
 
 
 def _cargar_modulo(monkeypatch, *, require: bool, headers: dict | None):

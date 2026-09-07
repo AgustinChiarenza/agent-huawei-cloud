@@ -63,6 +63,24 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+### MCP servers
+
+Los dos MCP se buildean/bajan solos con el compose, sin registries privados:
+
+| MCP | Origen | Puerto host |
+|-----|--------|-------------|
+| `hwc-ops-mcp` | build local desde `MCP/mcp-huawei-cloud-master/hwc-ops-bss` | 8888 |
+| `terraform-mcp` | imagen pública `hashicorp/terraform-mcp-server` | 8088 |
+
+`hwc-ops-mcp` expone 41 tools (38 ops read-only + 3 de BSS/billing) y corre en
+**modo multi-tenant**: no guarda credenciales propias. La app manda las del
+usuario del request en headers y el contenedor las usa; si un request llega sin
+credenciales, el tool **falla** en vez de responder con la cuenta del operador
+(`HWC_REQUIRE_PER_REQUEST_CREDS=1` + `MCP_HUAWEI_PER_REQUEST_CREDS=1`).
+
+Para volver a single-tenant (una sola cuenta para todos), poner ambos en `0` y
+completar `TF_VAR_access_key`/`TF_VAR_secret_key`.
+
 ## Configuración
 
 Copiar `.env.example` a `.env` y completar `MAAS_BASE_URL`, `MAAS_API_KEY`.

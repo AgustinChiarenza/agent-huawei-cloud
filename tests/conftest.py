@@ -15,6 +15,15 @@ import pytest
 # importa antes que cualquier módulo de test, así que alcanza con setearlo acá.
 os.environ.setdefault("HWC_ALLOW_INSECURE_SECRETS", "1")
 
+# El .env de la raíz está pensado para los containers (app/main.py lo carga con
+# load_dotenv). Un `MCP_HUAWEI_URL=http://hwc-ops-mcp:8080` no resuelve en el
+# host, y peor: como cada módulo lee el env al importarse, el resultado dependía
+# del orden de import y la suite pasaba o fallaba según qué test corriera primero.
+# Los tests que necesitan estos valores los monkeypatchean explícitamente.
+for _var in ("MCP_HUAWEI_URL", "MCP_TERRAFORM_URL", "MCP_HUAWEI_PER_REQUEST_CREDS",
+             "MCP_HUAWEI_ACCOUNT_AK", "TF_WORK_DIR"):
+    os.environ.pop(_var, None)
+
 from app import credentials
 
 

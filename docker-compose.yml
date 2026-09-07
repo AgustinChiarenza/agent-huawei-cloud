@@ -17,6 +17,8 @@ services:
         condition: service_healthy
       terraform-mcp:
         condition: service_started
+      hwc-ops-mcp:
+        condition: service_started
     volumes:
       - bsscache:/app/data/bss_cache
       - tfwork:/app/data/tf_workdirs
@@ -29,33 +31,40 @@ services:
   # MCP de Terraform (registry lookups: módulos/providers/versiones).
   # Streamable HTTP en /mcp. Bind 0.0.0.0 para que lo reachen otros containers
   # por service name y el host por 8088 (8080 del host está tomado).
+  #
+  # Imagen oficial de HashiCorp (Docker Hub, pública): la que había apuntaba al
+  # SWR privado de Huawei, así que sin acceso a ese registry el stack no
+  # levantaba. Mismo CLI y mismo transporte.
   terraform-mcp:
-    image: swr.la-south-2.myhuaweicloud.com/imagenes-varias/terraform-mcp-server:dev
+    image: hashicorp/terraform-mcp-server:latest
     command: ["streamable-http", "--transport-host", "0.0.0.0", "--transport-port", "8080"]
     ports:
       - "8088:8080"
     restart: unless-stopped
 
   # MCP de Huawei Cloud Ops (ECS/VPC/OBS...) + BSS (billing/cost). Imagen local
-  # extendida (mcp-bss/) que suma tools BSS sobre la misma instancia FastMCP.
+  # autocontenida (MCP/mcp-huawei-cloud-master/hwc-ops-bss) con tools BSS.
   # AK/SK desde .env vía interpolación de compose; BSS usa GlobalCredentials.
   hwc-ops-mcp:
-    # `build` además de `image`: la imagen extendida se arma desde mcp-bss/ (antes
-    # había que construirla a mano o `up` fallaba con "image not found").
-    build: ./mcp-bss
+    # Build autocontenido desde MCP/mcp-huawei-cloud-master/hwc-ops-bss, que trae
+    # el paquete mcp_server_hwc_ops como source (base + tools BSS + credenciales
+    # por request). Antes esto era un FROM de la imagen del SWR privado: sin
+    # acceso a ese registry no había forma de levantarlo ni de auditar el server.
+    build: ./MCP/mcp-huawei-cloud-master/hwc-ops-bss
     image: hwc-ops-bss:dev
     command: ["-t", "http", "-p", "8080"]
     environment:
       # Credenciales por request: la app manda las del usuario en headers y el
-      # contenedor las prefiere (ver mcp-bss/per_request_creds.py). Con esto en 1
+      # contenedor las prefiere (ver mcp_server_hwc_ops/per_request_creds.py). Con esto en 1
       # el contenedor NO cae a las de abajo: si un request llega sin creds, falla
       # en vez de responder con la cuenta del operador.
       # Activarlo junto con MCP_HUAWEI_PER_REQUEST_CREDS=1 en la app.
-      HWC_REQUIRE_PER_REQUEST_CREDS: ${HWC_REQUIRE_PER_REQUEST_CREDS:-0}
-      # Cuenta de fallback (modo single-tenant). Con las credenciales por request
-      # activas se pueden borrar: el contenedor deja de guardar secretos.
-      HUAWEI_ACCESS_KEY: ${TF_VAR_access_key}
-      HUAWEI_SECRET_KEY: ${TF_VAR_secret_key}
+      HWC_REQUIRE_PER_REQUEST_CREDS: ${HWC_REQUIRE_PER_REQUEST_CREDS:-1}
+      # Cuenta de fallback (sólo modo single-tenant). Con las credenciales por
+      # request en 1 —el default— el contenedor NO las usa y puede quedar vacío:
+      # deja de guardar secretos.
+      HUAWEI_ACCESS_KEY: ${TF_VAR_access_key:-}
+      HUAWEI_SECRET_KEY: ${TF_VAR_secret_key:-}
     ports:
       - "8888:8080"
     restart: unless-stopped

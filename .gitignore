@@ -22,3 +22,6 @@ venv/
 
 # Token de scrape de Prometheus (secreto, por instalación)
 prometheus/scrape_token
+
+# macOS
+.DS_Store
