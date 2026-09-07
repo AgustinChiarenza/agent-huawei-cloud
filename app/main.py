@@ -24,6 +24,7 @@ from . import (
     mcp_client,
     metrics,
     obs_client,
+    obs_prometheus,
     observability_service,
     seed,
     terraform_executor,
@@ -35,6 +36,7 @@ from .auth import create_access_token, current_user, hash_password, verify_passw
 from .database import Base, SessionLocal, engine, get_db
 from .deps import require_cloud_creds  # noqa: F401 — se usa como Depends en las rutas
 from .deps import run_sync as _run_sync
+from .grafana_proxy import router as grafana_router
 from .models import Agent, Conversation, User
 from .obs_client import ObsError
 from .routes import insights as insights_routes
@@ -304,6 +306,10 @@ app.include_router(obs_routes.router)
 app.include_router(insights_routes.router)
 app.include_router(terraform_routes.router)
 
+# Reverse proxy de Grafana (/grafana/* → container interno). Mismo origen HTTPS
+# para que el frontend pueda embeberlo en un iframe sin mixed-content.
+app.include_router(grafana_router)
+
 
 # --- Endpoints ---
 
@@ -354,6 +360,34 @@ def prometheus_metrics():
     """Endpoint de métricas Prometheus (formato texto plano)."""
     from fastapi.responses import Response
     return Response(content=metrics.render_metrics(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+@app.get("/api/obs/prometheus")
+def obs_prometheus_export():
+    """Exporter CES→Prometheus: métricas de recursos Huawei en formato exposition.
+
+    Scrape target para Prometheus (sin JWT — está en PUBLIC_API_PATHS). Como no
+    hay usuario en el contexto, carga la cred activa del operador (la más reciente
+    de cualquier usuario, o HWC_EXPORTER_USER_ID si está seteado). Cacheado 30s.
+    """
+    from fastapi.responses import Response
+    # Si no hay creds del request (scrape sin JWT), usar la cred del operador.
+    if credentials.get_request_creds() is None:
+        try:
+            with SessionLocal() as db:
+                op_creds = credential_store.load_operator_creds(db)
+            if op_creds is not None:
+                credentials.set_request_creds(op_creds)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("exporter: no se pudo cargar cred operador: %s", e)
+    text, _ = obs_prometheus.export()
+    return Response(content=text, media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+@app.get("/api/obs/prometheus/status")
+def obs_prometheus_status(user: User = Depends(current_user)):
+    """Metadata del exporter para el frontend (JWT requerido)."""
+    return obs_prometheus.status()
 
 
 # --- Auth (login AK/SK Huawei Cloud, por usuario) ---

@@ -182,6 +182,34 @@ def load_credential_by_id(db: Session, user_id: int, credential_id: int) -> Cred
         return None
 
 
+def load_operator_creds(db: Session) -> Credentials | None:
+    """Cred activa más reciente de cualquier usuario (modo operador).
+
+    Usada por el exporter CES→Prometheus (`/api/obs/prometheus`), que Prometheus
+    scrapea sin JWT: no hay usuario en el contexto, así que se usa la cred activa
+    del operador. En multi-tenant estricto, setear HWC_EXPORTER_USER_ID para fijar
+    un usuario. Devuelve None si no hay creds cargadas.
+    """
+    import os  # noqa: PLC0415
+
+    uid_env = os.getenv("HWC_EXPORTER_USER_ID", "").strip()
+    base = db.query(HuaweiCredential)
+    if uid_env.isdigit():
+        base = base.filter(HuaweiCredential.user_id == int(uid_env))
+    # Preferir activa; si ninguna, caer a la más reciente (mismo criterio que
+    # load_credentials: no todas las cuentas tienen is_active=True seteado).
+    row = base.filter(HuaweiCredential.is_active == True).order_by(HuaweiCredential.updated_at.desc()).first()  # noqa: E712
+    if row is None:
+        row = base.order_by(HuaweiCredential.updated_at.desc()).first()
+    if row is None:
+        return None
+    try:
+        return _to_credentials(row)
+    except InvalidToken as e:
+        logger.error("No se pudo desencriptar cred operador (id=%d): %s", row.id, e)
+        return None
+
+
 def set_active_credential(db: Session, user_id: int, credential_id: int) -> bool:
     """Marca `credential_id` como la cred activa del usuario (desactiva las demás)."""
     row = (

@@ -41,6 +41,7 @@ PUBLIC_API_PATHS = {
     "/api/users/login",
     "/api/users/register",
     "/api/metrics",  # Prometheus suele ir detrás de proxy/ingress con su propio auth
+    "/api/obs/prometheus",  # exporter CES→Prom (scrape target, sin JWT)
 }
 
 

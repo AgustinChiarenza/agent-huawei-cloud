@@ -1,0 +1,64 @@
+{
+  "title": "Huawei Cloud · Overview",
+  "uid": "huawei-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "tags": ["huawei", "overview"],
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Exporter up",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "huawei_exporter_up", "refId": "A" }],
+      "fieldConfig": { "defaults": { "mappings": [{ "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }] } }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Recursos exportados",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(huawei_resources_count)", "refId": "A" }]
+    },
+    {
+      "id": 3, "type": "table", "title": "Recursos por tipo",
+      "gridPos": { "x": 8, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "huawei_resources_count", "refId": "A", "format": "table" }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "ECS CPU %",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "avg by (instance_id) (huawei_ecs_cpu_util_percent)", "refId": "A", "legendFormat": "{{name}}" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "ECS Memoria %",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "avg by (instance_id) (huawei_ecs_mem_usedPercent_percent)", "refId": "A", "legendFormat": "{{name}}" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "RDS CPU %",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "avg by (instance_id) (huawei_rds_cpu_util_percent)", "refId": "A", "legendFormat": "{{name}}" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "RDS conexiones",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "avg by (instance_id) (huawei_rds_rds_connection_count)", "refId": "A", "legendFormat": "{{name}}" }]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "ELB HTTP 5xx",
+      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum by (instance_id) (rate(huawei_elb_l7_http_5xx[5m]))", "refId": "A", "legendFormat": "{{name}}" }]
+    }
+  ]
+}

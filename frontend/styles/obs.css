@@ -345,3 +345,26 @@
 .drift-recommend.apply_or_import, .drift-recommend.apply_or_remove { background: rgba(245,158,11,.1); border: 1px solid #b45309; }
 .drift-recommend.none { background: rgba(46,125,50,.08); border: 1px solid var(--ok, #2e7d32); }
 .drift-reason { font-size: .75rem; color: var(--text-muted); }
+
+/* --- Observabilidad: Prometheus + Grafana --- */
+.prom-view { flex-direction: column; gap: var(--space-4); padding: var(--space-4); overflow: auto; }
+.prom-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: var(--space-3); }
+@media (max-width: 900px) { .prom-grid { grid-template-columns: 1fr; } }
+.prom-status-panel .prom-stat-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+.prom-stat-up { font-weight: 700; font-size: .8rem; padding: .15rem .5rem; border-radius: 6px; }
+.prom-stat-ok { background: rgba(46,125,50,.15); color: var(--ok, #2e7d32); }
+.prom-stat-bad { background: rgba(229,57,53,.15); color: #e53935; }
+.prom-stat-label { color: var(--text-secondary); font-size: .85rem; }
+.prom-stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.prom-stat-grid > div { display: flex; flex-direction: column; gap: .15rem; background: var(--surface-1, var(--surface-2)); padding: .5rem; border-radius: 8px; border: 1px solid var(--border-2); }
+.prom-k { font-size: .7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; }
+.prom-v { font-size: .95rem; font-weight: 600; color: var(--text-strong); }
+.prom-err { margin-top: .5rem; font-size: .75rem; color: #e53935; background: rgba(229,57,53,.08); padding: .4rem .5rem; border-radius: 6px; }
+.prom-config .prom-cfg-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .35rem 0; border-bottom: 1px solid var(--border-2); font-size: .82rem; }
+.prom-config .prom-cfg-row:last-child { border-bottom: none; }
+.prom-config code { font-family: var(--font-mono, monospace); font-size: .75rem; background: var(--surface-1, var(--surface-2)); padding: .15rem .4rem; border-radius: 4px; }
+.prom-grafana-panel { padding: 0; overflow: hidden; }
+.prom-grafana-panel h2 { margin: var(--space-3) var(--space-3) 0; }
+.prom-grafana-wrap { height: 540px; width: 100%; }
+.prom-grafana-iframe { width: 100%; height: 100%; border: 0; display: block; }
+.prom-raw { font-family: var(--font-mono, monospace); font-size: .72rem; background: var(--surface-1, var(--surface-2)); padding: .75rem; border-radius: 8px; max-height: 280px; overflow: auto; white-space: pre-wrap; color: var(--text-secondary); }

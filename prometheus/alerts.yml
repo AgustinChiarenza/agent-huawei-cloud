@@ -1,0 +1,39 @@
+groups:
+  - name: huawei_resources
+    rules:
+      - alert: HuaweiEcsCpuHigh
+        expr: avg by (instance_id) (huawei_ecs_cpu_util_percent) > 80
+        for: 5m
+        labels:
+          severity: warning
+          service: ecs
+        annotations:
+          summary: "ECS {{ $labels.instance_id }} CPU > 80% por 5m"
+          description: "CPU sostenida alta en {{ $labels.name }} ({{ $labels.region }})."
+
+      - alert: HuaweiEcsMemHigh
+        expr: avg by (instance_id) (huawei_ecs_mem_usedPercent_percent) > 90
+        for: 5m
+        labels:
+          severity: warning
+          service: ecs
+        annotations:
+          summary: "ECS {{ $labels.instance_id }} memoria > 90% por 5m"
+
+      - alert: HuaweiRdsCpuHigh
+        expr: avg by (instance_id) (huawei_rds_cpu_util_percent) > 80
+        for: 5m
+        labels:
+          severity: warning
+          service: rds
+        annotations:
+          summary: "RDS {{ $labels.instance_id }} CPU > 80% por 5m"
+
+      - alert: HuaweiExporterDown
+        expr: huawei_exporter_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Exporter de Huawei Cloud caído o sin creds"
+          description: "El exporter /api/obs/prometheus reporta up=0 (creds faltantes o error de CES)."

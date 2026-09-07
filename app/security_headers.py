@@ -37,7 +37,7 @@ def _csp_header(nonce: str) -> tuple[str, str]:
         "img-src 'self' data: https:; "
         "font-src 'self' data:; "
         "connect-src 'self'; "
-        "frame-src 'none'; "
+        "frame-src 'self'; "
         "object-src 'none'; "
         "base-uri 'self'; "
         "form-action 'self'"
