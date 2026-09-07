@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from . import (
     insights_service,  # para resolver _ip_baseline vía facade en runtime (tests monkeypatchean)
@@ -43,54 +44,56 @@ logger = logging.getLogger(__name__)
 # --- Snapshot ---------------------------------------------------------------
 def gather_snapshot() -> dict:
     """Junta overview + billing + inventario. Defensivo: si una fuente falla
-    (creds, BSS caído), devuelve parcial. Sync — correr en thread."""
+    (creds, BSS caído), devuelve parcial. Sync — correr en thread.
+
+    Las fuentes independientes corren en paralelo (ThreadPoolExecutor): antes
+    eran 7+ llamadas secuenciales al SDK y cada una es un round-trip. Las que
+    fallan se marcan parcial pero no tiran todo el snapshot.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import credentials
+
     snap: dict = {"fetched_at": int(time.time() * 1000), "partial": False}
-    try:
-        snap["overview"] = observability_service.overview(15)
-    except Exception as e:  # noqa: BLE001
-        snap["overview"] = None
+
+    def _safe(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("insights: %s falló: %s", getattr(fn, "__name__", "fn"), e)
+            return None
+
+    # (clave, callable) — cada una independiente. bind_creds re-publica las creds
+    # del request en cada worker (ThreadPoolExecutor no propaga ContextVars).
+    jobs = {
+        "overview": lambda: observability_service.overview(15),
+        "billing": lambda: observability_service.billing_overview(),
+        "resources": lambda: observability_service.list_resources(),
+        "security_groups": lambda: observability_service.list_security_groups(),
+        "elb_signals": lambda: observability_service.elb_traffic_signals(15),
+        "cts": lambda: observability_service.cts_recent_events(60),
+        "cost_history": lambda: _cost_history_cached(),
+        "health": lambda: observability_service.health_signals(15),
+    }
+    bound = {k: credentials.bind_creds(v) for k, v in jobs.items()}
+    results: dict[str, Any] = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(bound))) as ex:
+        futs = {ex.submit(_safe, bound[k]): k for k in bound}
+        for fut in futs:
+            results[futs[fut]] = fut.result()
+
+    snap["overview"] = results.get("overview")
+    snap["billing"] = results.get("billing")
+    snap["resources"] = results.get("resources") or []
+    snap["security_groups"] = results.get("security_groups") or []
+    snap["elb_signals"] = results.get("elb_signals") or []
+    snap["cts"] = results.get("cts")
+    snap["cost_history"] = results.get("cost_history")
+    snap["health"] = results.get("health") or []
+
+    # overview/billing/resources son las críticas: si alguna falló, parcial.
+    if snap["overview"] is None or snap["billing"] is None or not snap["resources"]:
         snap["partial"] = True
-        logger.warning("insights: overview falló: %s", e)
-    try:
-        # Costo de TODOS los recursos (BSS por servicio), no solo ECS.
-        # Mantiene el detail ECS (top_n, by_mode) para idle detection.
-        snap["billing"] = observability_service.billing_overview()
-    except Exception as e:  # noqa: BLE001
-        snap["billing"] = None
-        snap["partial"] = True
-        logger.warning("insights: billing overview falló: %s", e)
-    try:
-        snap["resources"] = observability_service.list_resources()
-    except Exception as e:  # noqa: BLE001
-        snap["resources"] = []
-        snap["partial"] = True
-        logger.warning("insights: list_resources falló: %s", e)
-    # Fuentes de seguridad / costo (defensivas: no rompen el snapshot).
-    try:
-        snap["security_groups"] = observability_service.list_security_groups()
-    except Exception as e:  # noqa: BLE001
-        snap["security_groups"] = []
-        logger.debug("insights: SG falló: %s", e)
-    try:
-        snap["elb_signals"] = observability_service.elb_traffic_signals(15)
-    except Exception as e:  # noqa: BLE001
-        snap["elb_signals"] = []
-        logger.debug("insights: ELB signals falló: %s", e)
-    try:
-        snap["cts"] = observability_service.cts_recent_events(60)
-    except Exception as e:  # noqa: BLE001
-        snap["cts"] = None
-        logger.debug("insights: CTS falló: %s", e)
-    try:
-        snap["cost_history"] = _cost_history_cached()
-    except Exception as e:  # noqa: BLE001
-        snap["cost_history"] = None
-        logger.debug("insights: cost history falló: %s", e)
-    try:
-        snap["health"] = observability_service.health_signals(15)
-    except Exception as e:  # noqa: BLE001
-        snap["health"] = []
-        logger.debug("insights: health signals falló: %s", e)
     return snap
 
 

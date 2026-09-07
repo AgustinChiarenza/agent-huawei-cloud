@@ -426,21 +426,56 @@ _LISTERS = {
 }
 
 
+# Cache corto de list_resources: gather_snapshot la llama 2× (overview + snap).
+# TTL chico para que no quede stale entre navegaciones pero quite el dup por request.
+_list_resources_cache: dict = {"key": None, "ts": 0.0, "data": None}
+_LIST_RESOURCES_TTL = 20.0
+
+
 def list_resources(types: list[str] | None = None) -> list[dict]:
-    """Inventario normalizado de recursos. `types` filtra; None = todos."""
+    """Inventario normalizado de recursos. `types` filtra; None = todos.
+
+    Los 8 listers (ecs/rds/elb/vpc/cce/evs/dcs/nat) corren en paralelo con
+    ThreadPoolExecutor — antes eran secuenciales y cada uno es un round-trip al
+    SDK. Cacheado 20s por (cuenta, región, tipos) para no refetchar cuando
+    gather_snapshot lo llama dos veces en el mismo snapshot.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import credentials
+
     creds = require_creds()
     wanted = types or list(_LISTERS)
+    wanted = [t for t in wanted if t in _LISTERS]
+    cache_key = (creds.region, tuple(sorted(wanted)))
+    now = time.time()
+    if types is None and _list_resources_cache["key"] == cache_key \
+            and _list_resources_cache["data"] is not None \
+            and now - _list_resources_cache["ts"] < _LIST_RESOURCES_TTL:
+        return _list_resources_cache["data"]
+
+    # Cada lister en su thread, con las creds del request re-publicadas
+    # (ThreadPoolExecutor no propaga ContextVars).
+    bound = {t: credentials.bind_creds(_LISTERS[t]) for t in wanted}
     out: list[dict] = []
-    for t in wanted:
-        if t not in _LISTERS:
-            continue
-        try:
-            items = _LISTERS[t]()
-        except ObsError:
-            raise
-        for r in items:
-            r["region"] = creds.region
-        out.extend(items)
+    with ThreadPoolExecutor(max_workers=min(8, len(wanted) or 1)) as ex:
+        futs = {ex.submit(bound[t]): t for t in wanted}
+        for fut in futs:
+            t = futs[fut]
+            try:
+                items = fut.result()
+            except ObsError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                # Un lister que falla no tira todo el snapshot: lo salteamos.
+                logger.warning("list_resources: lister %s falló: %s", t, e)
+                continue
+            for r in items:
+                r["region"] = creds.region
+            out.extend(items)
+
+    if types is None:
+        _list_resources_cache.update(key=cache_key, ts=now, data=out)
     return out
 
 
@@ -667,6 +702,10 @@ def resource_metrics(
 
 def overview(window_min: int = DEFAULT_WINDOW_MIN) -> dict:
     """Snapshot de la cuenta para el dashboard: counts + estado + top métricas."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import credentials
+
     creds = require_creds()
     resources = list_resources()
     by_type: dict[str, int] = {}
@@ -677,15 +716,22 @@ def overview(window_min: int = DEFAULT_WINDOW_MIN) -> dict:
         by_status[st] = by_status.get(st, 0) + 1
 
     # Métricas agregadas de los primeros ECS (CPU avg de los últimos N min).
+    # En paralelo: antes 5 llamadas secuenciales a CloudEye.
     ecs = [r for r in resources if r["type"] == "ecs"][:5]
     top_cpu = []
-    for s in ecs:
+
+    def _cpu(s):
         try:
             m = get_metric("SYS.ECS", "cpu_util", "instance_id", s["id"], window_min=window_min)
+            return {"id": s["id"], "name": s["name"], "cpu_avg": _series_avg(m["points"])}
         except Exception:  # noqa: BLE001
-            continue
-        avg = _series_avg(m["points"])
-        top_cpu.append({"id": s["id"], "name": s["name"], "cpu_avg": avg})
+            return None
+
+    if ecs:
+        with ThreadPoolExecutor(max_workers=min(5, len(ecs))) as ex:
+            for r in ex.map(credentials.bind_creds(_cpu), ecs):
+                if r is not None:
+                    top_cpu.append(r)
 
     return {
         "region": creds.region,
