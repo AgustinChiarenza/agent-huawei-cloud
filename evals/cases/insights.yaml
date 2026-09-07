@@ -1,0 +1,43 @@
+# El daily report tiene que sobrevivir a los snapshots que sí traen hallazgos.
+#
+# Estas ramas sólo se ejecutan cuando HAY algo que reportar — que es justo
+# cuando un error se vuelve visible para el usuario. Un NameError acá se comía
+# el reporte entero exactamente el día que había algo de seguridad para contar.
+
+- id: insights.narrativa.ips_nuevas_cts
+  kind: narrativa
+  snapshot:
+    security: { rare_ip_count: 3, sg_open_count: 0, elb_5xx_count: 0 }
+    idle: []
+    spikes: []
+    no_metrics: []
+    health: {}
+  expect:
+    contiene: ["IPs de origen nuevas"]
+
+- id: insights.narrativa.sg_abiertos
+  kind: narrativa
+  snapshot:
+    security: { rare_ip_count: 0, sg_open_count: 2, elb_5xx_count: 1 }
+    idle: []
+    spikes: []
+    no_metrics: []
+    health: { disk_full_count: 1 }
+  expect:
+    contiene: ["security groups"]
+
+- id: insights.narrativa.snapshot_vacio
+  kind: narrativa
+  snapshot: {}
+  expect: {}
+
+- id: insights.narrativa.todo_junto
+  kind: narrativa
+  snapshot:
+    security: { rare_ip_count: 5, sg_open_count: 3, elb_5xx_count: 2, incident_count: 4 }
+    idle: [{ name: "ecs-idle-1" }]
+    spikes: [{ name: "ecs-hot-1" }]
+    no_metrics: [{ name: "ecs-dark-1" }]
+    health: { disk_full_count: 2 }
+  expect:
+    contiene: ["IPs de origen nuevas", "security groups"]

@@ -338,6 +338,28 @@ def _pick_bss_tool(query: str) -> tuple[str, dict]:
     return "bss_total_cost", ({"cycle": cycle} if cycle else {})
 
 
+# --- Seam de decisión -------------------------------------------------------
+
+def decide_tool(query: str) -> tuple[str | None, dict]:
+    """Qué tool de hwc-ops corresponde a `query`, y con qué args.
+
+    Punto único de decisión, separado de la ejecución a propósito: hoy decide
+    por regex, y cuando el modelo pase a elegir las tools (function calling) se
+    reemplaza el cuerpo sin tocar a los llamadores ni a los evals, que apuntan
+    acá. `(None, {})` = no va al MCP (generación de infra, charla suelta).
+    """
+    if not query:
+        return None, {}
+    if _is_cost_query(query):
+        tool, args = _pick_bss_tool(query)
+        return tool, args
+    if _is_live_ops_query(query):
+        pick = _pick_hwc_tool(query)
+        if pick:
+            return pick[0], pick[1]
+    return None, {}
+
+
 # ---------------------------------------------------------------------------
 # Allowlist DURO de tools read-only del MCP hwc-ops que el agente puede invocar.
 # Defense-in-depth: los tools de escritura (create/delete/update/batch_start/
@@ -406,26 +428,13 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
     if tool_name == "execute":
         user_message = arguments.get("query", "")
 
-        # 0) Cost / billing query → hwc-ops BSS tools (bss_*)
-        if _is_cost_query(user_message) and MCP_HUAWEI_URL:
+        # 0-1) Ops live y costos → hwc-ops MCP. La decisión vive en decide_tool.
+        hwc_tool, hwc_args = decide_tool(user_message)
+        if hwc_tool and MCP_HUAWEI_URL:
             if not _hwc_ops_allowed():
                 return dict(_HWC_OPS_SKIP)
-            bss_tool, bss_args = _pick_bss_tool(user_message)
-            if bss_tool:
-                logger.info("MCP route → bss: tool=%s args=%s", bss_tool, bss_args)
-                return await call_tool(MCP_HUAWEI_URL, bss_tool, bss_args)
-            return {"status": "skipped", "result": "Sin tool BSS relevante para el query"}
-
-        # 1) Live Huawei Cloud ops (read-only) → hwc-ops MCP
-        if _is_live_ops_query(user_message) and MCP_HUAWEI_URL:
-            if not _hwc_ops_allowed():
-                return dict(_HWC_OPS_SKIP)
-            pick = _pick_hwc_tool(user_message)
-            if pick:
-                hwc_tool, hwc_args = pick
-                logger.info("MCP route → hwc-ops: tool=%s args=%s", hwc_tool, hwc_args)
-                return await call_tool(MCP_HUAWEI_URL, hwc_tool, hwc_args)
-            return {"status": "skipped", "result": "Sin tool hwc-ops relevante para el query"}
+            logger.info("MCP route → hwc-ops: tool=%s args=%s", hwc_tool, hwc_args)
+            return await call_tool(MCP_HUAWEI_URL, hwc_tool, hwc_args)
 
         # 2) Terraform registry lookup → terraform MCP
         if not url:

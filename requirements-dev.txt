@@ -8,3 +8,5 @@ pytest==9.1.1
 # configurado en pytest.ini.
 pytest-asyncio==1.4.0
 ruff==0.16.6
+# Casos de eval declarativos (evals/cases/*.yaml)
+pyyaml==6.0.3

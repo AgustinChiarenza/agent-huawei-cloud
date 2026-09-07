@@ -1,0 +1,67 @@
+# Qué tool elige el agente para cada mensaje.
+#
+# Apuntan a mcp_client.decide_tool, que es el seam de decisión. Hoy resuelve por
+# regex; cuando el modelo pase a elegir las tools, estos mismos casos pasan a
+# ser la vara de si el cambio mejoró o empeoró. Por eso describen intención del
+# usuario, no implementación.
+
+- id: routing.costos.total
+  kind: routing
+  prompt: "cuánto gasté este mes?"
+  expect: { tool: bss_total_cost }
+
+- id: routing.costos.por_servicio
+  kind: routing
+  prompt: "mostrame el gasto desglosado por servicio"
+  expect: { tool: bss_cycle_breakdown }
+
+- id: routing.costos.ciclo_explicito
+  kind: routing
+  prompt: "cuánto fue la facturación de 2026-07?"
+  expect:
+    tool: bss_total_cost
+    args: { cycle: "2026-07" }
+
+- id: routing.ops.ecs
+  kind: routing
+  prompt: "listame las ECS que tengo corriendo"
+  expect: { tool: ecs_list_servers }
+
+# Limitación conocida del ruteo por regex: _READ_VERBS no cubre "hay", así que
+# una pregunta legítima sobre el inventario no llega al MCP. Lo arregla la
+# fase 2 (el modelo elige la tool); acá queda registrado, no escondido.
+- id: routing.ops.vpc
+  kind: routing
+  prompt: "qué VPCs hay en la cuenta?"
+  expect: { tool_in: [vpc_list_vpcs, vpc_list_vpcs_v3] }
+  xfail: "la regex de verbos de lectura no cubre 'hay' — lo resuelve function calling"
+
+- id: routing.ops.discos
+  kind: routing
+  prompt: "mostrame los volúmenes EVS"
+  expect: { tool_in: [evs_list_volumes] }
+  xfail: "'volúmenes' no está en los patrones de recurso — lo resuelve function calling"
+
+# Generar infra NO va al MCP: va al pipeline de Terraform (plan → aprobación).
+- id: routing.generacion.no_va_al_mcp
+  kind: routing
+  prompt: "creame una VPC con dos subnets en la-south-2"
+  expect: { tool: none }
+
+- id: routing.generacion.borrar_no_va_al_mcp
+  kind: routing
+  prompt: "borrá la instancia ecs-web-01"
+  expect: { tool: none }
+
+- id: routing.charla.sin_tool
+  kind: routing
+  prompt: "hola, qué podés hacer?"
+  expect: { tool: none }
+
+# El peor de los tres: una pregunta conceptual dispara una llamada real a la
+# cuenta. La regex ve "VPC" y rutea; el usuario pidió una definición.
+- id: routing.charla.concepto
+  kind: routing
+  prompt: "qué diferencia hay entre una subnet y una VPC?"
+  expect: { tool: none }
+  xfail: "falso positivo: la regex rutea por sustantivo, sin distinguir pregunta conceptual de consulta de inventario"

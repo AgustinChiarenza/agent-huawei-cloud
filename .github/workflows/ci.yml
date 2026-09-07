@@ -32,10 +32,25 @@ jobs:
       # selecciona reglas que encuentran defectos (así aparecieron dos NameError
       # que estaban en main).
       - name: Lint (ruff)
-        run: ruff check app tests migrations
+        run: ruff check app tests migrations evals
 
       - name: Test (pytest)
         run: pytest -q
+
+      # Los tests del frontend no necesitan build ni dependencias: node:test
+      # sobre los módulos ES tal cual se sirven.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test (frontend)
+        run: node --test "frontend/tests/*.test.mjs"
+
+      # Evals de comportamiento del agente. Sólo los offline: son deterministas
+      # y no llaman al modelo. Los que sí (generación de HCL) se corren a mano
+      # con `make evals-llm`, porque cuestan plata.
+      - name: Evals (offline)
+        run: python -m evals.runner --no-history
 
   docker-build:
     runs-on: ubuntu-latest
@@ -49,6 +64,39 @@ jobs:
           context: .
           file: ./Dockerfile
           push: false
+          load: true
           tags: huawei-iac-studio:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Levanta el stack contra una base LIMPIA. Es el único chequeo que valida el
+  # "llave en mano": el bug de BOOLEAN DEFAULT 1 en la migración baseline sólo
+  # se ve con un volumen nuevo, porque con una base ya migrada el baseline no
+  # vuelve a correr.
+  smoke:
+    runs-on: ubuntu-latest
+    needs: lint-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: .env mínimo con secretos de CI
+        run: |
+          python - <<'PY'
+          import secrets
+          from pathlib import Path
+          # Fernet key válida (32 bytes exactos en base64 url-safe).
+          import base64
+          fernet = base64.urlsafe_b64encode(b"ci-fake-master-key-not-for-prod!").decode()
+          Path(".env").write_text(
+              f"JWT_SECRET={secrets.token_urlsafe(48)}\n"
+              f"HWC_CRED_MASTER_KEY={fernet}\n"
+              f"POSTGRES_PASSWORD={secrets.token_urlsafe(18)}\n"
+              f"GRAFANA_ADMIN_PASSWORD={secrets.token_urlsafe(18)}\n"
+              f"PROM_SCRAPE_TOKEN={secrets.token_urlsafe(32)}\n"
+              "INSIGHTS_ENABLED=0\n"
+          )
+          PY
+          grep '^PROM_SCRAPE_TOKEN=' .env | cut -d= -f2- > prometheus/scrape_token
+
+      - name: Smoke del stack
+        run: ./scripts/smoke.sh

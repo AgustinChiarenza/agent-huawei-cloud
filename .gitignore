@@ -25,3 +25,6 @@ prometheus/scrape_token
 
 # macOS
 .DS_Store
+
+# Historia de corridas de evals (local, por máquina)
+evals/history/*.json

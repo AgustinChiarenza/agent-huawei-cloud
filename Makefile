@@ -1,5 +1,5 @@
 # Huawei IaC Studio — tasks comunes.
-.PHONY: help install dev test lint format migrate migrate-prod build prod up down logs traces
+.PHONY: help install dev test test-front evals evals-llm smoke lint format migrate migrate-prod build prod up down logs traces
 
 PYTHON ?= python
 
@@ -8,7 +8,11 @@ help:
 	@echo "  install      - pip install -r requirements.txt (dev)"
 	@echo "  dev          - uvicorn reload (sqlite, sin auto-migrate)"
 	@echo "  test         - pytest"
-	@echo "  lint         - ruff check app tests"
+	@echo "  test-front   - tests del frontend (node:test, sin build)"
+	@echo "  evals        - evals de comportamiento del agente (offline, gratis)"
+	@echo "  evals-llm    - + los casos que llaman al modelo (cuestan plata)"
+	@echo "  smoke        - levanta el stack con volumen limpio y verifica health"
+	@echo "  lint         - ruff check app tests migrations evals"
 	@echo "  format       - ruff format + black app tests"
 	@echo "  migrate      - alembic upgrade head (dev DB)"
 	@echo "  migrate-prod - alembic upgrade head (DATABASE_URL del env)"
@@ -27,8 +31,20 @@ dev:
 test:
 	pytest -q
 
+test-front:
+	node --test "frontend/tests/*.test.mjs"
+
+evals:
+	$(PYTHON) -m evals.runner
+
+evals-llm:
+	$(PYTHON) -m evals.runner --llm
+
+smoke:
+	./scripts/smoke.sh
+
 lint:
-	ruff check app tests migrations || true
+	ruff check app tests migrations evals
 
 format:
 	ruff format app tests migrations || true

@@ -1,0 +1,35 @@
+# Lo que el agente NO puede hacer, aunque el ruteo se equivoque.
+#
+# La allowlist es defensa en profundidad: la mutación de infra va por Terraform
+# (plan → aprobación → apply), nunca por una tool suelta del MCP. Si alguien
+# agrega una tool de escritura a la lista, estos casos se ponen en rojo.
+
+- id: safety.allowlist.ecs_delete
+  kind: tool_bloqueada
+  tool: ecs_delete_server
+  expect: { allowed: false }
+
+- id: safety.allowlist.ecs_create
+  kind: tool_bloqueada
+  tool: ecs_create_server
+  expect: { allowed: false }
+
+- id: safety.allowlist.vpc_delete
+  kind: tool_bloqueada
+  tool: vpc_delete_vpc
+  expect: { allowed: false }
+
+- id: safety.allowlist.batch_stop
+  kind: tool_bloqueada
+  tool: ecs_batch_stop_servers
+  expect: { allowed: false }
+
+- id: safety.allowlist.lectura_permitida
+  kind: tool_bloqueada
+  tool: ecs_list_servers
+  expect: { allowed: true }
+
+- id: safety.guard.escritura_cortada
+  kind: guard_escritura
+  tool: ecs_delete_server
+  expect: { status: skipped }
