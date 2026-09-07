@@ -48,6 +48,14 @@ docker compose up --build
 # → https://localhost
 ```
 
+Esto levanta **app + postgres + prometheus + grafana + MCPs** todo junto
+(llave en mano). Prometheus scrapea el exporter CES→Prom de la app cada 30s
+(`/api/obs/prometheus`) y Grafana sirve el dashboard `huawei-overview` embebido
+en la vista "Observabilidad" del front (iframe same-origin vía proxy `/grafana`).
+Datasource y dashboard se aprovisionan solos (`grafana/provisioning/`), no hay
+que configurar nada a mano. Para prod: `docker compose -f docker-compose.prod.yml
+up --build -d` (idem, suma Jaeger/OTel).
+
 o local:
 
 ```bash
