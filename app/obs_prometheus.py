@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import credentials
-from .observability_service import get_metric, list_resources, metric_specs
+from .observability_service import list_resources, resource_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +33,8 @@ logger = logging.getLogger(__name__)
 # cada scrape sirve desde cache salvo el primero, que dispara el fan-out CES.
 _CACHE_TTL = 30.0
 
-# Métricas a exportar por tipo (subset de los specs curados). Se eligen las que
-# sirven para alertar/dashear: CPU, mem, disco/conexiones. No se hace discovery
-# dinámico (lento y variable entre cuentas) — se usan los nombres conocidos.
-_EXPORT_METRICS: dict[str, tuple[str, ...]] = {
-    "ecs": ("cpu_util", "mem_usedPercent", "disk_util_inband"),
-    "rds": ("cpu_util", "mem_util", "rds_connection_count"),
-    "elb": ("l7_http_5xx", "m1_concurrent_connection"),
-    "cce": ("cpu_usage_rate", "mem_usage_rate"),
-}
+# Tipos de recurso que tienen métricas CES exportables.
+_EXPORTABLE_TYPES = ("ecs", "rds", "elb", "cce")
 
 # Sufijo de métrica Prometheus según la unidad de CES.
 _UNIT_SUFFIX: dict[str, str] = {
@@ -52,6 +45,54 @@ _UNIT_SUFFIX: dict[str, str] = {
     "ops/s": "_ops_per_sec",
     "count": "",
     "count/s": "_per_sec",
+    "request/s": "_requests_per_sec",
+}
+
+# Normalización a nombres canónicos: los nombres de métrica CES varían entre
+# cuentas/región (p. ej. red entrante puede ser net_bitRate_in,
+# network_incoming_bytes_aggregate_rate o network_vm_bandwidth_in). Mapeamos por
+# patrón a un nombre estable para que el dashboard de Grafana no dependa del
+# nombre exacto. (regex, nombre_canónico). Primer match gana. Se evalúa sobre el
+# metric_name en minúsculas.
+_CANONICAL: dict[str, tuple[tuple[str, str], ...]] = {
+    "ecs": (
+        (r"cpu_util|.*cpu.*util", "huawei_ecs_cpu_percent"),
+        (r"mem_used|.*mem.*percent|.*mem.*used", "huawei_ecs_mem_percent"),
+        (r"disk_util.*", "huawei_ecs_disk_util_percent"),
+        (r"disk_read_bytes.*", "huawei_ecs_disk_read_bytes_per_sec"),
+        (r"disk_write_bytes.*", "huawei_ecs_disk_write_bytes_per_sec"),
+        (r"disk_read_requests.*", "huawei_ecs_disk_read_iops"),
+        (r"disk_write_requests.*", "huawei_ecs_disk_write_iops"),
+        (r"network_incoming|net_bitrate_in|network_vm_bandwidth_in", "huawei_ecs_net_in_bytes_per_sec"),
+        (r"network_outgoing|net_bitrate_out|network_vm_bandwidth_out", "huawei_ecs_net_out_bytes_per_sec"),
+        (r"network_vm_pps_in|net_packetrate_in", "huawei_ecs_pps_in"),
+        (r"network_vm_pps_out|net_packetrate_out", "huawei_ecs_pps_out"),
+        (r"network_vm_connections", "huawei_ecs_net_connections"),
+        (r"network_vm_newconnections", "huawei_ecs_net_new_connections"),
+    ),
+    "rds": (
+        (r"cpu_util|.*cpu.*", "huawei_rds_cpu_percent"),
+        (r"mem_util|.*mem.*", "huawei_rds_mem_percent"),
+        (r"disk_util|.*disk.*", "huawei_rds_disk_util_percent"),
+        (r"rds_connection_count|.*connection.*", "huawei_rds_connections"),
+        (r"rds_iops|.*iops.*", "huawei_rds_iops"),
+        (r"rds_inband_traffic_in|.*traffic.*in|.*in.*traffic", "huawei_rds_traffic_in_bytes_per_sec"),
+        (r"rds_inband_traffic_out|.*traffic.*out|.*out.*traffic", "huawei_rds_traffic_out_bytes_per_sec"),
+    ),
+    "elb": (
+        (r"l7_http_2xx", "huawei_elb_http_2xx"),
+        (r"l7_http_3xx", "huawei_elb_http_3xx"),
+        (r"l7_http_4xx", "huawei_elb_http_4xx"),
+        (r"l7_http_5xx", "huawei_elb_http_5xx"),
+        (r"m1_cps|.*cps.*", "huawei_elb_cps"),
+        (r"m1_concurrent_connection|.*concurrent.*", "huawei_elb_connections"),
+        (r"m1_net_in|.*net.*in", "huawei_elb_net_in_bits_per_sec"),
+        (r"m1_net_out|.*net.*out", "huawei_elb_net_out_bits_per_sec"),
+    ),
+    "cce": (
+        (r"cpu_usage.*|.*cpu.*", "huawei_cce_cpu_percent"),
+        (r"mem_usage.*|.*mem.*", "huawei_cce_mem_percent"),
+    ),
 }
 
 # Cache: (rendered_text, meta). Meta para el endpoint /status.
@@ -59,7 +100,15 @@ _cache: dict[str, Any] = {"key": None, "ts": 0.0, "text": "", "meta": {}}
 
 
 def _metric_prom_name(resource_type: str, metric_name: str, unit: str) -> str:
-    """Nombre Prometheus: huawei_<type>_<metric>_<suffix>."""
+    """Nombre Prometheus canónico: mapea el metric_name CES (variable entre
+    cuentas) a un nombre estable via _CANONICAL. Si no matchea, usa
+    huawei_<type>_<metric>_<suffix> con el sufijo de unidad."""
+    import re  # noqa: PLC0415
+
+    name_lc = (metric_name or "").lower()
+    for pattern, canonical in _CANONICAL.get(resource_type, ()):
+        if re.search(pattern, name_lc):
+            return canonical
     suffix = _UNIT_SUFFIX.get(unit, "")
     return f"huawei_{resource_type}_{metric_name}{suffix}"
 
@@ -85,7 +134,9 @@ def _last_value(points: list[dict]) -> float | None:
 
 
 def _fetch_resource_metrics(resource: dict) -> list[str]:
-    """Fetchea las métricas clave de un recurso y devuelve líneas Prometheus.
+    """Fetchea TODAS las métricas CES del recurso (discovery dinámico) y devuelve
+    líneas Prometheus. Usa resource_metrics (mismo path que la vista Ops) → misma
+    data que CloudEye, con los nombres reales de la cuenta (no hardcodeados).
 
     Corre en un worker thread — las creds del request se re-publican vía bind_creds
     en el caller. Si una métrica falla o no tiene puntos, se saltea (no aborta).
@@ -94,33 +145,26 @@ def _fetch_resource_metrics(resource: dict) -> list[str]:
     rid = resource.get("id", "")
     rname = resource.get("name", "")
     region = resource.get("region", "")
-    wanted = _EXPORT_METRICS.get(rtype)
-    if not wanted:
+    if rtype not in _EXPORTABLE_TYPES:
         return []
 
-    # specs conocidos → namespace + dim_key + unit por metric_name.
-    specs_by_name = {s.metric_name: s for s in metric_specs(rtype)}
+    try:
+        metrics = resource_metrics(rtype, rid, window_min=10, period=300)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("exporter: resource_metrics %s/%s falló: %s", rtype, rid, e)
+        return []
+
     labels = (
         f'instance_id="{_escape_label(rid)}", name="{_escape_label(rname)}", '
         f'type="{_escape_label(rtype)}", region="{_escape_label(region)}"'
     )
     lines: list[str] = []
-    for name in wanted:
-        spec = specs_by_name.get(name)
-        if not spec:
-            continue
-        try:
-            m = get_metric(
-                spec.namespace, name, spec.dim_key, rid,
-                period=300, window_min=5,
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.debug("exporter: metric %s/%s falló: %s", rtype, name, e)
-            continue
+    for m in metrics:
         val = _last_value(m.get("points", []))
         if val is None:
             continue
-        prom_name = _metric_prom_name(rtype, name, spec.unit)
+        unit = m.get("unit", "") or ""
+        prom_name = _metric_prom_name(rtype, m.get("metric_name", ""), unit)
         lines.append(f"{prom_name}{{{labels}}} {val}")
     return lines
 
