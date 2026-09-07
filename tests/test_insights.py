@@ -202,6 +202,33 @@ def test_build_struct_exposes_all_resource_scope():
     assert len(s["cost"]["by_service"]) == 1
 
 
+def test_top_spenders_include_maas_not_only_ecs():
+    """top_spenders se arma desde by_service (todos los servicios): ModelArts/MaaS
+    y RDS tienen que aparecer aunque no sean ECS."""
+    snap = _snap(ecs=[_ecs("i-1", "web-1", "ACTIVE")])
+    snap["billing"].update({
+        "total_month": 500.0, "projected_month": 800.0,
+        "scope": "all_resources", "source": "bss",
+        "by_service": [
+            {"service_type": "hws.service.type.ec2", "label": "ECS", "amount": 100.0,
+             "resources": [{"id": "i-1", "name": "web-1", "amount": 100.0}]},
+            {"service_type": "hws.service.type.modelarts", "label": "ModelArts / MaaS", "amount": 350.0,
+             "resources": [{"id": "ma-1", "name": "notebook-gpu", "amount": 350.0}]},
+            {"service_type": "hws.service.type.rds", "label": "RDS", "amount": 50.0,
+             "resources": [{"id": "rds-1", "name": "db-prod", "amount": 50.0}]},
+        ],
+    })
+    s = ins.build_report_struct(snap)
+    names = [t["name"] for t in s["top_spenders"]]
+    services = [t["service"] for t in s["top_spenders"]]
+    assert "notebook-gpu" in names          # ModelArts aparece
+    assert "ModelArts / MaaS" in services
+    assert "db-prod" in names               # RDS aparece
+    # Ordenado por spend desc: ModelArts (350) primero.
+    assert s["top_spenders"][0]["name"] == "notebook-gpu"
+    assert s["top_spenders"][0]["spend"] == 350.0
+
+
 # --- billing_overview: todos los recursos, no solo ECS ---------------------
 def test_billing_overview_aggregates_all_resources(monkeypatch):
     """billing_overview combina ECS detail con el total BSS de todos los servicios."""

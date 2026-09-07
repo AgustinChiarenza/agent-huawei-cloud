@@ -165,18 +165,44 @@ def build_report_struct(snap: dict) -> dict:
             "status": "over" if projected_month > _budget else "ok",
         }
 
-    rows = bill.get("top_n") or []
-    top_spenders = [
-        {
-            "name": r.get("name") or r.get("id"),
-            "mode": r.get("mode"),
-            "spend": r.get("spend_month"),
-            "projected": r.get("projected_month"),
-            "hours_on": r.get("hours_on_month"),
-            "source": r.get("source"),
-        }
-        for r in sorted(rows, key=lambda x: x.get("spend_month") or 0, reverse=True)[:6]
-    ]
+    # top_spenders: si hay breakdown BSS de todos los servicios, se arma desde
+    # ahí (ECS + RDS + ELB + EVS + NAT + ModelArts/MaaS + …). Sino, fallback al
+    # top_n ECS-only. Antes era solo ECS y ModelArts/MaaS nunca aparecía.
+    by_service = bill.get("by_service") or []
+    if by_service:
+        all_rows: list[dict] = []
+        for svc in by_service:
+            label = svc.get("label") or svc.get("service_type") or "?"
+            for res in svc.get("resources") or []:
+                all_rows.append({
+                    "name": res.get("name") or res.get("id"),
+                    "service": label,
+                    "spend": res.get("amount"),
+                    "region": res.get("region"),
+                })
+        top_spenders = [
+            {
+                "name": r.get("name"),
+                "service": r.get("service"),
+                "spend": r.get("spend"),
+                "source": "bss",
+            }
+            for r in sorted(all_rows, key=lambda x: x.get("spend") or 0, reverse=True)[:6]
+        ]
+    else:
+        rows = bill.get("top_n") or []
+        top_spenders = [
+            {
+                "name": r.get("name") or r.get("id"),
+                "service": "ECS",
+                "mode": r.get("mode"),
+                "spend": r.get("spend_month"),
+                "projected": r.get("projected_month"),
+                "hours_on": r.get("hours_on_month"),
+                "source": r.get("source"),
+            }
+            for r in sorted(rows, key=lambda x: x.get("spend_month") or 0, reverse=True)[:6]
+        ]
 
     idle, spikes, no_metrics = [], [], []
     for r in ecs:

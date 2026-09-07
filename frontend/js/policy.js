@@ -3,6 +3,7 @@
 // =========================================================================
 import { api } from "./api.js";
 import { state } from "./state.js";
+import { agentMeta } from "./agents.js";
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
@@ -30,13 +31,51 @@ export function initPolicy() {
   if (pBtn && !pBtn.dataset.wired) { pBtn.dataset.wired = "1"; pBtn.addEventListener("click", () => runDrift("plan")); }
   const rBtn = document.getElementById("drift-reconcile");
   if (rBtn && !rBtn.dataset.wired) { rBtn.dataset.wired = "1"; rBtn.addEventListener("click", () => runDrift("reconcile")); }
+  const sel = document.getElementById("policy-conv-id");
+  if (sel && !sel.dataset.wired) {
+    sel.dataset.wired = "1";
+    sel.addEventListener("change", () => {
+      const v = parseInt(sel.value, 10);
+      if (Number.isFinite(v)) state.tfConversationId = v;
+    });
+  }
 }
 
 export async function showPolicyView() {
   document.querySelector(".chat-area").style.display = "none";
   document.getElementById("policy-view").style.display = "flex";
+  await loadPolicyConversations();
   await checkPolicyPrereqs();
   await loadGuardrails();
+}
+
+// --- Dropdown de conversaciones (reemplaza el input manual de conv id) ---
+async function loadPolicyConversations() {
+  const sel = document.getElementById("policy-conv-id");
+  if (!sel) return;
+  const current = state.tfConversationId || state.currentConversationId || null;
+  let convs = [];
+  try {
+    convs = await api("/conversations");
+  } catch (e) {
+    sel.innerHTML = `<option value="">Error al cargar conversaciones</option>`;
+    return;
+  }
+  if (!convs.length) {
+    sel.innerHTML = `<option value="">Sin conversaciones — creá una en el chat primero</option>`;
+    return;
+  }
+  // Ordenar por updated_at desc (ya vienen así, pero por las dudas).
+  convs = [...convs].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+  sel.innerHTML = convs.map((c) => {
+    const agent = state.agents.find((a) => a.id === c.agent_id);
+    const label = agent ? agentMeta(agent).label : `agent ${c.agent_id}`;
+    const title = c.title || `Conv #${c.id}`;
+    return `<option value="${c.id}">${esc(title)} · ${esc(label)}</option>`;
+  }).join("");
+  if (current && convs.some((c) => c.id === current)) {
+    sel.value = String(current);
+  }
 }
 
 // --- Prereqs: creds + conversación ---
