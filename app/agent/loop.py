@@ -1,0 +1,151 @@
+"""Loop de ejecución de tools con presupuesto.
+
+El modelo pide una tool, el código la ejecuta y le devuelve el resultado, y así
+hasta que el modelo responde sin pedir nada más. Es lo que permite encadenar
+—listar VPCs, después las subnets de cada una, después cruzar con costos— que
+con el ruteo por regex era imposible: elegía una tool y listo.
+
+Tres cosas que el loop garantiza, y que son la diferencia entre "el modelo llama
+tools" y "podés dejarlo suelto contra la cuenta de alguien":
+
+  presupuesto  tope de pasos y de tiempo. Un modelo que se enrosca pidiendo la
+               misma tool no puede quemar la sesión ni la factura.
+  validación   lo que el modelo pide se valida antes de ejecutarse. El nombre lo
+               eligió él y puede estar inventado.
+  traza        cada paso queda registrado, para poder ver qué hizo y cuánto costó.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from .. import maas_client
+
+logger = logging.getLogger(__name__)
+
+# Un pedido normal se resuelve en 1-3 tools. Con 6 hay margen para encadenar sin
+# dejar que un modelo enroscado siga pidiendo para siempre.
+MAX_PASOS = 6
+MAX_SEGUNDOS = 180.0
+
+
+@dataclass
+class Paso:
+    tool: str
+    args: dict
+    ok: bool
+    resultado: str
+    ms: int
+
+
+@dataclass
+class Resultado:
+    texto: str
+    pasos: list[Paso] = field(default_factory=list)
+    tokens: int = 0
+    corto_por: str = ""      # "" | "presupuesto" | "tiempo"
+
+    @property
+    def tools_usadas(self) -> list[str]:
+        return [p.tool for p in self.pasos]
+
+
+def _args_de(tool_call: dict) -> dict:
+    """Los argumentos vienen como string JSON; el modelo a veces manda basura."""
+    crudo = (tool_call.get("function") or {}).get("arguments") or "{}"
+    if isinstance(crudo, dict):
+        return crudo
+    try:
+        args = json.loads(crudo)
+        return args if isinstance(args, dict) else {}
+    except json.JSONDecodeError:
+        logger.warning("agent.loop: argumentos no parseables: %s", str(crudo)[:200])
+        return {}
+
+
+async def correr(
+    messages: list[dict],
+    tools: list[dict],
+    ejecutar: Callable[[str, dict], Awaitable[dict]],
+    model: str | None = None,
+    temperature: float = 0.3,
+    max_pasos: int = MAX_PASOS,
+    max_segundos: float = MAX_SEGUNDOS,
+) -> Resultado:
+    """Corre el ciclo pedir → ejecutar → devolver hasta que el modelo termine.
+
+    `ejecutar(nombre, args)` es lo que realmente llama a la tool: recibe lo que
+    pidió el modelo y devuelve el dict de `mcp_client.call_tool`. Es el punto
+    donde se valida — el loop no confía en el nombre que eligió el modelo.
+    """
+    historial = list(messages)
+    res = Resultado(texto="")
+    t0 = time.monotonic()
+
+    for paso_n in range(max_pasos):
+        if time.monotonic() - t0 > max_segundos:
+            res.corto_por = "tiempo"
+            logger.warning("agent.loop: cortado por tiempo tras %d pasos", paso_n)
+            break
+
+        msg, uso = await maas_client.chat_completion_message(
+            historial, model=model, temperature=temperature,
+            tools=tools or None, tool_choice="auto" if tools else None,
+        )
+        res.tokens += int(uso.get("total_tokens") or 0)
+
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            res.texto = msg.get("content") or msg.get("reasoning_content") or ""
+            return res
+
+        # El mensaje del asistente con los tool_calls tiene que quedar en el
+        # historial: sin él, los mensajes `role: tool` que siguen no tienen a qué
+        # responder y el modelo se pierde.
+        historial.append({
+            "role": "assistant",
+            "content": msg.get("content") or "",
+            "tool_calls": tool_calls,
+        })
+
+        for tc in tool_calls:
+            nombre = (tc.get("function") or {}).get("name") or ""
+            args = _args_de(tc)
+            t_paso = time.monotonic()
+            try:
+                salida = await ejecutar(nombre, args)
+            except Exception as e:  # noqa: BLE001 — un fallo de tool no corta el turno
+                salida = {"status": "error", "result": f"{type(e).__name__}: {e}"}
+            ms = int((time.monotonic() - t_paso) * 1000)
+            texto = str(salida.get("result", ""))[:8000]
+            ok = salida.get("status") in ("ok", "success")
+            res.pasos.append(Paso(nombre, args, ok, texto[:500], ms))
+            logger.info("agent.loop: paso %d tool=%s ok=%s %dms", paso_n + 1, nombre, ok, ms)
+
+            historial.append({
+                "role": "tool",
+                "tool_call_id": tc.get("id") or nombre,
+                "name": nombre,
+                "content": texto or "(sin resultado)",
+            })
+    else:
+        res.corto_por = "presupuesto"
+        logger.warning("agent.loop: agotó los %d pasos", max_pasos)
+
+    # Se acabó el presupuesto con tools pendientes: pedimos el cierre sin tools,
+    # así el usuario recibe una respuesta con lo que se llegó a averiguar en vez
+    # de un turno vacío.
+    if not res.texto:
+        historial.append({
+            "role": "user",
+            "content": "Respondé ahora con lo que averiguaste, sin pedir más herramientas.",
+        })
+        msg, uso = await maas_client.chat_completion_message(
+            historial, model=model, temperature=temperature,
+        )
+        res.tokens += int(uso.get("total_tokens") or 0)
+        res.texto = msg.get("content") or msg.get("reasoning_content") or ""
+    return res

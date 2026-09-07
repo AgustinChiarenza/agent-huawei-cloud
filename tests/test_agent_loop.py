@@ -1,0 +1,160 @@
+"""Loop de tools: presupuesto, validación y encadenamiento.
+
+Sin LLM: se le pasa un cliente falso que devuelve las respuestas que queremos.
+Lo que se prueba acá es la mecánica del loop, que es donde vive la diferencia
+entre "el modelo llama tools" y "podés dejarlo suelto contra una cuenta".
+"""
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
+os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
+
+import pytest
+
+from app.agent import loop as agent_loop
+
+TOOLS = [{"type": "function", "function": {"name": "ecs_list_servers", "parameters": {}}}]
+
+
+def _pide(nombre, args='{"region": "la-south-2"}', id_="c1"):
+    return {"content": "", "tool_calls": [
+        {"id": id_, "type": "function", "function": {"name": nombre, "arguments": args}}]}
+
+
+def _responde(texto):
+    return {"content": texto}
+
+
+@pytest.fixture
+def modelo(monkeypatch):
+    """Encola respuestas del modelo y registra lo que se le mandó."""
+    estado = {"respuestas": [], "vistos": []}
+
+    async def fake(messages, model=None, temperature=0.7, tools=None, tool_choice=None):
+        estado["vistos"].append({"messages": list(messages), "tools": tools})
+        msg = estado["respuestas"].pop(0)
+        if tools is None and msg.get("tool_calls"):
+            # Un modelo llamado SIN tools no puede pedir tools. El loop usa
+            # justamente eso para forzar el cierre cuando se acaba el
+            # presupuesto, así que el doble tiene que respetarlo.
+            msg = {"content": msg.get("content") or "Con lo que llegué a ver: ..."}
+        return msg, {"total_tokens": 10}
+
+    monkeypatch.setattr(agent_loop.maas_client, "chat_completion_message", fake)
+    return estado
+
+
+async def _correr(ejecutar, **kw):
+    return await agent_loop.correr(
+        [{"role": "user", "content": "listame las ECS"}], TOOLS, ejecutar, **kw
+    )
+
+
+async def test_sin_tool_calls_devuelve_el_texto(modelo):
+    modelo["respuestas"] = [_responde("Una VPC es una red virtual.")]
+    llamadas = []
+
+    async def ejecutar(n, a):
+        llamadas.append(n)
+        return {"status": "ok", "result": ""}
+
+    res = await _correr(ejecutar)
+    assert res.texto == "Una VPC es una red virtual."
+    assert llamadas == [], "no debía ejecutar ninguna tool"
+
+
+async def test_ejecuta_la_tool_y_le_devuelve_el_resultado_al_modelo(modelo):
+    modelo["respuestas"] = [_pide("ecs_list_servers"), _responde("Tenés 3 ECS.")]
+
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": "ecs-1, ecs-2, ecs-3"}
+
+    res = await _correr(ejecutar)
+    assert res.texto == "Tenés 3 ECS."
+    assert res.tools_usadas == ["ecs_list_servers"]
+
+    # El resultado tiene que haber vuelto al modelo como mensaje role=tool.
+    ultimo = modelo["vistos"][-1]["messages"]
+    assert any(m.get("role") == "tool" and "ecs-1" in m["content"] for m in ultimo)
+    # Y el assistant con los tool_calls tiene que estar antes, o el modelo se pierde.
+    assert any(m.get("role") == "assistant" and m.get("tool_calls") for m in ultimo)
+
+
+async def test_encadena_varias_tools(modelo):
+    """Lo que el ruteo por regex no podía: usar un resultado para pedir el siguiente."""
+    modelo["respuestas"] = [
+        _pide("vpc_list_vpcs", id_="c1"),
+        _pide("ecs_list_servers", id_="c2"),
+        _responde("La VPC vpc-1 tiene 2 ECS."),
+    ]
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": f"datos de {n}"}
+
+    res = await _correr(ejecutar)
+    assert res.tools_usadas == ["vpc_list_vpcs", "ecs_list_servers"]
+    assert res.texto == "La VPC vpc-1 tiene 2 ECS."
+
+
+async def test_corta_por_presupuesto_de_pasos(modelo):
+    """Un modelo enroscado no puede quemar la sesión."""
+    modelo["respuestas"] = [_pide("ecs_list_servers") for _ in range(10)] + [_responde("listo")]
+
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": "x"}
+
+    res = await _correr(ejecutar, max_pasos=3)
+    assert len(res.pasos) == 3
+    assert res.corto_por == "presupuesto"
+    assert res.texto, "tiene que cerrar con una respuesta, no dejar el turno vacío"
+    # El cierre se pide SIN tools: es lo que evita que siga encadenando.
+    assert modelo["vistos"][-1]["tools"] is None
+
+
+async def test_un_error_de_tool_no_corta_el_turno(modelo):
+    modelo["respuestas"] = [_pide("ecs_list_servers"), _responde("No pude consultarlas.")]
+
+    async def ejecutar(n, a):
+        raise RuntimeError("el MCP no responde")
+
+    res = await _correr(ejecutar)
+    assert res.texto == "No pude consultarlas."
+    assert res.pasos[0].ok is False
+    assert "el MCP no responde" in res.pasos[0].resultado
+
+
+async def test_argumentos_no_parseables_no_rompen(modelo):
+    modelo["respuestas"] = [_pide("ecs_list_servers", args="{esto no es json"), _responde("ok")]
+    vistos = []
+
+    async def ejecutar(n, a):
+        vistos.append(a)
+        return {"status": "ok", "result": "x"}
+
+    res = await _correr(ejecutar)
+    assert vistos == [{}], "argumentos rotos → dict vacío, no una excepción"
+    assert res.texto == "ok"
+
+
+async def test_cuenta_los_tokens(modelo):
+    modelo["respuestas"] = [_pide("ecs_list_servers"), _responde("ok")]
+
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": "x"}
+
+    res = await _correr(ejecutar)
+    assert res.tokens == 20, "suma el uso de cada llamada al modelo"
+
+
+async def test_le_pasa_las_tools_al_modelo(modelo):
+    modelo["respuestas"] = [_responde("hola")]
+
+    async def ejecutar(n, a):
+        return {}
+
+    await _correr(ejecutar)
+    assert modelo["vistos"][0]["tools"] == TOOLS

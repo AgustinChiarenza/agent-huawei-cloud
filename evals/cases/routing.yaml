@@ -10,10 +10,20 @@
   prompt: "cuánto gasté este mes?"
   expect: { tool: bss_total_cost }
 
+# "por servicio" lo contestan las dos: bss_total_cost ya devuelve by_service y
+# es más barata. El caso aceptaba sólo una porque copiaba lo que hacía la regex
+# — que es la forma de convertir un eval en un candado del comportamiento viejo.
 - id: routing.costos.por_servicio
   kind: routing
   prompt: "mostrame el gasto desglosado por servicio"
+  expect: { tool_in: [bss_total_cost, bss_cycle_breakdown] }
+
+# Éste sí discrimina: pedir detalle POR RECURSO obliga al breakdown.
+- id: routing.costos.por_recurso
+  kind: routing
+  prompt: "qué recurso puntual me está costando más este mes?"
   expect: { tool: bss_cycle_breakdown }
+  xfail: "la regex sólo mira 'por servicio|desglose|detalle', no distingue recurso de servicio"
 
 - id: routing.costos.ciclo_explicito
   kind: routing

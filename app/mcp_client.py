@@ -340,24 +340,80 @@ def _pick_bss_tool(query: str) -> tuple[str, dict]:
 
 # --- Seam de decisión -------------------------------------------------------
 
-def decide_tool(query: str) -> tuple[str | None, dict]:
+# Con AGENT_TOOL_CALLING=1 la decisión la toma el modelo, viendo el catálogo
+# real de tools del MCP. En 0 sigue el ruteo por regex, que es lo que había.
+# Están las dos para poder compararlas con los mismos evals antes de cortar.
+AGENT_TOOL_CALLING = os.getenv("AGENT_TOOL_CALLING", "0") == "1"
+
+_PROMPT_DECISION = (
+    "Sos el router de herramientas de un copiloto de Huawei Cloud. Decidí si el "
+    "mensaje del usuario se responde consultando la cuenta.\n"
+    "- Si pide datos reales de su infraestructura o de sus costos, pedí la herramienta "
+    "que corresponda.\n"
+    "- Si pide CREAR, MODIFICAR o BORRAR infraestructura, no pidas ninguna: eso va por "
+    "Terraform, no por estas herramientas.\n"
+    "- Si es una pregunta conceptual, una definición o charla, no pidas ninguna."
+)
+
+
+async def decide_tool_async(query: str) -> tuple[str | None, dict]:
     """Qué tool de hwc-ops corresponde a `query`, y con qué args.
 
-    Punto único de decisión, separado de la ejecución a propósito: hoy decide
-    por regex, y cuando el modelo pase a elegir las tools (function calling) se
-    reemplaza el cuerpo sin tocar a los llamadores ni a los evals, que apuntan
-    acá. `(None, {})` = no va al MCP (generación de infra, charla suelta).
+    Punto único de decisión, separado de la ejecución a propósito. Con
+    AGENT_TOOL_CALLING=1 la toma el modelo con el catálogo real del MCP; si no,
+    la regex de siempre. `(None, {})` = no va al MCP (generación de infra,
+    charla suelta).
     """
     if not query:
         return None, {}
+
+    if AGENT_TOOL_CALLING:
+        try:
+            from .agent import tools as agent_tools
+
+            catalogo = await agent_tools.tools_disponibles()
+            if catalogo:
+                from . import maas_client
+
+                msg, _ = await maas_client.chat_completion_message(
+                    [{"role": "system", "content": _PROMPT_DECISION},
+                     {"role": "user", "content": query}],
+                    temperature=0.0, tools=catalogo, tool_choice="auto",
+                )
+                llamadas = msg.get("tool_calls") or []
+                if not llamadas:
+                    return None, {}
+                from .agent.loop import _args_de
+
+                elegida = llamadas[0]
+                nombre = (elegida.get("function") or {}).get("name") or ""
+                # El nombre lo eligió el modelo: puede estar inventado.
+                if nombre not in _HWC_READONLY_TOOLS:
+                    logger.warning("decide_tool: el modelo pidió '%s', que no está permitida", nombre)
+                    return None, {}
+                return nombre, _args_de(elegida)
+        except Exception as e:  # noqa: BLE001 — si el modelo falla, cae a la regex
+            logger.warning("decide_tool: function calling falló (%s); uso el ruteo por regex", e)
+
+    return _decide_tool_regex(query)
+
+
+def _decide_tool_regex(query: str) -> tuple[str | None, dict]:
+    """El ruteo de siempre. Queda como fallback y como punto de comparación."""
+    if not query:
+        return None, {}
     if _is_cost_query(query):
-        tool, args = _pick_bss_tool(query)
-        return tool, args
+        return _pick_bss_tool(query)
     if _is_live_ops_query(query):
         pick = _pick_hwc_tool(query)
         if pick:
             return pick[0], pick[1]
     return None, {}
+
+
+def decide_tool(query: str) -> tuple[str | None, dict]:
+    """Versión sync — sólo la regex. Para llamadores que no son async."""
+    return _decide_tool_regex(query)
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +471,64 @@ def _pick_terraform_tool(query: str, tools: list[dict]) -> tuple[str, dict] | No
     return None
 
 
+_PROMPT_AGENTE = (
+    "Sos un copiloto de operaciones de Huawei Cloud. Respondé la consulta del "
+    "usuario usando las herramientas disponibles, que son de SÓLO LECTURA sobre "
+    "su cuenta. Encadená las que necesites: podés consultar una y usar el "
+    "resultado para decidir la siguiente.\n"
+    "- Si el pedido es CREAR, MODIFICAR o BORRAR infraestructura, no uses "
+    "herramientas: eso va por Terraform. Decilo y no inventes que lo hiciste.\n"
+    "- Si es una pregunta conceptual, respondé sin herramientas.\n"
+    "- Respondé en español, conciso, con los datos concretos que obtuviste."
+)
+
+
+async def _correr_agente(user_message: str) -> dict | None:
+    """Corre el loop de tools sobre el MCP. None si no aplica (que siga el ruteo).
+
+    El `ejecutar` que se le pasa al loop es el punto donde se valida: el nombre
+    de la tool lo eligió el modelo y puede estar inventado o ser de escritura,
+    así que pasa por `call_tool`, que aplica la allowlist igual que siempre.
+    """
+    if not user_message:
+        return None
+    if not _hwc_ops_allowed():
+        return dict(_HWC_OPS_SKIP)
+    try:
+        from .agent import loop as agent_loop
+        from .agent import tools as agent_tools
+
+        catalogo = await agent_tools.tools_disponibles()
+        if not catalogo:
+            return None
+
+        async def ejecutar(nombre: str, args: dict) -> dict:
+            return await call_tool(MCP_HUAWEI_URL, nombre, args)
+
+        res = await agent_loop.correr(
+            [{"role": "system", "content": _PROMPT_AGENTE},
+             {"role": "user", "content": user_message}],
+            catalogo, ejecutar,
+        )
+        if not res.pasos:
+            # El modelo no pidió ninguna tool: no es una consulta de infra.
+            return None
+        logger.info(
+            "agente: %d paso(s) %s, %d tokens%s",
+            len(res.pasos), res.tools_usadas, res.tokens,
+            f", cortado por {res.corto_por}" if res.corto_por else "",
+        )
+        return {
+            "status": "success",
+            "result": res.texto,
+            "tools": res.tools_usadas,
+            "steps": len(res.pasos),
+        }
+    except Exception as e:  # noqa: BLE001 — si falla, cae al ruteo de siempre
+        logger.warning("agente: falló el loop (%s); sigo con el ruteo por regex", e)
+        return None
+
+
 async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> dict:
     """Call a tool on an MCP server.
 
@@ -428,8 +542,16 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
     if tool_name == "execute":
         user_message = arguments.get("query", "")
 
-        # 0-1) Ops live y costos → hwc-ops MCP. La decisión vive en decide_tool.
-        hwc_tool, hwc_args = decide_tool(user_message)
+        # 0) Con function calling, el modelo encadena: pide una tool, ve el
+        #    resultado y decide si necesita otra. Es lo que el ruteo por regex
+        #    no podía hacer — elegía una y devolvía eso.
+        if AGENT_TOOL_CALLING and MCP_HUAWEI_URL:
+            resultado = await _correr_agente(user_message)
+            if resultado is not None:
+                return resultado
+
+        # 1) Ops live y costos → hwc-ops MCP. La decisión vive en decide_tool.
+        hwc_tool, hwc_args = await decide_tool_async(user_message)
         if hwc_tool and MCP_HUAWEI_URL:
             if not _hwc_ops_allowed():
                 return dict(_HWC_OPS_SKIP)

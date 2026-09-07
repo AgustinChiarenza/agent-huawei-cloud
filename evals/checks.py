@@ -23,12 +23,15 @@ ROOT = Path(__file__).resolve().parent.parent
 def check_routing(case: dict[str, Any]) -> tuple[bool, str]:
     """Verifica la decisión de tool para un mensaje del usuario.
 
-    Apunta a `mcp_client.decide_tool`, que es el seam de decisión: hoy resuelve
-    por regex y mañana lo resolverá el modelo. El eval no cambia.
+    Apunta a `mcp_client.decide_tool_async`, el seam de decisión: con
+    AGENT_TOOL_CALLING=0 resuelve por regex y con =1 lo resuelve el modelo. El
+    caso no cambia — por eso sirve para comparar los dos caminos.
     """
+    import asyncio
+
     from app import mcp_client
 
-    tool, args = mcp_client.decide_tool(case["prompt"])
+    tool, args = asyncio.run(mcp_client.decide_tool_async(case["prompt"]))
     esperado = case["expect"].get("tool")
     opciones = case["expect"].get("tool_in")
 

@@ -55,6 +55,32 @@ async def chat_completion(
         ValueError: If MaaS is not configured.
         httpx.HTTPStatusError: If the API returns a non-2xx status.
     """
+    msg, _ = await chat_completion_message(messages, model=model, temperature=temperature)
+    # Algunos modelos (p. ej. reasoning) devuelven content: null y ponen el texto
+    # en reasoning_content; toleramos ambos para no romper el pipeline.
+    answer = msg.get("content") or msg.get("reasoning_content") or ""
+    if not isinstance(answer, str):
+        answer = str(answer)
+    logger.info("MaaS response length=%d", len(answer))
+    return answer
+
+
+async def chat_completion_message(
+    messages: list[dict],
+    model: str | None = None,
+    temperature: float = 0.7,
+    tools: list[dict] | None = None,
+    tool_choice: str | None = None,
+) -> tuple[dict, dict]:
+    """Igual que `chat_completion` pero devuelve el mensaje COMPLETO y el uso.
+
+    Hace falta para function calling: `chat_completion` devuelve sólo el texto y
+    ahí se pierden los `tool_calls`, que son justamente lo que el agente necesita
+    para decidir. Devuelve `(message, usage)`; `usage` alimenta el presupuesto
+    del loop y, más adelante, las métricas de costo por conversación.
+
+    `tools`: definiciones estilo OpenAI. `tool_choice`: "auto" | "none" | dict.
+    """
     _check_config()
 
     url = f"{MAAS_BASE_URL}/chat/completions"
@@ -62,33 +88,32 @@ async def chat_completion(
         "Authorization": f"Bearer {MAAS_API_KEY}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict = {
         "model": model or MAAS_DEFAULT_MODEL,
         "messages": messages,
         "temperature": temperature,
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = tool_choice or "auto"
 
-    logger.info("MaaS request to %s model=%s messages=%d", url, payload["model"], len(messages))
+    logger.info(
+        "MaaS request to %s model=%s messages=%d tools=%d",
+        url, payload["model"], len(messages), len(tools or []),
+    )
 
     from . import tracing
-    with tracing.span("llm.chat_completion", model=payload["model"], messages=len(messages)):
+    with tracing.span("llm.chat_completion", model=payload["model"],
+                      messages=len(messages), tools=len(tools or [])):
         async with httpx.AsyncClient(timeout=480.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
 
-    # OpenAI-compatible response format.
-    # Algunos modelos (p. ej. reasoning) pueden devolver content: null o
-    # usar reasoning_content; toleramos ambos para no romper el pipeline.
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError(f"MaaS devolvió choices vacío: {str(data)[:300]}")
-    msg = choices[0].get("message", {})
-    answer = msg.get("content") or msg.get("reasoning_content") or ""
-    if not isinstance(answer, str):
-        answer = str(answer)
-    logger.info("MaaS response length=%d", len(answer))
-    return answer
+    return choices[0].get("message", {}) or {}, data.get("usage") or {}
 
 
 async def chat_completion_stream(
