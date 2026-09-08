@@ -398,6 +398,22 @@ def _cache_de(cache_key) -> list[dict] | None:
         return hit[1]
     return None
 
+
+def _podar_cache(ahora: float) -> None:
+    """Saca las entradas vencidas. Sin esto el dict guarda para siempre una
+    lista de recursos por cada (cuenta, regiones, tipos) que se haya pedido
+    alguna vez — inútil, porque vencida no se sirve, pero ocupando memoria.
+
+    A `_list_resources_locks` NO lo tocamos a propósito: un lock son ~48 bytes
+    y su set de keys es el mismo que el del cache, pero sacarlo mientras otro
+    thread está entre `_lock_de()` y `acquire()` le daría un objeto distinto
+    para la misma key y romperíamos el single-flight. Cambiar una garantía de
+    correctitud por unos kilobytes no vale.
+    """
+    for k, (ts, _) in list(_list_resources_cache.items()):
+        if ahora - ts >= _LIST_RESOURCES_TTL:
+            _list_resources_cache.pop(k, None)
+
 # --- Multi-región -----------------------------------------------------------
 # El inventario miraba SÓLO la región del login. Un cliente con recursos en tres
 # regiones veía un tercio de su infra, y sus costos y detectores trabajaban sobre
@@ -432,6 +448,7 @@ def list_resources(types: list[str] | None = None,
     hit = _cache_de(cache_key)
     if hit is not None:
         return hit
+    _podar_cache(time.time())
 
     with _lock_de(cache_key):
         # Otro thread pudo haber hecho el fan-out mientras esperábamos el lock.

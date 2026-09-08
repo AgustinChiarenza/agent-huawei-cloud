@@ -31,9 +31,20 @@ from app.models import AgentRun
 
 
 @pytest.fixture(autouse=True)
-def fresh_db():
+async def fresh_db():
     Base.metadata.create_all(bind=engine)
     yield
+    # `runs._tasks` es de módulo y sobrevive al test. Un run que quedó vivo
+    # sigue escribiendo mientras el test siguiente ya dropeó y recreó las
+    # tablas: de ahí salían los dos flakes de este archivo, que fallaban uno
+    # de cada tres y nunca el mismo. Se cancelan y se esperan ANTES del drop.
+    pendientes = [t for t in runs._tasks.values() if not t.done()]
+    for t in pendientes:
+        t.cancel()
+    if pendientes:
+        await asyncio.gather(*pendientes, return_exceptions=True)
+    runs._tasks.clear()
+
     Base.metadata.drop_all(bind=engine)
     credentials.clear()
     agent_tools.limpiar_cache()
@@ -76,7 +87,10 @@ def _pide(nombre):
         {"id": "c1", "type": "function", "function": {"name": nombre, "arguments": "{}"}}]}
 
 
-async def _esperar(run_id, timeout=5.0):
+# 5s alcanzaba corriendo este archivo solo, pero no con la suite entera
+# compitiendo por el event loop: el run terminaba bien y el helper se rendía
+# antes. Un timeout de test mide "no cuelga", no "es rápido".
+async def _esperar(run_id, timeout=20.0):
     for _ in range(int(timeout * 20)):
         await asyncio.sleep(0.05)
         with SessionLocal() as db:

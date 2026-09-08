@@ -43,7 +43,8 @@
 
   <main class="sg">
     <h1>Styleguide — Huawei Cloud Copilot</h1>
-    <p class="sg-lede">Instrumento de aceptación de FASE 1. Cada color con su nombre y ratio de contraste; elevaciones, escala tipográfica, foco y simulación deuteranopía.</p>
+    <p class="sg-lede">Instrumento de aceptación. Cada color con su nombre y ratio de contraste; elevaciones, escala tipográfica, radios, densidad, foco y simulación deuteranopía.<br>
+      <strong>La escala tipográfica y el gutter son fluidos:</strong> cambiá el ancho de la ventana y los números de abajo se mueven solos. Si un tamaño no se mueve, es que quedó en px fijos.</p>
 
     <section>
       <h2>Marca + regla del rojo</h2>
@@ -85,6 +86,18 @@
     <section>
       <h2>Escala tipográfica</h2>
       <div id="type"></div>
+    </section>
+
+    <section>
+      <h2>Radios — jerarquía</h2>
+      <p class="muted" style="margin-bottom:12px">Control &lt; card &lt; panel &lt; modal. Si todo comparte radio, la interfaz se lee plana.</p>
+      <div class="sg-grid cols-6" id="radius"></div>
+    </section>
+
+    <section>
+      <h2>Densidad y ritmo</h2>
+      <p class="muted" style="margin-bottom:12px"><code>--gutter</code> es el aire lateral de TODA vista: si el padding de una vista no sale de acá, es un bug.</p>
+      <div id="density"></div>
     </section>
 
     <section>
@@ -162,7 +175,24 @@
       ['font-mono','--text-mono','Mono / datos']
     ];
     document.getElementById('type').innerHTML = types.map(([f,s,label]) =>
-      `<div class="type-row"><span class="label">${label} · ${s}</span><span style="font-family:var(${f==='font-mono'?'--font-mono':f});font-size:var(${s})">Huawei Cloud · Terraform pipeline</span></div>`
+      `<div class="type-row"><span class="label">${label} · ${s} <em>(${v(s)})</em></span><span style="font-family:var(${f==='font-mono'?'--font-mono':f});font-size:var(${s})">Huawei Cloud · Terraform pipeline</span></div>`
+    ).join('');
+
+    // --- Radios: cada uno dibujado a su propio radio, no descrito ---------
+    const radios = ['--radius-xs','--radius-sm','--radius-md','--radius-lg','--radius-xl','--radius-2xl'];
+    document.getElementById('radius').innerHTML = radios.map(n =>
+      `<div class="sw"><div class="sw-chip" style="background:var(--surface-3);border:1px solid var(--border-2);border-radius:var(${n})"></div>`
+      + `<div class="sw-meta"><b>${n.replace('--radius-','')}</b><span>${v(n)}</span></div></div>`
+    ).join('');
+
+    // --- Densidad: las barras miden lo que dice el token ------------------
+    const densos = ['--space-1','--space-2','--space-3','--space-4','--space-5','--space-6','--space-7','--space-8','--space-9','--gutter','--gutter-tight'];
+    document.getElementById('density').innerHTML = densos.map(n =>
+      `<div class="type-row"><span class="label">${n} <em>(${v(n)})</em></span>`
+      + `<span style="display:inline-block;height:12px;width:var(${n});background:var(--cat-1);border-radius:var(--radius-xs)"></span></div>`
+    ).join('')
+    + ['--leading-tight','--leading-snug','--leading-body','--tracking-tight','--tracking-wide'].map(n =>
+      `<div class="type-row"><span class="label">${n}</span><span>${v(n)}</span></div>`
     ).join('');
   </script>
 </body>

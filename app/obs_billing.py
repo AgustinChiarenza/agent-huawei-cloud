@@ -663,6 +663,33 @@ _SVC_LABEL: dict[str, str] = {
 _COMPUTE_SVCS = ("hws.service.type.ec2",)
 
 
+# Paginación de BSS. El tope de 5000 records es el que ya había; lo que cambia
+# es que las páginas 2..N se piden en paralelo en vez de una atrás de otra.
+_BSS_PAGE = 100
+_BSS_MAX_RECORDS = 5000
+_BSS_PARALELO = 8
+
+
+def _fee_record(r) -> dict:
+    """Un fee_record del SDK a dict plano."""
+    return {
+        "resource_id": getattr(r, "resource_id", None),
+        "resource_name": getattr(r, "resource_name", None),
+        "cloud_service_type": getattr(r, "cloud_service_type", None),
+        "cloud_service_type_name": getattr(r, "cloud_service_type_name", None),
+        "resource_type": getattr(r, "resource_type", None),
+        "resource_type_name": getattr(r, "resource_type_name", None),
+        "amount": float(getattr(r, "amount", 0) or 0),
+        "usage": float(getattr(r, "usage", 0) or 0),
+        "usage_measure_id": getattr(r, "usage_measure_id", None),
+        "unit_price": float(getattr(r, "unit_price", 0) or 0),
+        "unit": getattr(r, "unit", None),
+        "region": getattr(r, "region", None),
+        "region_name": getattr(r, "region_name", None),
+        "charge_mode": getattr(r, "charge_mode", None),
+    }
+
+
 def _bss_all_records(cycle: str) -> list[dict] | None:
     """Todos los fee_records de un ciclo (todos los servicios). None si BSS no
     disponible. Pagina hasta 5000. Mes cerrado → cache en disco permanente."""
@@ -672,34 +699,34 @@ def _bss_all_records(cycle: str) -> list[dict] | None:
         if cached is not None:
             return cached
     try:
+        from concurrent.futures import ThreadPoolExecutor
+
         from huaweicloudsdkbssintl.v2 import ListCustomerselfResourceRecordsRequest
         c = obs_client.bss_client()
-        out: list[dict] = []
-        off = 0
-        for _ in range(50):
-            req = ListCustomerselfResourceRecordsRequest(cycle=cycle, limit=100, offset=off)
-            resp = c.list_customerself_resource_records(req)
-            page = getattr(resp, "fee_records", None) or []
-            for r in page:
-                out.append({
-                    "resource_id": getattr(r, "resource_id", None),
-                    "resource_name": getattr(r, "resource_name", None),
-                    "cloud_service_type": getattr(r, "cloud_service_type", None),
-                    "cloud_service_type_name": getattr(r, "cloud_service_type_name", None),
-                    "resource_type": getattr(r, "resource_type", None),
-                    "resource_type_name": getattr(r, "resource_type_name", None),
-                    "amount": float(getattr(r, "amount", 0) or 0),
-                    "usage": float(getattr(r, "usage", 0) or 0),
-                    "usage_measure_id": getattr(r, "usage_measure_id", None),
-                    "unit_price": float(getattr(r, "unit_price", 0) or 0),
-                    "unit": getattr(r, "unit", None),
-                    "region": getattr(r, "region", None),
-                    "region_name": getattr(r, "region_name", None),
-                    "charge_mode": getattr(r, "charge_mode", None),
-                })
-            if len(page) < 100:
-                break
-            off += 100
+
+        def _pagina(off: int):
+            req = ListCustomerselfResourceRecordsRequest(cycle=cycle, limit=_BSS_PAGE, offset=off)
+            return c.list_customerself_resource_records(req)
+
+        # Primera página en serie: además de los records trae `total_count`,
+        # que es lo que permite pedir el resto de una.
+        resp0 = _pagina(0)
+        out: list[dict] = [_fee_record(r) for r in (getattr(resp0, "fee_records", None) or [])]
+        total = int(getattr(resp0, "total_count", 0) or 0)
+
+        # Esto paginaba en serie: hasta 50 round-trips a BSS uno atrás del otro.
+        # Con ~4500 records eran 45 llamadas secuenciales y el endpoint tardaba
+        # 46s, que en el front se veía como que no cargaba nada. Sabiendo el
+        # total, los offsets restantes salen todos juntos.
+        offsets = list(range(_BSS_PAGE, min(total, _BSS_MAX_RECORDS), _BSS_PAGE))
+        if offsets:
+            # bind_creds: los ContextVars no cruzan al pool. El cliente ya viene
+            # construido, pero el binding es la convención de la casa y evita
+            # que esto se rompa si `_pagina` un día resuelve algo del contexto.
+            pedir = credentials.bind_creds(_pagina)
+            with ThreadPoolExecutor(max_workers=min(_BSS_PARALELO, len(offsets))) as ex:
+                for resp in ex.map(pedir, offsets):  # `map` conserva el orden
+                    out.extend(_fee_record(r) for r in (getattr(resp, "fee_records", None) or []))
         if _is_closed_cycle(cycle):
             _bss_disk_set(disk_key, out)
         return out
