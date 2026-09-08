@@ -1,0 +1,125 @@
+"""Snapshot del inventario: una foto por cuenta, no una lista por turno.
+
+Lo que más importa acá es la dimensión de cuenta en la key: es el mismo bug que
+ya apareció en los caches de billing y de project_id, y con function calling el
+agente consulta más seguido, así que la superficie es mayor.
+"""
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
+os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
+
+import pytest
+
+from app import credentials, observability_service
+from app.agent import snapshot
+
+RECURSOS_A = [
+    {"type": "ecs", "region": "la-south-2", "id": "ecs-1"},
+    {"type": "ecs", "region": "la-south-2", "id": "ecs-2"},
+    {"type": "vpc", "region": "la-south-2", "id": "vpc-1"},
+]
+RECURSOS_B = [{"type": "rds", "region": "sa-brazil-1", "id": "rds-9"}]
+
+
+@pytest.fixture(autouse=True)
+def limpio():
+    snapshot.limpiar_cache()
+    yield
+    snapshot.limpiar_cache()
+    credentials.clear()
+
+
+@pytest.fixture
+def listado(monkeypatch):
+    estado = {"llamadas": 0, "devuelve": RECURSOS_A}
+
+    def fake():
+        estado["llamadas"] += 1
+        return estado["devuelve"]
+
+    monkeypatch.setattr(observability_service, "list_resources", fake)
+    return estado
+
+
+def test_resume_por_tipo_y_region(listado):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    snap = snapshot.obtener()
+    assert snap["total"] == 3
+    assert snap["por_tipo"] == {"ecs": 2, "vpc": 1}
+    assert snap["por_region"] == {"la-south-2": 3}
+
+
+def test_cachea_por_cuenta(listado):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    snapshot.obtener()
+    snapshot.obtener()
+    assert listado["llamadas"] == 1, "no puede re-listar en cada turno"
+
+
+def test_dos_cuentas_no_comparten_snapshot(listado):
+    """El bug que ya apareció en project_id y en billing: key sin cuenta."""
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    a = snapshot.obtener()
+
+    listado["devuelve"] = RECURSOS_B
+    credentials.set_credentials("AK-B", "SK-B", "sa-brazil-1")
+    b = snapshot.obtener()
+
+    assert a["por_tipo"] == {"ecs": 2, "vpc": 1}
+    assert b["por_tipo"] == {"rds": 1}, "le sirvió el inventario de la otra cuenta"
+    assert listado["llamadas"] == 2
+
+
+def test_refrescar_ignora_el_cache(listado):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    snapshot.obtener()
+    snapshot.obtener(refrescar=True)
+    assert listado["llamadas"] == 2
+
+
+def test_sin_credenciales_no_hay_snapshot(listado):
+    credentials.clear()
+    assert snapshot.obtener() is None
+    assert listado["llamadas"] == 0, "ni siquiera intenta listar"
+
+
+def test_si_falla_el_listado_devuelve_lo_anterior(listado, monkeypatch):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    viejo = snapshot.obtener()
+
+    def rota():
+        raise RuntimeError("Huawei no responde")
+
+    monkeypatch.setattr(observability_service, "list_resources", rota)
+    assert snapshot.obtener(refrescar=True) == viejo, "mejor una foto vieja que ninguna"
+
+
+def test_si_falla_y_no_hay_nada_previo_devuelve_none(monkeypatch):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+
+    def rota():
+        raise RuntimeError("Huawei no responde")
+
+    monkeypatch.setattr(observability_service, "list_resources", rota)
+    assert snapshot.obtener() is None
+
+
+def test_el_texto_para_el_modelo_es_util(listado):
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    texto = snapshot.como_texto(snapshot.obtener())
+    assert "3 recursos" in texto
+    assert "2 ecs" in texto
+    assert "la-south-2" in texto
+
+
+def test_una_cuenta_vacia_no_agrega_ruido_al_contexto(listado):
+    listado["devuelve"] = []
+    credentials.set_credentials("AK-A", "SK-A", "la-south-2")
+    assert snapshot.como_texto(snapshot.obtener()) == ""
+    assert snapshot.como_texto(None) == ""

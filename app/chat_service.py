@@ -24,8 +24,9 @@ from .seed import TERRAFORM_AGENT_NAME, is_copilot_agent
 
 logger = logging.getLogger(__name__)
 
-# Max history messages to send to the model (to avoid token overflow)
-MAX_HISTORY = 50
+# El tope de historial vive ahora en agent/compaction.py, que resume en vez de
+# truncar. MAX_HISTORY quedaba como corte duro: en una sesión larga se llevaba
+# puesto lo primero que pidió el usuario.
 
 # Self-healing loop configuration
 TF_HEAL_MAX_ATTEMPTS = int(os.getenv("TF_HEAL_MAX_ATTEMPTS", "5"))
@@ -118,17 +119,11 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     db.commit()
 
     # --- Build messages for MaaS ---
-    history = (
-        db.query(Message)
-        .filter(Message.conversation_id == conv.id)
-        .order_by(Message.created_at)
-        .all()
-    )
-    recent = history[-MAX_HISTORY:]
+    # Compactación: los turnos viejos se resumen en vez de tirarse, así el
+    # objetivo del usuario no se cae del contexto en una sesión larga.
+    from .agent import compaction
 
-    maas_messages = [{"role": "system", "content": agent.system_prompt}]
-    for m in recent:
-        maas_messages.append({"role": m.role, "content": m.content})
+    maas_messages = await compaction.contexto_para(db, conv, agent.system_prompt)
 
     # --- MCP tool logic ---
     tool_used = False
@@ -582,15 +577,9 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
     db.add(user_msg); db.commit()
 
-    history = (
-        db.query(Message)
-        .filter(Message.conversation_id == conv.id)
-        .order_by(Message.created_at)
-        .all()
-    )
-    maas_messages = [{"role": "system", "content": agent.system_prompt}]
-    for m in history[-MAX_HISTORY:]:
-        maas_messages.append({"role": m.role, "content": m.content})
+    from .agent import compaction
+
+    maas_messages = await compaction.contexto_para(db, conv, agent.system_prompt)
 
     # --- MCP tool logic (mismo bloque que handle_chat) ---
     # El stream también integra el MCP: costo→BSS, listar→hwc-ops:read,

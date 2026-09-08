@@ -82,6 +82,10 @@ class Conversation(Base):
     # apply_auto (ver app/agent/permissions.py). Default "plan", que es lo que la
     # app ya hacía: planifica sola, y mutar lo pide el usuario.
     permission_mode = Column(String(16), nullable=False, server_default="plan")
+    # Resumen de los turnos que ya salieron del contexto (ver agent/compaction).
+    # Es también el "resumen de sesión" al retomar una conversación vieja.
+    summary = Column(Text, nullable=True)
+    summary_upto_id = Column(Integer, nullable=True)  # hasta qué mensaje cubre
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 

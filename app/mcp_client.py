@@ -437,14 +437,29 @@ async def _correr_agente(user_message: str) -> dict | None:
         if not catalogo:
             return None
 
+        # Snapshot del inventario: el agente arranca sabiendo qué hay en la
+        # cuenta en vez de tener que listarla para orientarse. Cacheado por
+        # cuenta, así que no cuesta una llamada por turno.
+        import asyncio as _asyncio
+
+        from .agent import snapshot as agent_snapshot
+
+        contexto_cuenta = ""
+        try:
+            snap = await _asyncio.to_thread(agent_snapshot.obtener)
+            contexto_cuenta = agent_snapshot.como_texto(snap)
+        except Exception as e:  # noqa: BLE001 — sin snapshot el agente igual anda
+            logger.debug("agente: sin snapshot de cuenta: %s", e)
+
         async def ejecutar(nombre: str, args: dict) -> dict:
             return await call_tool(MCP_HUAWEI_URL, nombre, args)
 
-        res = await agent_loop.correr(
-            [{"role": "system", "content": _PROMPT_AGENTE},
-             {"role": "user", "content": user_message}],
-            catalogo, ejecutar,
-        )
+        mensajes = [{"role": "system", "content": _PROMPT_AGENTE}]
+        if contexto_cuenta:
+            mensajes.append({"role": "system", "content": contexto_cuenta})
+        mensajes.append({"role": "user", "content": user_message})
+
+        res = await agent_loop.correr(mensajes, catalogo, ejecutar)
         if not res.pasos:
             # El modelo no pidió ninguna tool: no es una consulta de infra.
             return None
