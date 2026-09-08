@@ -16,7 +16,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import credential_store, credentials, observability_service
+from .. import credential_store, credentials, obs_regions, observability_service
 from ..auth import current_user
 from ..database import get_db
 from ..deps import require_cloud_creds, run_sync
@@ -62,13 +62,27 @@ async def obs_account(_creds: credentials.Credentials = Depends(require_cloud_cr
             raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/api/obs/regions")
+async def obs_regiones(_creds: credentials.Credentials = Depends(require_cloud_creds)):
+    """Regiones donde la cuenta tiene proyecto habilitado (descubiertas vía IAM).
+
+    Es lo que alimenta el selector de región del inventario. Si el descubrimiento
+    falla devuelve al menos la del login, nunca vacío."""
+    regiones = await run_sync(obs_regions.regiones_a_mirar, None)
+    return {"regiones": regiones, "login": credentials.resolve_creds().region}
+
+
 @router.get("/api/obs/resources")
-async def obs_resources(types: str | None = None, tag: str | None = None, _creds: credentials.Credentials = Depends(require_cloud_creds)):
+async def obs_resources(types: str | None = None, tag: str | None = None,
+                        regiones: str | None = None,
+                        _creds: credentials.Credentials = Depends(require_cloud_creds)):
     """Inventario de recursos (listers ricos). ?types=ecs,rds,cce filtra por servicio;
-    ?tag=k=v filtra por tag client-side."""
+    ?tag=k=v filtra por tag client-side; ?regiones=a,b acota el fan-out
+    multi-región (default: todas las de la cuenta)."""
     type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    region_list = [r.strip() for r in regiones.split(",") if r.strip()] if regiones else None
     try:
-        items = await run_sync(observability_service.list_resources, type_list)
+        items = await run_sync(observability_service.list_resources, type_list, region_list)
     except ObsError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if tag and "=" in tag:

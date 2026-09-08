@@ -72,6 +72,8 @@ def elb_traffic_signals(window_min: int = 15, max_elbs: int = 10) -> list[dict]:
         lid = lb.get("id")
         if not lid:
             continue
+        # El ELB puede estar en otra región que la del login: CES es regional.
+        _metric = credentials.en_region(get_metric, lb.get("region"))
         sig = {"id": lid, "name": lb.get("name"), "http_2xx": 0, "http_5xx": 0,
                "cps_max": None, "conn_max": None}
         for metric_name, key, agg in (
@@ -81,9 +83,9 @@ def elb_traffic_signals(window_min: int = 15, max_elbs: int = 10) -> list[dict]:
             ("m1_concurrent_connection", "conn_max", "max"),
         ):
             try:
-                m = get_metric("SYS.ELB", metric_name, "loadbalancer_id", lid,
-                               period=300, _from_ms=frm, _to_ms=now_ms,
-                               _filter="max" if agg == "max" else "average")
+                m = _metric("SYS.ELB", metric_name, "loadbalancer_id", lid,
+                            period=300, _from_ms=frm, _to_ms=now_ms,
+                            _filter="max" if agg == "max" else "average")
             except Exception:  # noqa: BLE001
                 continue
             pts = [p for p in m["points"] if p.get("avg") is not None or p.get("max") is not None]
@@ -184,8 +186,8 @@ def health_signals(window_min: int = 15, max_per_type: int = 20) -> list[dict]:
     out: list[dict] = []
     if jobs:
         with ThreadPoolExecutor(max_workers=min(10, len(jobs))) as ex:
-            _pull_ctx = credentials.bind_creds(_pull)
-            futs = [ex.submit(_pull_ctx, rt, r, ms) for (rt, r, ms) in jobs]
+            futs = [ex.submit(credentials.en_region(_pull, r.get("region")), rt, r, ms)
+                    for (rt, r, ms) in jobs]
             for f in futs:
                 try:
                     res = f.result()

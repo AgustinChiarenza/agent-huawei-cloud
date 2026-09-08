@@ -74,24 +74,57 @@ def get_request_creds() -> Credentials | None:
     return request_creds_ctx.get()
 
 
-def bind_creds(fn):
+def con_region(creds: Credentials, region: str) -> Credentials:
+    """Las mismas credenciales apuntando a otra región.
+
+    Es lo que permite el fan-out multi-región sin tocar un solo lister: cada
+    worker corre con las creds de SU región y `obs_client.client()` construye el
+    cliente regional solo.
+    """
+    return Credentials(access_key=creds.access_key, secret_key=creds.secret_key, region=region)
+
+
+def bind_creds(fn, creds: "Credentials | None" = None):
     """Envuelve `fn` para que corra con las creds del contexto ACTUAL.
 
     `ThreadPoolExecutor.submit/map` no propaga ContextVars (a diferencia de
     `asyncio.to_thread`): sin esto, todo worker de un pool pierde las creds del
-    usuario. Antes eso quedaba tapado por el fallback global a la cuenta del
+    usuario. `creds` permite fijar unas distintas a las del contexto — es lo que
+    usa el fan-out multi-región para correr el mismo lister en varias regiones. Antes eso quedaba tapado por el fallback global a la cuenta del
     operador; ahora fallaría con "No hay credenciales", así que las re-publicamos
     explícitamente al entrar a cada worker.
     """
-    creds = request_creds_ctx.get()
+    creds = creds if creds is not None else request_creds_ctx.get()
     cred_id = request_credential_id_ctx.get()
 
     def _run(*args, **kwargs):
-        request_creds_ctx.set(creds)
-        request_credential_id_ctx.set(cred_id)
-        return fn(*args, **kwargs)
+        # Restaurar no es opcional: `en_region` se usa también en loops seriales,
+        # sobre el MISMO contexto del request. Sin el reset, después de mirar un
+        # recurso de otra región el request entero se quedaba apuntando ahí.
+        tok_c = request_creds_ctx.set(creds)
+        tok_id = request_credential_id_ctx.set(cred_id)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            request_creds_ctx.reset(tok_c)
+            request_credential_id_ctx.reset(tok_id)
 
     return _run
+
+
+def en_region(fn, region: str | None):
+    """`bind_creds` apuntando a la región de UN recurso.
+
+    Con inventario multi-región, un recurso de la lista puede no estar en la
+    región del login. Todo lo que después pregunta algo por recurso (métricas de
+    CES, precios, rightsizing) tiene que preguntarlo en la región de ESE recurso:
+    CloudEye de la región A no conoce la instancia de la región B — no falla,
+    devuelve vacío, que es peor.
+    """
+    base = request_creds_ctx.get()
+    if base is None or not region or region == base.region:
+        return bind_creds(fn)
+    return bind_creds(fn, con_region(base, region))
 
 
 def resolve_creds() -> Credentials | None:

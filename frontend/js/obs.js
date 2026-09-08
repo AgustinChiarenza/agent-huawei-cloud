@@ -80,7 +80,7 @@ function buildCycleSelect() {
 export async function showObsView() {
   document.querySelector(".chat-area").style.display = "none";
   document.getElementById("obs-view").style.display = "flex";
-  if (!tagsLoaded) await loadTags();
+  if (!tagsLoaded) await Promise.allSettled([loadTags(), loadRegiones()]);
   buildCycleSelect();
   await Promise.allSettled([refreshAll(), loadFleetHistory()]);
   startLive();
@@ -179,6 +179,19 @@ async function loadTags() {
   } catch { /* sin tags no es fatal */ }
 }
 
+async function loadRegiones() {
+  // Las regiones donde la cuenta tiene proyecto habilitado. Sin selección el
+  // inventario las mira todas; el selector sirve para acotar cuando son varias.
+  try {
+    const res = await api("/obs/regions");
+    const regs = res.regiones || [];
+    if (regs.length < 2) return;  // una sola región: el filtro no aporta nada
+    const sel = document.getElementById("obs-filter-region");
+    sel.innerHTML = ['<option value="">Todas las regiones</option>']
+      .concat(regs.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`)).join("");
+  } catch { /* sin regiones el filtro queda en "todas" */ }
+}
+
 async function refreshAll() {
   try {
     const st = await api("/obs/status");
@@ -205,7 +218,10 @@ async function refreshAll() {
       if (bill.status === "fulfilled" && bill.value) billingOverview = bill.value;
       if (bd.status === "fulfilled" && bd.value) { breakdownData = bd.value; renderBreakdown(bd.value); }
       renderCards(ov.value, billingOverview);
-      document.getElementById("obs-region").textContent = `Región: ${ov.value.region || "—"}`;
+      const regs = ov.value.regiones || [ov.value.region];
+      document.getElementById("obs-region").textContent = regs.length > 1
+        ? `${regs.length} regiones: ${regs.join(", ")}`
+        : `Región: ${regs[0] || "—"}`;
     } else if (String(ov.reason?.message).includes("400")) {
       showNoCreds(); return;
     }
@@ -240,6 +256,8 @@ async function fetchResources() {
   const params = new URLSearchParams();
   if (svc) params.set("types", svc);
   if (tag) params.set("tag", tag);
+  // Sin región = todas las de la cuenta (el backend hace fan-out).
+  if (region) params.set("regiones", region);
   const res = await api("/obs/resources?" + params.toString());
   return res.items || [];
 }

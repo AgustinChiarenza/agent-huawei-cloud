@@ -72,7 +72,7 @@ def test_rightsizing_recommendations_filters(monkeypatch, fake_prices):
     cpu_map = {"i1": 5.0, "i2": 80.0}
     monkeypatch.setattr(rightsizing.observability_service, "list_resources",
                         lambda types=None: ecs_list)
-    monkeypatch.setattr(rightsizing, "_ecs_cpu_avg_7d", lambda iid: cpu_map.get(iid))
+    monkeypatch.setattr(rightsizing, "_ecs_cpu_avg_7d", lambda iid, region=None: cpu_map.get(iid))
 
     recs = rightsizing.rightsizing_recommendations()
     assert len(recs) == 1
@@ -89,7 +89,7 @@ def test_rightsizing_no_candidate_skipped(monkeypatch, fake_prices):
     ]
     monkeypatch.setattr(rightsizing.observability_service, "list_resources",
                         lambda types=None: ecs_list)
-    monkeypatch.setattr(rightsizing, "_ecs_cpu_avg_7d", lambda iid: 2.0)
+    monkeypatch.setattr(rightsizing, "_ecs_cpu_avg_7d", lambda iid, region=None: 2.0)
     recs = rightsizing.rightsizing_recommendations()
     assert recs == []
 

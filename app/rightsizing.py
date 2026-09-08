@@ -15,7 +15,7 @@ import os
 import re
 from typing import Any
 
-from . import ecs_pricing, observability_service
+from . import credentials, ecs_pricing, observability_service
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +54,16 @@ def suggest_smaller_flavor(flavor: str | None, region: str | None) -> str | None
     return candidate
 
 
-def _ecs_cpu_avg_7d(instance_id: str) -> float | None:
-    """CPU avg de los últimos 7d para un ECS. None si no hay métricas."""
+def _ecs_cpu_avg_7d(instance_id: str, region: str | None = None) -> float | None:
+    """CPU avg de los últimos 7d para un ECS. None si no hay métricas.
+
+    `region` es la del recurso, que con inventario multi-región no tiene por qué
+    ser la del login: CloudEye es regional y desde la región equivocada esto
+    devuelve vacío (o sea: "CPU baja" que en realidad es "no miré")."""
     window_min = RIGHTSIZING_WINDOW_DAYS * 24 * 60
+    _get = credentials.en_region(observability_service.get_metric, region)
     try:
-        m = observability_service.get_metric(
-            "SYS.ECS", "cpu_util", "instance_id", instance_id, window_min=window_min
-        )
+        m = _get("SYS.ECS", "cpu_util", "instance_id", instance_id, window_min=window_min)
         return observability_service._series_avg(m["points"])
     except Exception as e:  # noqa: BLE001
         logger.debug("rightsizing: CPU metric falló para %s: %s", instance_id, e)
@@ -99,7 +102,7 @@ def rightsizing_recommendations() -> list[dict[str, Any]]:
             continue
         flavor = r.get("flavor")
         region = r.get("region")
-        cpu_avg = _ecs_cpu_avg_7d(r["id"])
+        cpu_avg = _ecs_cpu_avg_7d(r["id"], region)
         if cpu_avg is None or cpu_avg >= RIGHTSIZING_CPU_PCT:
             continue
         candidate = suggest_smaller_flavor(flavor, region)

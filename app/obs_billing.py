@@ -15,13 +15,13 @@ from typing import Any
 
 from . import credentials, ecs_pricing, obs_client
 from .obs_client import ObsError
+from .obs_regions import translate_region
 from .observability_service import (
     _bss_disk_get,
     _bss_disk_set,
     _is_closed_cycle,
     get_metric,
     list_resources,
-    translate_region,
 )
 
 logger = logging.getLogger(__name__)
@@ -359,8 +359,11 @@ def ecs_billing_overview(cycle: str | None = None) -> dict[str, Any]:
     rows: list[dict] = []
     if ecs:
         with ThreadPoolExecutor(max_workers=min(8, len(ecs))) as ex:
-            _row = credentials.bind_creds(_row_billing)
-            futs = [ex.submit(_row, r, frm_ms, to_ms, hours_elapsed, hours_remaining, bss, is_current) for r in ecs]
+            # Cada ECS en SU región: el fallback CES (`_hours_on_range`) pega
+            # contra CloudEye, que es regional.
+            futs = [ex.submit(credentials.en_region(_row_billing, r.get("region")),
+                              r, frm_ms, to_ms, hours_elapsed, hours_remaining, bss, is_current)
+                    for r in ecs]
             rows = [f.result() for f in futs]
 
     by_mode: dict[str, dict[str, float]] = {}

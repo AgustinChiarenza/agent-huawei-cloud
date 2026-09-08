@@ -20,65 +20,9 @@ from typing import Any
 
 from . import ecs_pricing, obs_client
 from .obs_client import ObsError, require_creds
+from .obs_regions import regiones_a_mirar
 
 logger = logging.getLogger(__name__)
-
-# --- Región: BSS Intl devuelve region_name en chino → traducir a ES ----------
-# Mapa de nombres chinos (formato BSS: "<zona>-<ciudad><n>") → etiqueta ES.
-# Prioridad: el nombre chino es autoritativo (BSS dice qué región es).
-_REGION_ZH_TO_ES: dict[str, str] = {
-    # China
-    "中国-香港": "Hong Kong",
-    "华北-北京一": "Beijing 1", "华北-北京二": "Beijing 2", "华北-北京四": "Beijing 4",
-    "华北-乌兰察布": "Ulanqab", "华北-乌兰察布一": "Ulanqab",
-    "华东-上海一": "Shanghai 1", "华东-上海二": "Shanghai 2",
-    "华南-广州": "Guangzhou", "华南-广州一": "Guangzhou",
-    "西南-贵阳一": "Guiyang 1",
-    # Latinoamérica
-    "拉美-圣地亚哥": "Santiago",
-    "拉美-圣保罗一": "São Paulo", "拉美-圣保罗二": "São Paulo 2",
-    "拉美-布宜诺斯艾利斯一": "Buenos Aires", "拉美-布宜诺斯艾利斯二": "Buenos Aires 2",
-    "拉美-利马一": "Lima",
-    "拉美-墨西哥城一": "Mexico City", "拉美-墨西哥城二": "Mexico City 2",
-    # APAC
-    "亚太-新加坡一": "Singapore", "亚太-新加坡二": "Singapore 2",
-    "亚太-雅加达一": "Jakarta", "亚太-吉隆坡一": "Kuala Lumpur",
-    "亚太-曼谷一": "Bangkok", "亚太-孟买一": "Mumbai",
-    "亚太-东京一": "Tokyo", "亚太-首尔一": "Seoul",
-    # EMEA
-    "欧洲-都柏林一": "Dublin", "欧洲-法兰克福一": "Frankfurt",
-    "欧洲-阿姆斯特丹一": "Amsterdam",
-    "非洲-约翰内斯堡一": "Johannesburg", "中东-迪拜一": "Dubai",
-    "俄罗斯-莫斯科一": "Moscow",
-}
-# Códigos de región → español (más estables que el nombre chino).
-_REGION_CODE_TO_ES: dict[str, str] = {
-    "la-south-2": "São Paulo", "sa-brazil-1": "São Paulo",
-    "sa-chile-1": "Santiago", "la-east-2": "Buenos Aires", "sa-east-1": "Buenos Aires",
-    "la-north-2": "Mexico City", "na-mexico-1": "Mexico City", "sa-mexico-1": "Mexico City",
-    "la-south-1": "Lima",
-    "ap-east-1": "Hong Kong", "cn-east-3": "Shanghai 1", "cn-east-2": "Shanghai 2",
-    "cn-north-4": "Beijing 4", "cn-north-1": "Beijing 1", "cn-north-2": "Beijing 2",
-    "cn-south-1": "Guangzhou", "cn-southwest-2": "Guiyang 1", "cn-north-9": "Ulanqab",
-    "ap-southeast-1": "Singapore", "ap-southeast-2": "Singapore 2",
-    "ap-southeast-3": "Jakarta", "ap-southeast-4": "Kuala Lumpur", "ap-southeast-5": "Bangkok",
-    "ap-south-1": "Mumbai", "ap-northeast-1": "Tokyo", "ap-northeast-2": "Osaka",
-    "eu-west-1": "Dublin", "eu-west-101": "Amsterdam", "eu-central-1": "Frankfurt",
-    "af-south-1": "Johannesburg", "me-east-1": "Dubai", "ru-northwest-1": "Moscow",
-}
-
-
-def translate_region(name: str | None, code: str | None = None) -> str | None:
-    """Traduce region_name (chino, autoritativo de BSS) o region code a ES.
-    Prioriza el nombre chino (es lo que BSS dice que es la región)."""
-    if not name and not code:
-        return None
-    if name and name in _REGION_ZH_TO_ES:
-        return _REGION_ZH_TO_ES[name]
-    if code and code in _REGION_CODE_TO_ES:
-        return _REGION_CODE_TO_ES[code]
-    return name or code
-
 
 # --- Cache en disco para BSS Intl (meses cerrados son inmutables) -----------
 _BSS_DISK_DIR = Path(__file__).resolve().parent.parent / "data" / "bss_cache"
@@ -431,52 +375,82 @@ _LISTERS = {
 _list_resources_cache: dict = {"key": None, "ts": 0.0, "data": None}
 _LIST_RESOURCES_TTL = 20.0
 
-
-def list_resources(types: list[str] | None = None) -> list[dict]:
+# --- Multi-región -----------------------------------------------------------
+# El inventario miraba SÓLO la región del login. Un cliente con recursos en tres
+# regiones veía un tercio de su infra, y sus costos y detectores trabajaban sobre
+# esa parte. No es una limitación: es una vista incompleta que parece completa.
+#
+def list_resources(types: list[str] | None = None,
+                   regiones: list[str] | None = None) -> list[dict]:
     """Inventario normalizado de recursos. `types` filtra; None = todos.
 
     Los 8 listers (ecs/rds/elb/vpc/cce/evs/dcs/nat) corren en paralelo con
-    ThreadPoolExecutor — antes eran secuenciales y cada uno es un round-trip al
-    SDK. Cacheado 20s por (cuenta, región, tipos) para no refetchar cuando
+    ThreadPoolExecutor, y desde que hay multi-región el fan-out es por (región,
+    lister). Cacheado 20s por (cuenta, regiones, tipos) para no refetchar cuando
     gather_snapshot lo llama dos veces en el mismo snapshot.
+
+    `regiones` fuerza cuáles mirar; si no, se resuelve con `obs_regions.regiones_a_mirar`.
     """
     from concurrent.futures import ThreadPoolExecutor
 
     from . import credentials
 
-    creds = require_creds()
+    # `require_creds` valida (sin creds del usuario esto no lista nada) y
+    # `resolve_creds` da el objeto del contexto, que es el que se re-publica en
+    # cada worker con la región cambiada.
+    require_creds()
+    creds = credentials.resolve_creds()
     wanted = types or list(_LISTERS)
     wanted = [t for t in wanted if t in _LISTERS]
+    a_mirar = regiones_a_mirar(regiones)
     # La huella de cuenta va en la key. Sin ella, dos usuarios en la misma región
     # comparten inventario durante el TTL: el primero que lista le sirve SUS
     # recursos al siguiente. Mismo bug que ya apareció en el cache de project_id
     # y en los de billing.
-    cache_key = (obs_client.account_fingerprint(), creds.region, tuple(sorted(wanted)))
+    cache_key = (obs_client.account_fingerprint(), tuple(a_mirar), tuple(sorted(wanted)))
     now = time.time()
     if types is None and _list_resources_cache["key"] == cache_key \
             and _list_resources_cache["data"] is not None \
             and now - _list_resources_cache["ts"] < _LIST_RESOURCES_TTL:
         return _list_resources_cache["data"]
 
-    # Cada lister en su thread, con las creds del request re-publicadas
-    # (ThreadPoolExecutor no propaga ContextVars).
-    bound = {t: credentials.bind_creds(_LISTERS[t]) for t in wanted}
+    # Un job por (región, lister), todos en paralelo. Los listers no saben nada
+    # de esto: cada worker corre con las credenciales apuntando a SU región y
+    # obs_client construye el cliente regional solo.
+    jobs = [
+        (region, tipo, credentials.bind_creds(_LISTERS[tipo],
+                                              credentials.con_region(creds, region)))
+        for region in a_mirar
+        for tipo in wanted
+    ]
     out: list[dict] = []
-    with ThreadPoolExecutor(max_workers=min(8, len(wanted) or 1)) as ex:
-        futs = {ex.submit(bound[t]): t for t in wanted}
+    fallos_por_region: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=min(16, len(jobs) or 1)) as ex:
+        futs = {ex.submit(fn): (region, tipo) for region, tipo, fn in jobs}
         for fut in futs:
-            t = futs[fut]
+            region, tipo = futs[fut]
             try:
                 items = fut.result()
-            except ObsError:
-                raise
             except Exception as e:  # noqa: BLE001
-                # Un lister que falla no tira todo el snapshot: lo salteamos.
-                logger.warning("list_resources: lister %s falló: %s", t, e)
+                # Un lister que falla no tira el inventario entero. Con varias
+                # regiones esto importa más: una región sin habilitar hace fallar
+                # sus 8 listers y no puede llevarse puestas a las demás.
+                fallos_por_region[region] = fallos_por_region.get(region, 0) + 1
+                logger.debug("list_resources: %s en %s falló: %s", tipo, region, e)
                 continue
             for r in items:
-                r["region"] = creds.region
+                r["region"] = region
             out.extend(items)
+
+    if fallos_por_region:
+        logger.info("list_resources: listers fallados por región: %s", fallos_por_region)
+    if not out and len(fallos_por_region) == len(a_mirar) and a_mirar:
+        # Todas las regiones fallaron: eso no es "no hay recursos", es un
+        # problema de credenciales o de red, y el usuario tiene que saberlo.
+        raise ObsError(
+            "No se pudo listar ninguna región de la cuenta. Revisá las credenciales "
+            f"y los permisos (regiones intentadas: {', '.join(a_mirar)})."
+        )
 
     if types is None:
         _list_resources_cache.update(key=cache_key, ts=now, data=out)
@@ -711,7 +685,8 @@ def overview(window_min: int = DEFAULT_WINDOW_MIN) -> dict:
     from . import credentials
 
     creds = require_creds()
-    resources = list_resources()
+    a_mirar = regiones_a_mirar(None)
+    resources = list_resources(regiones=a_mirar)
     by_type: dict[str, int] = {}
     by_status: dict[str, int] = {}
     for r in resources:
@@ -733,12 +708,18 @@ def overview(window_min: int = DEFAULT_WINDOW_MIN) -> dict:
 
     if ecs:
         with ThreadPoolExecutor(max_workers=min(5, len(ecs))) as ex:
-            for r in ex.map(credentials.bind_creds(_cpu), ecs):
+            # Cada uno en SU región: CloudEye es regional.
+            futs = [ex.submit(credentials.en_region(_cpu, s.get("region")), s) for s in ecs]
+            for f in futs:
+                r = f.result()
                 if r is not None:
                     top_cpu.append(r)
 
     return {
+        # `region` (la del login) queda por compatibilidad; `regiones` es lo que
+        # realmente se miró — el header dice "3 regiones" o el nombre si es una.
         "region": creds.region,
+        "regiones": a_mirar,
         "total": len(resources),
         "by_type": by_type,
         "by_status": by_status,

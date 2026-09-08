@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -147,6 +148,55 @@ def _project_id_for(creds: Creds, region: str) -> str:
     return pid
 
 
+# Regiones de la cuenta, descubiertas por IAM. Cacheadas por cuenta: la lista no
+# cambia entre requests y la llamada es un round-trip que no vale repetir.
+_regiones_cache: dict[str, tuple[float, list[str]]] = {}
+_REGIONES_TTL = 900.0
+
+
+def regiones_de_la_cuenta() -> list[str]:
+    """Regiones donde la cuenta tiene proyecto habilitado.
+
+    Sale de IAM, que es la fuente autoritativa: un proyecto por región. Es lo
+    que permite mirar toda la cuenta en vez de sólo la región del login — un
+    cliente con infra en tres regiones veía un tercio de la suya.
+
+    Si IAM falla, devuelve la región de las credenciales: mejor una que ninguna.
+    """
+    creds = require_creds()
+    cuenta = _ak_fingerprint(creds.ak)
+    hit = _regiones_cache.get(cuenta)
+    ahora = time.monotonic()
+    if hit and ahora - hit[0] < _REGIONES_TTL:
+        return hit[1]
+
+    try:
+        from huaweicloudsdkiam.v3 import KeystoneListProjectsRequest
+
+        client = _build_client("iam", creds, with_project=False)
+        resp = client.keystone_list_projects(KeystoneListProjectsRequest())
+        nombres = {
+            getattr(p, "name", "") for p in (getattr(resp, "projects", None) or [])
+        }
+        # IAM devuelve también sub-proyectos con sufijo (region_xxx). Nos quedamos
+        # con los nombres que son una región a secas.
+        regiones = sorted(n for n in nombres if n and "_" not in n)
+        if not regiones:
+            regiones = [creds.region]
+    except Exception as e:  # noqa: BLE001 — sin IAM seguimos con la región del login
+        logger.warning("no se pudieron descubrir las regiones de la cuenta: %s", e)
+        regiones = [creds.region]
+
+    # La región del login primero: es la que el usuario espera ver arriba.
+    if creds.region in regiones:
+        regiones.remove(creds.region)
+    regiones.insert(0, creds.region)
+
+    _regiones_cache[cuenta] = (ahora, regiones)
+    logger.info("regiones de la cuenta: %s", ", ".join(regiones))
+    return regiones
+
+
 def _resolve_project_id(creds: Creds, region: str) -> str:
     client = _build_client("iam", creds, with_project=False)
     from huaweicloudsdkiam.v3 import KeystoneListProjectsRequest
@@ -199,6 +249,7 @@ def reset_cache(account: str | None = None) -> None:
             return
     for key in [k for k in _project_id_cache if k[0] == account]:
         _project_id_cache.pop(key, None)
+    _regiones_cache.pop(account, None)
 
 
 def bss_client() -> Any:

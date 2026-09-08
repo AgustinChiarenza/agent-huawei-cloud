@@ -71,6 +71,10 @@ HWC_MaaS_*  (ver maas_client.py)
 # Guardrails
 HWC_GUARDRAILS_ENABLED=1
 HWC_ALLOWED_REGIONS=la-south-2
+# Inventario multi-región (default: todas las regiones de la cuenta)
+HUAWEI_MULTI_REGION=1
+HUAWEI_MAX_REGIONES=6
+HUAWEI_REGIONS=          (opcional: lista fija en vez de descubrir por IAM)
 # Insights
 INSIGHTS_ENABLED=1
 INSIGHTS_TICK_SEC=300
@@ -101,6 +105,8 @@ Requiere Docker + Docker Compose. Las imágenes de los MCPs (`terraform-mcp`, `h
 - **Auto-migrate** (`HWC_AUTO_MIGRATE=1`): Alembic corre al arrancar el contenedor.
 - **TLS self-signed** efímero si no hay `cert.pem`/`key.pem` (suficiente para review vía EIP; rotar para prod).
 - **Insights split** en 4 módulos (`service`, `report`, `detectors`, `loop`) para mantener archivos <800 LOC.
+- **Inventario multi-región**: `list_resources` hace fan-out por (región × lister) sobre las regiones donde la cuenta tiene proyecto habilitado (descubiertas vía IAM, `obs_regions.py`). Antes miraba sólo la del login: un cliente con infra en tres regiones veía un tercio, y los costos y detectores salían de esa parte sin aviso. Una región que falla no tira las demás; si fallan **todas** se levanta `ObsError` en vez de devolver una lista vacía que parece "no hay nada".
+- **`credentials.en_region(fn, region)`**: todo lo que pregunta algo *por recurso* (métricas CES, costo, rightsizing) corre en la región de ESE recurso. CloudEye es regional y desde la región equivocada no falla — devuelve vacío, que es peor.
 
 ## Historial reciente de fixes
 
