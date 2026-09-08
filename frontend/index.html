@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Huawei Cloud Copilot</title>
-  <link rel="stylesheet" href="/static/style.css?v=54">
+  <link rel="stylesheet" href="/static/style.css?v=55">
   <script nonce="{{CSP_NONCE}}">
     // Theme anti-FOUC: aplicar antes del primer paint.
     (function () {
@@ -102,8 +102,10 @@
 
   <!-- ===== App ===== -->
   <div class="app">
+    <!-- Velo del drawer móvil: cierra el sidebar al tocar fuera. -->
+    <div class="scrim" id="sidebar-scrim"></div>
     <!-- Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="sidebar-scroll">
         <div class="brand-header">
           <span class="brand-logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.4L12 15l-1.9-4.6L5.5 9l4.6-1.4z"/><path d="M19 14l.9 2.1 2.1.9-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></svg></span>
@@ -169,7 +171,7 @@
     <!-- Main column -->
     <div class="main-col">
       <header class="topbar">
-        <button class="icon-btn" id="sidebar-toggle" title="Menú">
+        <button class="icon-btn" id="sidebar-toggle" title="Menú" aria-label="Menú" aria-controls="sidebar" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div class="topbar-title">
@@ -479,6 +481,6 @@
   <div id="toast-stack" class="toast-stack" aria-live="assertive"></div>
 
   <script src="/static/vendor/jszip.min.js"></script>
-  <script type="module" src="/static/app.js?v=56"></script>
+  <script type="module" src="/static/app.js?v=57"></script>
 </body>
 </html>

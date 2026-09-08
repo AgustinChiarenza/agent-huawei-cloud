@@ -136,9 +136,27 @@ function bootApp() {
   document.getElementById("sidebar-collapse").addEventListener("click", () => {
     appEl.classList.toggle("sidebar-collapsed");
   });
-  // Mobile: toggle off-canvas.
-  document.getElementById("sidebar-toggle").addEventListener("click", () => {
-    appEl.classList.toggle("sidebar-open");
+  // Mobile: drawer off-canvas. Se cierra con el velo, con Escape y al elegir
+  // algo del sidebar — un drawer que sólo cierra con el mismo botón que lo
+  // abrió obliga a volver arriba de todo con el pulgar.
+  const scrim = document.getElementById("sidebar-scrim");
+  const toggleBtn = document.getElementById("sidebar-toggle");
+  const setDrawer = (open) => {
+    appEl.classList.toggle("sidebar-open", open);
+    toggleBtn.setAttribute("aria-expanded", String(open));
+  };
+  toggleBtn.addEventListener("click", () => {
+    setDrawer(!appEl.classList.contains("sidebar-open"));
+  });
+  if (scrim) scrim.addEventListener("click", () => setDrawer(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && appEl.classList.contains("sidebar-open")) setDrawer(false);
+  });
+  // Cualquier botón del sidebar cierra el drawer (sólo cuando es drawer).
+  document.getElementById("sidebar").addEventListener("click", (e) => {
+    if (!e.target.closest("button")) return;
+    if (e.target.closest("#sidebar-collapse")) return;
+    if (window.matchMedia("(max-width: 767px)").matches) setDrawer(false);
   });
 
   // Cerrar sesión: tira el JWT y vuelve al login. No toca las credenciales

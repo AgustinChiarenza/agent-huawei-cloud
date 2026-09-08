@@ -9,10 +9,24 @@
   height: 100%;
   background: var(--surface-1);
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
+  isolation: isolate;
   transition: grid-template-columns var(--duration-normal) var(--ease-out);
 }
+
 .app.sidebar-collapsed { grid-template-columns: var(--sidebar-w-collapsed) 1fr; }
+/* Velo del drawer móvil. Vive siempre en el DOM y sólo se enciende en móvil
+   con el sidebar abierto: animar opacity/visibility no fuerza layout, y
+   tenerlo declarado evita que cada vista invente su propio overlay. */
+.scrim {
+  position: fixed; inset: 0;
+  z-index: var(--z-scrim);
+  background: oklch(0.10 0.01 250 / 0.55);
+  backdrop-filter: blur(2px);
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--duration-normal) var(--ease-out), visibility var(--duration-normal);
+}
+
 
 /* === Sidebar === */
 .sidebar {
@@ -30,12 +44,27 @@
 .topbar {
   flex: 0 0 auto; height: var(--topbar-h);
   display: flex; align-items: center; gap: var(--space-3);
-  padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--border-2);
-  background: var(--surface-2);
-  position: relative; z-index: 2;
+  padding-inline: var(--gutter);
+  padding-inline-start: max(var(--gutter), env(safe-area-inset-left));
+  padding-inline-end: max(var(--gutter), env(safe-area-inset-right));
+  border-bottom: 1px solid var(--border-1);
+  /* Vidrio en lugar de sólido: se ve pasar el contenido debajo y el chrome
+     deja de leerse como una franja pegada encima. */
+  background: var(--surface-glass);
+  backdrop-filter: var(--blur-chrome);
+  -webkit-backdrop-filter: var(--blur-chrome);
+  position: relative; z-index: var(--z-sticky);
 }
-.topbar-title { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; font-size: var(--text-md); color: var(--text-strong); min-width: 0; }
+/* Sin backdrop-filter el vidrio es transparente y el texto queda ilegible. */
+@supports not (backdrop-filter: blur(1px)) {
+  .topbar { background: var(--surface-2); }
+}
+.topbar-title {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-weight: 600; font-size: var(--text-md); color: var(--text-strong);
+  letter-spacing: var(--tracking-tight);
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .topbar-title .agent-icon { font-size: 15px; }
 .topbar-spacer { flex: 1; }
 
@@ -51,25 +80,35 @@
   color: var(--text-secondary); cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast), border-color var(--duration-fast);
 }
-.icon-btn:hover { background: var(--surface-hover); color: var(--text-strong); }
+.icon-btn:hover { background: var(--surface-hover); color: var(--text-strong); border-color: var(--border-1); }
+.icon-btn:active { transform: scale(0.94); }
 .icon-btn svg { width: 18px; height: 18px; }
 
 /* === Chat Area === */
 .chat-area { flex: 1 1 0%; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--surface-1); position: relative; min-height: 0; }
 
 /* === Messages scroll area === */
-.messages { flex: 1 1 0%; overflow-y: scroll; padding: var(--space-6) var(--space-5); min-height: 0; }
+.messages { flex: 1 1 0%; overflow-y: scroll; padding: var(--space-6) var(--gutter); min-height: 0; scroll-behavior: smooth; }
 
 /* === Input area / composer === */
-.input-area { flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-5) var(--space-4); background: linear-gradient(to top, var(--surface-1) 60%, transparent); }
+.input-area {
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3) var(--gutter) var(--space-4);
+  /* En móvil el home indicator se come el borde inferior. */
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--surface-1) 62%, transparent);
+}
 .input-row {
   display: flex; gap: var(--space-2); align-items: flex-end;
   background: var(--surface-2); border: 1px solid var(--border-3);
-  border-radius: var(--radius-lg); padding: var(--space-2);
+  border-radius: var(--radius-xl); padding: var(--space-2);
   box-shadow: var(--elev-2);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast);
 }
-.input-row:focus-within { border-color: var(--border-3); box-shadow: var(--elev-3); }
+.input-row:focus-within {
+  border-color: color-mix(in oklch, var(--brand-primary) 45%, var(--border-3));
+  box-shadow: var(--elev-3);
+}
 .input-area textarea {
   flex: 1; background: transparent; color: var(--text-strong); border: none; border-radius: var(--radius-md);
   padding: var(--space-2); font-size: var(--text-base); resize: none; font-family: inherit; max-height: 200px;
@@ -90,10 +129,52 @@
 .conn-status.conn-down     { display: inline; background: var(--semantic-error-bg); color: var(--semantic-error); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
-/* === Responsive: sidebar off-canvas en chico === */
-@media (max-width: 720px) {
+/* =========================================================================
+   Responsive — breakpoints del contrato: 375 / 768 / 1024 / 1440.
+   La regla: el layout se degrada por etapas, no de golpe en un solo salto.
+   ========================================================================= */
+
+/* ≥1440: el chat deja de estirarse a lo ancho de un monitor. Una línea de
+   200 caracteres no se lee, por más espacio que sobre. */
+@media (min-width: 1440px) {
+  .messages, .input-area { padding-inline: max(var(--gutter), calc((100% - var(--content-max)) / 2)); }
+}
+
+/* 768–1023 (tablet): el sidebar arranca en riel de iconos. Se puede expandir
+   igual con el botón; sólo cambia con qué estado abre. */
+@media (max-width: 1023px) {
+  .cmd-chips { display: none; }
+}
+
+/* ≤767 (móvil): sidebar off-canvas sobre velo. */
+@media (max-width: 767px) {
   .app { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-w); z-index: 50; transform: translateX(-100%); transition: transform var(--duration-normal) var(--ease-out); box-shadow: var(--elev-3); }
+  .app.sidebar-collapsed { grid-template-columns: 1fr; }
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0;
+    width: var(--sidebar-w);
+    padding-inline-start: env(safe-area-inset-left);
+    z-index: var(--z-drawer);
+    transform: translateX(-100%);
+    transition: transform var(--duration-normal) var(--ease-out);
+    box-shadow: var(--elev-3);
+  }
   .app.sidebar-open .sidebar { transform: translateX(0); }
+  .app.sidebar-open .scrim   { opacity: 1; visibility: visible; }
+  /* El drawer abierto es modal: lo de atrás no scrollea. */
+  .app.sidebar-open .main-col { overflow: hidden; }
+
+  .topbar { gap: var(--space-2); }
+  .messages { padding-block: var(--space-4); }
+}
+
+/* ≤375: el chrome se queda sólo con lo que se usa. */
+@media (max-width: 375px) {
+  .topbar-title { font-size: var(--text-base); }
+  .conn-status { display: none !important; }
+}
+
+/* Punteros gruesos: el riel colapsado es inusable con el dedo. */
+@media (pointer: coarse) and (max-width: 1023px) {
   .app.sidebar-collapsed { grid-template-columns: 1fr; }
 }

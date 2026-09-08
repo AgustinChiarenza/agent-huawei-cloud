@@ -64,16 +64,27 @@
 }
 
 @layer base {
-  html, body {
+  html {
     height: 100%;
+    /* iOS infla el texto al rotar si no se fija. Con layout fluido, molesta. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  body {
+    /* dvh y no 100%: en móvil la barra de URL se come el viewport y el
+       composer terminaba debajo del borde. `dvh` sigue al viewport real. */
+    height: 100dvh;
     overflow: hidden;
     font-family: var(--font-sans);
     background: var(--surface-sunken);
     color: var(--text-strong);
     font-size: var(--text-base);
-    line-height: 1.5;
+    line-height: var(--leading-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    /* Las ligaduras contextuales y el kerning son gratis y se notan. */
+    font-kerning: normal;
+    font-variant-numeric: tabular-nums;
   }
 
   /* Atmosphere: grano neutro sutil + vignette (no brand, no repaint).
@@ -89,20 +100,29 @@
   }
 
   /* --- Scrollbar --- */
-  ::-webkit-scrollbar        { width: 10px; height: 10px; }
+  /* Barra fina y sin track: en una consola densa el scrollbar grueso roba
+     ancho a los datos y es lo primero que delata una UI sin terminar. */
+  ::-webkit-scrollbar        { width: 11px; height: 11px; }
   ::-webkit-scrollbar-track  { background: transparent; }
-  ::-webkit-scrollbar-thumb  { background: var(--neutral-400); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
-  ::-webkit-scrollbar-thumb:hover { background: var(--neutral-300); }
+  ::-webkit-scrollbar-thumb  {
+    background: color-mix(in oklch, var(--border-3) 70%, transparent);
+    border-radius: var(--radius-pill);
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-3); background-clip: padding-box; }
+  ::-webkit-scrollbar-corner  { background: transparent; }
   .sidebar, .messages, .mcp-panel, .obs-view, .conversation-list {
     scrollbar-width: thin;
-    scrollbar-color: var(--neutral-400) transparent;
+    scrollbar-color: color-mix(in oklch, var(--border-3) 70%, transparent) transparent;
   }
 
   /* --- Tipografía: serif SOLO h1/h2, sans el resto --- */
-  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 700; letter-spacing: -0.01em; }
-  h1 { font-size: var(--text-h1); line-height: 1.2; }
-  h2 { font-size: var(--text-h2); line-height: 1.25; }
-  h3 { font-family: var(--font-sans); font-size: var(--text-h3); font-weight: 600; color: var(--text-strong); letter-spacing: -0.01em; margin-bottom: var(--space-2); }
+  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 700; letter-spacing: var(--tracking-tight); text-wrap: balance; }
+  h1 { font-size: var(--text-h1); line-height: var(--leading-tight); }
+  h2 { font-size: var(--text-h2); line-height: var(--leading-snug); }
+  h3 { font-family: var(--font-sans); font-size: var(--text-h3); font-weight: 600; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-snug); margin-bottom: var(--space-2); }
+  p  { text-wrap: pretty; }
   hr { border: none; border-top: 1px solid var(--border-2); margin: var(--space-4) 0; }
   code { font-family: var(--font-mono); }
   .muted { color: var(--text-secondary); }
@@ -111,12 +131,30 @@
   :focus-visible {
     outline: 2px solid var(--border-3);
     outline-offset: 2px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
   }
   /* Foco sobre brand/CTA usa el rojo (acento de marca permitido) */
   button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
     outline: 2px solid var(--brand-primary);
     outline-offset: 2px;
+  }
+  /* El mouse no deja rastro; sólo el teclado. */
+  :focus:not(:focus-visible) { outline: none; }
+
+  ::selection { background: var(--brand-primary-subtle); color: var(--text-strong); }
+
+  /* Punteros gruesos: nada interactivo por debajo del mínimo táctil.
+     Sólo en `coarse` — en desktop achicaría el chrome sin motivo. */
+  @media (pointer: coarse) {
+    button, [role="button"], select, summary, .nav-btn, .icon-btn, .side-link {
+      min-block-size: var(--tap-min);
+    }
+    .icon-btn { inline-size: var(--tap-min); }
+  }
+
+  /* El scroll de un panel no arrastra la página detrás. */
+  .messages, .sidebar-scroll, .obs-view, .conversation-list, .mcp-panel {
+    overscroll-behavior: contain;
   }
 
   /* --- Reduced motion --- */
