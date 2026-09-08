@@ -1,7 +1,7 @@
 /* === Terraform File Cards — header denso tipo IDE ===
    Contrato: .claude/skills/design-system/SKILL.md
    Rojo: ninguno (apply=success, destroy=error, default tf-btn neutral). */
-.tf-file-card { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); margin: var(--space-3) 0; overflow: hidden; box-shadow: var(--elev-2); }
+.tf-file-card { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-xl); margin: var(--space-3) 0; overflow: hidden; box-shadow: var(--elev-2); }
 
 .tf-file-header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface-3); border-bottom: 1px solid var(--border-2); }
 
@@ -35,7 +35,7 @@
 .tf-editor { width: 100%; min-height: 120px; background: var(--surface-1); color: var(--text-strong); border: 1px solid var(--border-3); border-radius: var(--radius-sm); padding: var(--space-3); font-size: var(--text-sm); font-family: var(--font-mono); line-height: 1.5; resize: vertical; outline: none; }
 .tf-editor:focus { border-color: var(--border-3); }
 
-.tf-file-code { margin: 0; padding: var(--space-3); overflow-x: auto; font-size: var(--text-sm); line-height: 1.5; font-family: var(--font-mono); color: var(--text-strong); background: var(--surface-1); max-height: 300px; overflow-y: auto; }
+.tf-file-code { margin: 0; padding: var(--space-3); overflow: auto; overscroll-behavior: contain; font-size: var(--text-sm); line-height: 1.55; font-family: var(--font-mono); color: var(--text-strong); background: var(--surface-1); max-height: min(46vh, 380px); tab-size: 2; }
 
 /* HCL Syntax Highlighting — paleta categórica (no brand) */
 .hcl-keyword { color: var(--cat-2); font-weight: 600; }
@@ -44,7 +44,8 @@
 .hcl-resource { color: var(--cat-1); }
 
 /* Tabs cuando hay >3 archivos */
-.tf-file-tabs { display: flex; gap: 2px; padding: var(--space-2) var(--space-3) 0; background: var(--surface-2); border-bottom: 1px solid var(--border-2); overflow-x: auto; }
+.tf-file-tabs { display: flex; gap: 2px; padding: var(--space-2) var(--space-3) 0; background: var(--surface-2); border-bottom: 1px solid var(--border-2); overflow-x: auto; scrollbar-width: none; }
+.tf-file-tabs::-webkit-scrollbar { display: none; }
 .tf-file-tab { font-family: var(--font-mono); font-size: var(--text-xs); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--text-secondary); cursor: pointer; border: 1px solid transparent; }
 .tf-file-tab.active { color: var(--text-strong); background: var(--surface-1); border-color: var(--border-2); border-bottom-color: transparent; }
 .tf-file-tab:hover:not(.active) { color: var(--text-strong); }
@@ -55,7 +56,7 @@
 .tf-file-panel .tf-file-card { margin: 0; border: none; border-radius: 0; }
 
 /* === Terraform Action Bar === */
-.tf-action-bar { display: flex; flex-direction: column; background: var(--surface-2); border: 1px solid var(--border-3); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); gap: var(--space-3); margin: var(--space-3) 0; max-width: 95%; box-shadow: var(--elev-2); }
+.tf-action-bar { display: flex; flex-direction: column; background: var(--surface-2); border: 1px solid var(--border-3); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); gap: var(--space-3); margin: var(--space-3) 0; max-width: 100%; box-shadow: var(--elev-2); }
 
 .tf-bar-info { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-strong); }
 .tf-bar-info strong { color: var(--text-strong); font-size: 14px; }
@@ -160,4 +161,18 @@
   border-left: 3px solid var(--text-placeholder);
   font-size: var(--text-sm);
   color: var(--text-secondary);
+}
+
+@media (max-width: 767px) {
+  /* Los botones del pipeline (init/validate/plan/apply/destroy) no entran en
+     una fila de 375px: se envuelven y cada uno crece a media pantalla. */
+  .tf-bar-actions { gap: var(--space-2); }
+  .tf-btn { flex: 1 1 calc(50% - var(--space-2)); text-align: center; }
+  .tf-action-bar { padding: var(--space-3); }
+  /* El riel init → validate → plan → apply es horizontal: en 375px los pasos
+     se comprimen hasta que las etiquetas desaparecen. Scroll antes que eso. */
+  .tf-rail { overflow-x: auto; scrollbar-width: none; }
+  .tf-rail::-webkit-scrollbar { display: none; }
+  .tf-rail-step { flex: 0 0 auto; min-width: 96px; }
+  .tf-file-code { font-size: 12px; max-height: 52vh; }
 }

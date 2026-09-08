@@ -7,15 +7,15 @@
    Al tocar cualquier styles/*.css hay que subir este número Y el de
    index.html (?v= del <link>) juntos.
    ========================================================================= */
-@import url("./styles/tokens.css?v=58");
-@import url("./styles/base.css?v=58");
-@import url("./styles/login.css?v=58");
-@import url("./styles/layout.css?v=58");
-@import url("./styles/sidebar.css?v=58");
-@import url("./styles/messages.css?v=58");
-@import url("./styles/buttons.css?v=58");
-@import url("./styles/mcp.css?v=58");
-@import url("./styles/terraform.css?v=58");
-@import url("./styles/obs.css?v=58");
-@import url("./styles/solution.css?v=58");
-@import url("./styles/insights.css?v=58");
+@import url("./styles/tokens.css?v=60");
+@import url("./styles/base.css?v=60");
+@import url("./styles/login.css?v=60");
+@import url("./styles/layout.css?v=60");
+@import url("./styles/sidebar.css?v=60");
+@import url("./styles/messages.css?v=60");
+@import url("./styles/buttons.css?v=60");
+@import url("./styles/mcp.css?v=60");
+@import url("./styles/terraform.css?v=60");
+@import url("./styles/obs.css?v=60");
+@import url("./styles/solution.css?v=60");
+@import url("./styles/insights.css?v=60");
