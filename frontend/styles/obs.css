@@ -89,8 +89,21 @@
 
 /* Skeleton (carga) coherente con superficies nuevas */
 .obs-skeleton { background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--radius-lg); padding: var(--space-4); box-shadow: var(--elev-1); }
-.obs-skeleton .obs-card-val { color: transparent; background: var(--surface-hover); border-radius: var(--radius-sm); animation: obs-shimmer 1.4s var(--ease-out) infinite; }
-@keyframes obs-shimmer { 0% { opacity: 0.5; } 50% { opacity: 0.9; } 100% { opacity: 0.5; } }
+/* Barrido en vez de parpadeo de opacidad: el pulso de opacidad hace que
+   toda la fila de KPIs lata al unísono y marea. El barrido indica dirección
+   —"esto viene en camino"— que es lo que un skeleton tiene que comunicar.
+   Cuenta cuando las cargas tardan de verdad. */
+.obs-skeleton .obs-card-val {
+  color: transparent;
+  border-radius: var(--radius-sm);
+  background:
+    linear-gradient(90deg,
+      var(--surface-hover) 0%,
+      color-mix(in oklch, var(--surface-hover) 55%, var(--border-2)) 50%,
+      var(--surface-hover) 100%) 0 0 / 200% 100%;
+  animation: obs-shimmer 1.5s var(--ease-in-out) infinite;
+}
+@keyframes obs-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 
 /* Grid recursos + métricas */
 .obs-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--space-4); }

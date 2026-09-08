@@ -143,6 +143,12 @@
 
   ::selection { background: var(--brand-primary-subtle); color: var(--text-strong); }
 
+  /* Sin esto los checkboxes salen con el azul del sistema operativo, que es
+     el detalle que más rápido delata que una UI no está terminada. cat-1 y
+     no el rojo: un check no es un CTA ni un estado crítico (contrato §1.1). */
+  input[type="checkbox"], input[type="radio"], progress { accent-color: var(--cat-1); }
+  input, textarea, select, button { font-family: inherit; }
+
   /* Punteros gruesos: nada interactivo por debajo del mínimo táctil.
      Sólo en `coarse` — en desktop achicaría el chrome sin motivo. */
   @media (pointer: coarse) {
