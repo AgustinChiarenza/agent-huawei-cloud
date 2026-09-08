@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -370,10 +371,32 @@ _LISTERS = {
 }
 
 
-# Cache corto de list_resources: gather_snapshot la llama 2× (overview + snap).
-# TTL chico para que no quede stale entre navegaciones pero quite el dup por request.
-_list_resources_cache: dict = {"key": None, "ts": 0.0, "data": None}
+# Cache corto de list_resources, por (cuenta, regiones, tipos). TTL chico para
+# que no quede stale entre navegaciones pero saque el trabajo duplicado.
+#
+# Y un lock por key, que es lo que evita la estampida: al abrir Ops el front
+# dispara overview + billing + breakdown + resources a la vez, y los cuatro
+# terminan acá. Con una sola región eran 8 llamadas al SDK por invocación y
+# duplicarlas no se notaba; con el fan-out multi-región son 8 por región, así
+# que cuatro invocaciones en paralelo eran ~200 llamadas simultáneas y el
+# breakdown pasaba de 44s a colgarse. Ahora la primera hace el trabajo y las
+# otras esperan y leen el cache.
+_list_resources_cache: dict = {}
 _LIST_RESOURCES_TTL = 20.0
+_list_resources_locks: dict = {}
+_list_resources_locks_guard = threading.Lock()
+
+
+def _lock_de(cache_key) -> threading.Lock:
+    with _list_resources_locks_guard:
+        return _list_resources_locks.setdefault(cache_key, threading.Lock())
+
+
+def _cache_de(cache_key) -> list[dict] | None:
+    hit = _list_resources_cache.get(cache_key)
+    if hit and time.time() - hit[0] < _LIST_RESOURCES_TTL:
+        return hit[1]
+    return None
 
 # --- Multi-región -----------------------------------------------------------
 # El inventario miraba SÓLO la región del login. Un cliente con recursos en tres
@@ -391,8 +414,6 @@ def list_resources(types: list[str] | None = None,
 
     `regiones` fuerza cuáles mirar; si no, se resuelve con `obs_regions.regiones_a_mirar`.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     from . import credentials
 
     # `require_creds` valida (sin creds del usuario esto no lista nada) y
@@ -408,11 +429,23 @@ def list_resources(types: list[str] | None = None,
     # recursos al siguiente. Mismo bug que ya apareció en el cache de project_id
     # y en los de billing.
     cache_key = (obs_client.account_fingerprint(), tuple(a_mirar), tuple(sorted(wanted)))
-    now = time.time()
-    if types is None and _list_resources_cache["key"] == cache_key \
-            and _list_resources_cache["data"] is not None \
-            and now - _list_resources_cache["ts"] < _LIST_RESOURCES_TTL:
-        return _list_resources_cache["data"]
+    hit = _cache_de(cache_key)
+    if hit is not None:
+        return hit
+
+    with _lock_de(cache_key):
+        # Otro thread pudo haber hecho el fan-out mientras esperábamos el lock.
+        hit = _cache_de(cache_key)
+        if hit is not None:
+            return hit
+        return _fan_out(creds, a_mirar, wanted, cache_key)
+
+
+def _fan_out(creds, a_mirar: list[str], wanted: list[str], cache_key) -> list[dict]:
+    """El fan-out propiamente dicho. Se llama con el lock de `cache_key` tomado."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import credentials
 
     # Un job por (región, lister), todos en paralelo. Los listers no saben nada
     # de esto: cada worker corre con las credenciales apuntando a SU región y
@@ -452,8 +485,7 @@ def list_resources(types: list[str] | None = None,
             f"y los permisos (regiones intentadas: {', '.join(a_mirar)})."
         )
 
-    if types is None:
-        _list_resources_cache.update(key=cache_key, ts=now, data=out)
+    _list_resources_cache[cache_key] = (time.time(), out)
     return out
 
 

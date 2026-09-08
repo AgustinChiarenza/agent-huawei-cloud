@@ -7,6 +7,7 @@ vista incompleta que parece completa.
 """
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,13 +25,13 @@ from app.obs_client import ObsError
 
 @pytest.fixture(autouse=True)
 def limpio(monkeypatch):
-    obs._list_resources_cache.update(key=None, ts=0.0, data=None)
+    obs._list_resources_cache.clear()
     obs_client._regiones_cache.clear()
     monkeypatch.delenv("HUAWEI_REGIONS", raising=False)
     credentials.set_credentials("AK-MULTI", "SK", "la-south-2")
     yield
     credentials.clear()
-    obs._list_resources_cache.update(key=None, ts=0.0, data=None)
+    obs._list_resources_cache.clear()
     obs_client._regiones_cache.clear()
 
 
@@ -214,3 +215,66 @@ def test_la_del_login_va_primera_y_sobrevive_al_tope(monkeypatch):
     monkeypatch.setattr(obs_client, "_regiones_por_rms",
                         lambda c: ["af-north-1", "af-south-1", "la-south-2"])
     assert obs_client.regiones_de_la_cuenta()[0] == "la-south-2"
+
+
+# --- Estampida --------------------------------------------------------------
+# Al abrir Ops el front dispara overview + billing + breakdown + resources a la
+# vez, y los cuatro terminan en list_resources. Con una región eran 8 llamadas
+# al SDK por invocación y duplicarlas no se notaba. Con el fan-out son 8 por
+# región: cuatro invocaciones en paralelo se volvieron ~200 llamadas simultáneas
+# y el breakdown pasó de 44s a colgarse (el front lo ve como "Load failed").
+
+def test_llamadas_concurrentes_hacen_un_solo_fanout(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    veces = []
+    arrancaron = threading.Barrier(4)
+
+    def _ecs():
+        veces.append(1)
+        time.sleep(0.2)  # el fan-out real tarda; sin lock los otros 3 entran acá
+        return [{"type": "ecs", "id": "i-1"}]
+
+    monkeypatch.setattr(obs, "_LISTERS", {"ecs": _ecs})
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta", lambda: ["la-south-2"])
+
+    creds = credentials.resolve_creds()
+
+    def _pedir():
+        credentials.set_request_creds(creds)
+        arrancaron.wait()
+        return obs.list_resources()
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        res = [f.result() for f in [ex.submit(_pedir) for _ in range(4)]]
+
+    assert len(veces) == 1, f"cuatro pedidos concurrentes hicieron {len(veces)} fan-outs"
+    assert all(r == res[0] for r in res), "todos tienen que ver lo mismo"
+
+
+def test_el_cache_tambien_sirve_a_las_llamadas_filtradas(monkeypatch):
+    """`list_resources(['ecs'])` la llaman billing, rightsizing y los detectores.
+    Antes no cacheaba nada: cada una repetía el fan-out entero."""
+    veces = []
+    monkeypatch.setattr(obs, "_LISTERS", {"ecs": lambda: veces.append(1) or [{"type": "ecs", "id": "i"}]})
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta", lambda: ["la-south-2"])
+
+    obs.list_resources(["ecs"])
+    obs.list_resources(["ecs"])
+    assert len(veces) == 1
+
+
+def test_el_lock_no_serializa_cuentas_distintas(monkeypatch):
+    """El lock es por key, y la key lleva la huella de cuenta: dos usuarios no
+    se hacen cola el uno al otro."""
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta", lambda: ["la-south-2"])
+    monkeypatch.setattr(obs, "_LISTERS", {"ecs": lambda: []})
+
+    obs.list_resources()
+    k1 = next(iter(obs._list_resources_cache))
+    credentials.set_credentials("AK-OTRA-CUENTA", "SK", "la-south-2")
+    obs.list_resources()
+    keys = list(obs._list_resources_cache)
+    assert len(keys) == 2, "cada cuenta su entrada"
+    assert obs._lock_de(k1) is not obs._lock_de(keys[1])

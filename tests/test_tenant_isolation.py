@@ -308,7 +308,7 @@ def test_el_inventario_no_se_comparte_entre_cuentas(monkeypatch):
     módulo que quedaba viendo los recursos que había cacheado el anterior."""
     from app import observability_service as obs
 
-    obs._list_resources_cache.update(key=None, ts=0, data=None)
+    obs._list_resources_cache.clear()
 
     llamadas = {"n": 0}
 
