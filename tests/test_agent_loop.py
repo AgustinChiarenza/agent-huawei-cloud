@@ -158,3 +158,37 @@ async def test_le_pasa_las_tools_al_modelo(modelo):
 
     await _correr(ejecutar)
     assert modelo["vistos"][0]["tools"] == TOOLS
+
+
+async def test_avisa_de_cada_paso_apenas_ocurre(modelo):
+    """Sin esto, una corrida en background se ve como '0 pasos' hasta terminar."""
+    modelo["respuestas"] = [_pide("a"), _pide("b"), _responde("listo")]
+    avisados = []
+
+    async def ejecutar(n, a):
+        # El callback del paso anterior ya tiene que haber corrido.
+        avisados.append(("ejecutando", n, len(avisados)))
+        return {"status": "ok", "result": "x"}
+
+    res = await agent_loop.correr(
+        [{"role": "user", "content": "x"}], TOOLS, ejecutar,
+        on_paso=lambda p: avisados.append(("paso", p.tool, p.ok)),
+    )
+    tipos = [a[0] for a in avisados]
+    assert tipos == ["ejecutando", "paso", "ejecutando", "paso"], avisados
+    assert len(res.pasos) == 2
+
+
+async def test_un_observador_roto_no_corta_el_turno(modelo):
+    modelo["respuestas"] = [_pide("a"), _responde("igual respondo")]
+
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": "x"}
+
+    def observador_roto(paso):
+        raise RuntimeError("la base se cayó")
+
+    res = await agent_loop.correr(
+        [{"role": "user", "content": "x"}], TOOLS, ejecutar, on_paso=observador_roto,
+    )
+    assert res.texto == "igual respondo"

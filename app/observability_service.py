@@ -447,7 +447,11 @@ def list_resources(types: list[str] | None = None) -> list[dict]:
     creds = require_creds()
     wanted = types or list(_LISTERS)
     wanted = [t for t in wanted if t in _LISTERS]
-    cache_key = (creds.region, tuple(sorted(wanted)))
+    # La huella de cuenta va en la key. Sin ella, dos usuarios en la misma región
+    # comparten inventario durante el TTL: el primero que lista le sirve SUS
+    # recursos al siguiente. Mismo bug que ya apareció en el cache de project_id
+    # y en los de billing.
+    cache_key = (obs_client.account_fingerprint(), creds.region, tuple(sorted(wanted)))
     now = time.time()
     if types is None and _list_resources_cache["key"] == cache_key \
             and _list_resources_cache["data"] is not None \

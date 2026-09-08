@@ -698,6 +698,77 @@ def set_conversation_mode(conv_id: int, req: dict, db: Session = Depends(get_db)
     return {"mode": modo.value}
 
 
+# --- Corridas del agente en background --------------------------------------
+
+@app.post("/api/agent/runs")
+async def agent_run_start(req: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Larga una corrida del agente que sobrevive a este request.
+
+    Para pedidos largos: devuelve un id y sigue sola. El estado se consulta en
+    GET /api/agent/runs/{id}.
+    """
+    from fastapi import HTTPException
+
+    from .agent import runs
+
+    goal = ((req or {}).get("goal") or "").strip()
+    if not goal:
+        raise HTTPException(status_code=400, detail="Falta 'goal': qué querés que haga el agente.")
+    require_cloud_creds(user, db)
+
+    conv_id = (req or {}).get("conversation_id")
+    if conv_id is not None:
+        from .deps import require_owned_conversation
+        require_owned_conversation(db, int(conv_id), user.id)
+
+    run_id = runs.lanzar(user.id, conv_id, goal)
+    return {"id": run_id, "status": "running"}
+
+
+@app.get("/api/agent/runs")
+def agent_runs_list(limit: int = 20, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Últimas corridas del usuario."""
+    from .agent import runs
+    from .models import AgentRun
+
+    filas = (
+        db.query(AgentRun)
+        .filter(AgentRun.user_id == user.id)
+        .order_by(AgentRun.id.desc())
+        .limit(min(limit, 100))
+        .all()
+    )
+    return {"runs": [runs.como_dict(r) for r in filas]}
+
+
+@app.get("/api/agent/runs/{run_id}")
+def agent_run_get(run_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Estado y pasos de una corrida. Los pasos se persisten a medida que ocurren."""
+    from fastapi import HTTPException
+
+    from .agent import runs
+    from .models import AgentRun
+
+    run = db.query(AgentRun).filter(AgentRun.id == run_id, AgentRun.user_id == user.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Corrida no encontrada")
+    return runs.como_dict(run)
+
+
+@app.post("/api/agent/runs/{run_id}/cancel")
+def agent_run_cancel(run_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Cancela una corrida en curso."""
+    from fastapi import HTTPException
+
+    from .agent import runs
+    from .models import AgentRun
+
+    run = db.query(AgentRun).filter(AgentRun.id == run_id, AgentRun.user_id == user.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Corrida no encontrada")
+    return {"cancelled": runs.cancelar(run_id), "status": run.status}
+
+
 @app.get("/api/mcp/health")
 async def mcp_health():
     result = await mcp_client.check_all()

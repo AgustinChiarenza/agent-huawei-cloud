@@ -298,3 +298,37 @@ async def test_las_creds_solo_viajan_al_mcp_de_huawei(monkeypatch):
     assert "X-Huawei-Access-Key" not in tf
     assert "X-Huawei-Secret-Key" not in tf
     credentials.clear()
+
+
+# --- 7. el cache de inventario también lleva cuenta ------------------------
+
+def test_el_inventario_no_se_comparte_entre_cuentas(monkeypatch):
+    """list_resources cacheaba por (región, tipos): dos usuarios en la misma
+    región compartían inventario durante el TTL. Lo destapó un test de otro
+    módulo que quedaba viendo los recursos que había cacheado el anterior."""
+    from app import observability_service as obs
+
+    obs._list_resources_cache.update(key=None, ts=0, data=None)
+
+    llamadas = {"n": 0}
+
+    def lister_falso(*a, **kw):
+        llamadas["n"] += 1
+        creds = credentials.resolve_creds()
+        return [{"type": "ecs", "id": f"ecs-de-{creds.access_key}", "region": creds.region}]
+
+    monkeypatch.setattr(obs, "_LISTERS", {"ecs": lister_falso})
+
+    _login(AK_A, SK_A)
+    a = obs.list_resources()
+    _login(AK_B, SK_B)          # misma región, otra cuenta
+    b = obs.list_resources()
+
+    assert a[0]["id"] == f"ecs-de-{AK_A}"
+    assert b[0]["id"] == f"ecs-de-{AK_B}", "le sirvió el inventario de la otra cuenta"
+    assert llamadas["n"] == 2, "cada cuenta tiene que listar la suya"
+
+    # Y dentro de la misma cuenta el cache sigue funcionando.
+    obs.list_resources()
+    assert llamadas["n"] == 2
+    credentials.clear()

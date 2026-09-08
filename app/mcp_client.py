@@ -299,6 +299,12 @@ def _hwc_region() -> str:
 # AGENT_TOOL_CALLING=0 apaga las tools por completo — no vuelve al ruteo viejo.
 AGENT_TOOL_CALLING = os.getenv("AGENT_TOOL_CALLING", "1") == "1"
 
+# Sub-agentes: en vez de ver las 23 tools, el agente principal ve un especialista
+# por dominio y le delega. Cuesta una llamada más al modelo y mantiene el ruido
+# de los resultados crudos fuera de su contexto. Default 0 hasta medirlo con los
+# mismos evals que se usaron para function calling.
+AGENT_SUBAGENTS = os.getenv("AGENT_SUBAGENTS", "0") == "1"
+
 _PROMPT_DECISION = (
     "Sos el router de herramientas de un copiloto de Huawei Cloud. Decidí si el "
     "mensaje del usuario se responde consultando la cuenta.\n"
@@ -451,15 +457,35 @@ async def _correr_agente(user_message: str) -> dict | None:
         except Exception as e:  # noqa: BLE001 — sin snapshot el agente igual anda
             logger.debug("agente: sin snapshot de cuenta: %s", e)
 
-        async def ejecutar(nombre: str, args: dict) -> dict:
+        async def ejecutar_tool(nombre: str, args: dict) -> dict:
             return await call_tool(MCP_HUAWEI_URL, nombre, args)
+
+        # Con sub-agentes, el principal ve un especialista por dominio; sin
+        # ellos, ve las tools directamente. En los dos casos la ejecución real
+        # pasa por call_tool, que revalida contra la allowlist: delegar no
+        # habilita nada que el principal no pudiera hacer.
+        if AGENT_SUBAGENTS:
+            from .agent import subagents
+
+            delegables = subagents.tools_de_delegacion(catalogo)
+            if delegables:
+                herramientas = delegables
+
+                async def ejecutar(nombre: str, args: dict) -> dict:
+                    if subagents.es_delegacion(nombre):
+                        return await subagents.delegar(nombre, args, catalogo, ejecutar_tool)
+                    return await ejecutar_tool(nombre, args)
+            else:
+                herramientas, ejecutar = catalogo, ejecutar_tool
+        else:
+            herramientas, ejecutar = catalogo, ejecutar_tool
 
         mensajes = [{"role": "system", "content": _PROMPT_AGENTE}]
         if contexto_cuenta:
             mensajes.append({"role": "system", "content": contexto_cuenta})
         mensajes.append({"role": "user", "content": user_message})
 
-        res = await agent_loop.correr(mensajes, catalogo, ejecutar)
+        res = await agent_loop.correr(mensajes, herramientas, ejecutar)
         if not res.pasos:
             # El modelo no pidió ninguna tool: no es una consulta de infra.
             return None

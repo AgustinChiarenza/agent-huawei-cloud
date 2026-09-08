@@ -168,6 +168,33 @@ class AppSetting(Base):
     __table_args__ = (UniqueConstraint("user_id", "key", name="uq_app_settings_user_key"),)
 
 
+class AgentRun(Base):
+    """Una corrida del agente que sobrevive al turno que la pidió.
+
+    El loop normal vive dentro de un request: arranca, encadena y devuelve. Para
+    un pedido largo —"revisá toda la cuenta y armame un informe"— eso obliga a
+    dejar el HTTP colgado varios minutos. Un run corre en background y deja acá
+    su estado y sus pasos, así se puede seguir desde otra pestaña, o más tarde.
+
+    Es también la traza que necesita el panel de runs: qué tools usó, cuántos
+    pasos, cuántos tokens.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    goal = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False, default="running", index=True)  # running|done|failed|cancelled
+    steps_json = Column(Text, nullable=True)   # [{tool, ok, ms}] — se va llenando
+    result = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    tokens = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utcnow)
+    finished_at = Column(DateTime, nullable=True)
+
+
 class ProposedAction(Base):
     """Acción correctiva propuesta por el loop proactivo a partir de un finding
     FinOps (idle, evs_unused, elb_no_backends…). Flujo: pending → approved → applied

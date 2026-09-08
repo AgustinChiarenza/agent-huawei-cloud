@@ -74,12 +74,18 @@ async def correr(
     temperature: float = 0.3,
     max_pasos: int = MAX_PASOS,
     max_segundos: float = MAX_SEGUNDOS,
+    on_paso: Callable[[Paso], None] | None = None,
 ) -> Resultado:
     """Corre el ciclo pedir → ejecutar → devolver hasta que el modelo termine.
 
     `ejecutar(nombre, args)` es lo que realmente llama a la tool: recibe lo que
     pidió el modelo y devuelve el dict de `mcp_client.call_tool`. Es el punto
     donde se valida — el loop no confía en el nombre que eligió el modelo.
+
+    `on_paso` se llama al terminar cada paso, antes de seguir. Sirve para
+    persistir la traza a medida que ocurre: sin esto, una corrida larga se ve
+    como "running, 0 pasos" hasta que termina, que es justo cuando ya no sirve
+    mirarla.
     """
     historial = list(messages)
     res = Resultado(texto="")
@@ -122,8 +128,14 @@ async def correr(
             ms = int((time.monotonic() - t_paso) * 1000)
             texto = str(salida.get("result", ""))[:8000]
             ok = salida.get("status") in ("ok", "success")
-            res.pasos.append(Paso(nombre, args, ok, texto[:500], ms))
+            paso = Paso(nombre, args, ok, texto[:500], ms)
+            res.pasos.append(paso)
             logger.info("agent.loop: paso %d tool=%s ok=%s %dms", paso_n + 1, nombre, ok, ms)
+            if on_paso is not None:
+                try:
+                    on_paso(paso)
+                except Exception as e:  # noqa: BLE001 — un observador roto no corta el turno
+                    logger.warning("agent.loop: on_paso falló: %s", e)
 
             historial.append({
                 "role": "tool",

@@ -1,0 +1,156 @@
+"""Corridas del agente en background.
+
+El loop vive dentro de un request: arranca, encadena y devuelve. Para un pedido
+largo —"revisá toda la cuenta y armame un informe de costos"— eso significa
+dejar el HTTP colgado minutos, con el usuario mirando un spinner y sin poder
+cerrar la pestaña.
+
+Un run arranca, devuelve un id, y sigue solo. El estado y los pasos quedan en la
+base, así que se puede consultar desde otra pestaña o más tarde. Cada paso se
+persiste apenas ocurre: si el proceso se cae, queda registrado hasta dónde llegó.
+
+Las credenciales se capturan al arrancar y se republican dentro de la task: los
+ContextVars no se heredan, y sin eso el run correría sin cuenta (el mismo
+problema que ya apareció en el prewarm de BSS y en los pools de threads).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime
+
+from .. import credentials
+from ..database import SessionLocal
+from ..models import AgentRun
+
+logger = logging.getLogger(__name__)
+
+# Un run largo no puede quedarse para siempre: es tiempo de cómputo y de tokens.
+MAX_PASOS = 12
+MAX_SEGUNDOS = 900.0
+
+_tasks: dict[int, asyncio.Task] = {}
+
+
+def crear(user_id: int | None, conversation_id: int | None, goal: str) -> int:
+    with SessionLocal() as db:
+        run = AgentRun(user_id=user_id, conversation_id=conversation_id, goal=goal, status="running")
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        return run.id
+
+
+def _guardar_paso(run_id: int, paso) -> None:
+    """Persiste un paso apenas ocurre, para poder seguir el run en vivo."""
+    with SessionLocal() as db:
+        run = db.query(AgentRun).filter(AgentRun.id == run_id).first()
+        if run is None:
+            return
+        pasos = json.loads(run.steps_json) if run.steps_json else []
+        pasos.append({"tool": paso.tool, "ok": paso.ok, "ms": paso.ms,
+                      "resultado": (paso.resultado or "")[:300]})
+        run.steps_json = json.dumps(pasos, ensure_ascii=False)
+        db.commit()
+
+
+def _terminar(run_id: int, status: str, result: str = "", error: str = "", tokens: int = 0) -> None:
+    with SessionLocal() as db:
+        run = db.query(AgentRun).filter(AgentRun.id == run_id).first()
+        if run is None:
+            return
+        run.status = status
+        run.result = result[:20000] or None
+        run.error = error[:2000] or None
+        run.tokens = tokens
+        run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+        db.commit()
+
+
+async def _correr(run_id: int, goal: str, creds) -> None:
+    from .. import mcp_client
+    from . import loop as agent_loop
+    from . import snapshot as agent_snapshot
+    from . import subagents
+    from . import tools as agent_tools
+
+    # Los ContextVars no cruzan a la task: sin esto el run corre sin cuenta.
+    credentials.set_request_creds(creds)
+    try:
+        catalogo = await agent_tools.tools_disponibles()
+        if not catalogo:
+            return _terminar(run_id, "failed", error="no hay herramientas disponibles (¿el MCP está arriba?)")
+
+        async def ejecutar_tool(nombre: str, args: dict) -> dict:
+            return await mcp_client.call_tool(mcp_client.MCP_HUAWEI_URL, nombre, args)
+
+        herramientas, ejecutar = catalogo, ejecutar_tool
+        if mcp_client.AGENT_SUBAGENTS:
+            delegables = subagents.tools_de_delegacion(catalogo)
+            if delegables:
+                herramientas = delegables
+
+                async def ejecutar(nombre: str, args: dict) -> dict:
+                    if subagents.es_delegacion(nombre):
+                        return await subagents.delegar(nombre, args, catalogo, ejecutar_tool)
+                    return await ejecutar_tool(nombre, args)
+
+        contexto = ""
+        try:
+            contexto = agent_snapshot.como_texto(await asyncio.to_thread(agent_snapshot.obtener))
+        except Exception:  # noqa: BLE001
+            pass
+
+        mensajes = [{"role": "system", "content": mcp_client._PROMPT_AGENTE}]
+        if contexto:
+            mensajes.append({"role": "system", "content": contexto})
+        mensajes.append({"role": "user", "content": goal})
+
+        res = await agent_loop.correr(
+            mensajes, herramientas, ejecutar,
+            max_pasos=MAX_PASOS, max_segundos=MAX_SEGUNDOS,
+            on_paso=lambda paso: _guardar_paso(run_id, paso),
+        )
+        _terminar(run_id, "done", result=res.texto, tokens=res.tokens)
+        logger.info("run %d: listo en %d paso(s), %d tokens", run_id, len(res.pasos), res.tokens)
+    except asyncio.CancelledError:
+        _terminar(run_id, "cancelled")
+        raise
+    except Exception as e:  # noqa: BLE001 — el run falla, el server sigue
+        logger.exception("run %d falló: %s", run_id, e)
+        _terminar(run_id, "failed", error=f"{type(e).__name__}: {e}")
+    finally:
+        credentials.set_request_creds(None)
+        _tasks.pop(run_id, None)
+
+
+def lanzar(user_id: int | None, conversation_id: int | None, goal: str) -> int:
+    """Crea el run y lo larga en background. Devuelve el id para seguirlo."""
+    run_id = crear(user_id, conversation_id, goal)
+    creds = credentials.resolve_creds()
+    _tasks[run_id] = asyncio.create_task(_correr(run_id, goal, creds))
+    return run_id
+
+
+def cancelar(run_id: int) -> bool:
+    task = _tasks.get(run_id)
+    if task is None or task.done():
+        return False
+    task.cancel()
+    return True
+
+
+def como_dict(run: AgentRun) -> dict:
+    return {
+        "id": run.id,
+        "conversation_id": run.conversation_id,
+        "goal": run.goal,
+        "status": run.status,
+        "steps": json.loads(run.steps_json) if run.steps_json else [],
+        "result": run.result,
+        "error": run.error,
+        "tokens": run.tokens,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
