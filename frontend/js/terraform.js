@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { esc, scrollToBottom } from "./dom.js";
 import { appendMessage, highlightHcl } from "./render.js";
 import { tfMark, chevron, download, play, check, trash, spinner, x, warn, refresh, pencil } from "./icons.js";
+import { ejecutarConAprobacion } from "./approvals.js";
 
 const ICO = { ok: check(14), err: x(14), wait: spinner(14), warn: warn(14), refresh: refresh(14) };
 
@@ -177,6 +178,14 @@ async function writeAndRunTf(command) {
   }
 
   outputEl.innerHTML += `<div class="tf-step">${ICO.wait} terraform ${command}...</div>`;
+
+  // apply y destroy mutan infra: pasan por el arnés de permisos. Según el modo
+  // de la conversación se ejecutan, se proponen para aprobación, o se deniegan.
+  if (command === "apply" || command === "destroy") {
+    const steps0 = outputEl.querySelectorAll(".tf-step");
+    steps0[steps0.length - 1].remove();
+    return await ejecutarConAprobacion(outputEl, state.tfConversationId, command);
+  }
 
   try {
     const result = await api("/tf/run", {

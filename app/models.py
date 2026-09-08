@@ -78,6 +78,10 @@ class Conversation(Base):
     title = Column(String(255), nullable=True)
     agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # multi-tenant
+    # Cuánto se le permite al agente en esta conversación: solo_lectura | plan |
+    # apply_auto (ver app/agent/permissions.py). Default "plan", que es lo que la
+    # app ya hacía: planifica sola, y mutar lo pide el usuario.
+    permission_mode = Column(String(16), nullable=False, server_default="plan")
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 

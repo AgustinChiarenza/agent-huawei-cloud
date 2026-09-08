@@ -112,3 +112,52 @@
 /* SSE stream stage label — cat-1 */
 .tf-stream-stage { font-size: 0.8rem; color: var(--cat-1); font-weight: 600; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.4rem; }
 .tf-stream-stage::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--cat-1); animation: railPulse 1s ease-in-out infinite; }
+
+/* ===== Panel de aprobación (arnés de permisos) ==============================
+   Elevación por superficie + borde, no por sombra. El rojo de marca aparece
+   sólo en lo que destruye y en los guardrails en rojo — que son estado crítico,
+   el único uso permitido además del CTA. Los conteos de crear/modificar usan
+   --data-* y --cat-*, no el brand. */
+.aprob-panel {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface-alt);
+  border: 1px solid var(--border-2);
+  border-left: 3px solid var(--data-warning);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.aprob-head { font-weight: 600; }
+.aprob-sub { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+.aprob-sub code { font-family: var(--font-mono); }
+
+.aprob-cambios { display: flex; flex-wrap: wrap; gap: var(--space-3); font-family: var(--font-mono); font-size: var(--text-sm); }
+.aprob-cambios b { font-variant-numeric: tabular-nums; }
+.aprob-crea     { color: var(--data-positive); }
+.aprob-modifica { color: var(--data-warning); }
+.aprob-destruye { color: var(--brand-primary); }   /* destruir es crítico */
+.aprob-vacio    { color: var(--text-placeholder); }
+
+.aprob-costo { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-secondary); }
+.aprob-costo-sube b { color: var(--data-warning); }
+.aprob-costo-baja b { color: var(--data-positive); }
+
+.aprob-gr { font-size: var(--text-sm); }
+.aprob-gr ul { margin: var(--space-1) 0 0; padding-left: 1.1rem; }
+.aprob-gr-ok   { color: var(--data-positive); }
+.aprob-gr-warn { color: var(--data-warning); }
+.aprob-gr-bad  { color: var(--brand-primary); }    /* violación = estado crítico */
+
+.aprob-acciones { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
+.aprob-estado { font-size: var(--text-sm); color: var(--text-secondary); min-height: 1.2em; }
+
+.aprob-denegado {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface-alt);
+  border: 1px solid var(--border-2);
+  border-left: 3px solid var(--text-placeholder);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}

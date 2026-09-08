@@ -51,7 +51,6 @@ async def tf_write_files(req: TFWriteRequest, user: User = Depends(current_user)
 async def tf_run_command(req: TFCommandRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Run a terraform command (init, validate, plan, apply, destroy)."""
 
-    require_owned_conversation(db, req.conversation_id, user.id)
     valid_commands = {"init", "validate", "plan", "apply", "destroy"}
     if req.command not in valid_commands:
         raise HTTPException(
@@ -67,9 +66,44 @@ async def tf_run_command(req: TFCommandRequest, user: User = Depends(current_use
         "destroy": terraform_executor.tf_destroy,
     }
 
-    # Guardrails pre-apply: si command=apply, evaluar políticas antes de ejecutar.
-    # Si hay violaciones block → rechazar el apply (no tocar la infra).
-    if req.command == "apply":
+    # --- Arnés de permisos -------------------------------------------------
+    # El modo de la conversación decide si esto se puede ejecutar, si hace falta
+    # que alguien lo apruebe, o si directamente no va.
+    from ..agent import permissions
+
+    conv = require_owned_conversation(db, req.conversation_id, user.id)
+    modo = permissions.modo_de(getattr(conv, "permission_mode", None))
+    efecto = permissions.efecto_de_comando(req.command)
+    try:
+        permissions.verificar(modo, efecto, f"terraform {req.command}")
+    except permissions.Denegado as d:
+        raise HTTPException(status_code=403, detail={
+            "error": "denegado_por_modo",
+            "modo": d.modo.value,
+            "efecto": d.efecto.value,
+            "message": d.motivo,
+        })
+
+    if permissions.requiere_aprobacion(modo, efecto):
+        # No se ejecuta: se propone. La aprobación se hace en
+        # /api/actions/{id}/approve y recién ahí corre, con guardrails y costo
+        # ya evaluados y visibles para quien aprueba.
+        from .. import actions
+        propuesta = await actions.proponer_tf(db, req.conversation_id, user.id, req.command)
+        raise HTTPException(status_code=202, detail={
+            "error": "requiere_aprobacion",
+            "action_id": propuesta.id,
+            "modo": modo.value,
+            "message": (
+                f"'terraform {req.command}' muta infraestructura y esta conversación "
+                f"está en modo '{modo.value}'. Queda propuesto para aprobación."
+            ),
+        })
+
+    # Guardrails pre-mutación: aplica a apply Y a destroy. Antes sólo miraba
+    # apply, así que un destroy —que es más destructivo— no evaluaba ninguna
+    # política antes de borrar.
+    if efecto is permissions.Efecto.APPLY:
         try:
             from .. import tf_guardrails
             if tf_guardrails.is_enabled():
@@ -78,7 +112,7 @@ async def tf_run_command(req: TFCommandRequest, user: User = Depends(current_use
                     raise HTTPException(
                         status_code=422,
                         detail={
-                            "error": "apply_blocked_by_guardrails",
+                            "error": "blocked_by_guardrails",
                             "violations": gr.get("violations"),
                             "message": tf_guardrails.format_violations(gr),
                         },
@@ -90,12 +124,12 @@ async def tf_run_command(req: TFCommandRequest, user: User = Depends(current_use
             # Si HWC_GUARDRAILS_STRICT=1 → fail-closed: bloqueamos el apply ante un
             # error de evaluación (prefiere no mutar infra que mutarla sin validación).
             if os.getenv("HWC_GUARDRAILS_STRICT", "0") == "1":
-                logger.error("guardrails pre-apply falló (fail-closed): %s", e)
+                logger.error("guardrails pre-mutación falló (fail-closed): %s", e)
                 raise HTTPException(
                     status_code=500,
                     detail="Guardrails falló al evaluar el plan y HWC_GUARDRAILS_STRICT=1 (fail-closed). Revisá el log del servidor.",
                 )
-            logger.warning("guardrails pre-apply falló (fail-open): %s", e)
+            logger.warning("guardrails pre-mutación falló (fail-open): %s", e)
 
     result = await cmd_map[req.command](req.conversation_id)
     return TFCommandResult(

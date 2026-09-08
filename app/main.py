@@ -642,6 +642,62 @@ def get_conversation(conv_id: int, db: Session = Depends(get_db), user: User = D
     return conv
 
 
+@app.get("/api/conversations/{conv_id}/mode")
+def get_conversation_mode(conv_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Modo de permisos de la conversación y qué habilita cada opción."""
+    from fastapi import HTTPException
+
+    from .agent import permissions
+
+    conv = db.query(Conversation).filter(
+        Conversation.id == conv_id, Conversation.user_id == user.id
+    ).first()
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversación no encontrada")
+    return {
+        "mode": permissions.modo_de(conv.permission_mode).value,
+        "default": permissions.MODO_DEFAULT.value,
+        "options": [
+            {"value": permissions.Modo.SOLO_LECTURA.value,
+             "label": "Sólo lectura",
+             "description": "Consultar la cuenta. No genera ni aplica Terraform."},
+            {"value": permissions.Modo.PLAN.value,
+             "label": "Plan",
+             "description": "Consulta y planifica. Aplicar requiere que lo apruebes."},
+            {"value": permissions.Modo.APPLY_AUTO.value,
+             "label": "Aplicar sin aprobar",
+             "description": "Aplica sin pedir confirmación. Guardrails y costo se siguen evaluando."},
+        ],
+    }
+
+
+@app.put("/api/conversations/{conv_id}/mode")
+def set_conversation_mode(conv_id: int, req: dict, db: Session = Depends(get_db),
+                          user: User = Depends(current_user)):
+    """Cambia el modo de permisos de la conversación."""
+    from fastapi import HTTPException
+
+    from .agent import permissions
+
+    conv = db.query(Conversation).filter(
+        Conversation.id == conv_id, Conversation.user_id == user.id
+    ).first()
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversación no encontrada")
+    pedido = (req or {}).get("mode")
+    try:
+        modo = permissions.Modo(pedido)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Modo inválido: {pedido!r}. Opciones: {[m.value for m in permissions.Modo]}",
+        )
+    conv.permission_mode = modo.value
+    db.commit()
+    logger.info("conversación %d → modo %s (user %d)", conv_id, modo.value, user.id)
+    return {"mode": modo.value}
+
+
 @app.get("/api/mcp/health")
 async def mcp_health():
     result = await mcp_client.check_all()

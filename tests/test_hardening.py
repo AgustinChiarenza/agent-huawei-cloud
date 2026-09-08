@@ -55,7 +55,13 @@ def _owned_conv(user_id=1):
 
 def test_guardrails_strict_blocks_apply_on_eval_error(client, monkeypatch):
     """HWC_GUARDRAILS_STRICT=1 + guardrails.evaluate_conversation lanza → 500
-    (fail-closed), en vez de dejar pasar el apply (fail-open)."""
+    (fail-closed), en vez de dejar pasar el apply (fail-open).
+
+    Corre en modo apply_auto, que es el único donde /api/tf/run ejecuta el apply
+    directo. En modo plan el arnés de permisos lo propone antes de llegar acá, y
+    los guardrails se evalúan al proponer y otra vez al ejecutar la aprobación
+    (ver actions._ejecutar_tf).
+    """
     monkeypatch.setenv("HWC_GUARDRAILS_STRICT", "1")
     # Forzar guardrails habilitado.
     monkeypatch.setenv("HWC_GUARDRAILS_ENABLED", "1")
@@ -67,6 +73,8 @@ def test_guardrails_strict_blocks_apply_on_eval_error(client, monkeypatch):
 
     tok = client.post("/api/users/register", json={"email": "a@example.com", "password": "password123"}).json()["access_token"]
     conv_id = _owned_conv(1)
+    client.put(f"/api/conversations/{conv_id}/mode", json={"mode": "apply_auto"},
+               headers=_auth_header(tok))
     res = client.post("/api/tf/run", json={"conversation_id": conv_id, "command": "apply"}, headers=_auth_header(tok))
     assert res.status_code == 500, res.text
     assert "fail-closed" in res.json()["detail"].lower() or "guardrails" in res.json()["detail"].lower()
@@ -85,6 +93,8 @@ def test_guardrails_failopen_by_default(client, monkeypatch):
 
     tok = client.post("/api/users/register", json={"email": "a@example.com", "password": "password123"}).json()["access_token"]
     conv_id = _owned_conv(1)
+    client.put(f"/api/conversations/{conv_id}/mode", json={"mode": "apply_auto"},
+               headers=_auth_header(tok))
     res = client.post("/api/tf/run", json={"conversation_id": conv_id, "command": "apply"}, headers=_auth_header(tok))
     # No es el 500 fail-closed de guardrails. (Puede ser 200 con success=False si
     # terraform corre, u otro error, pero no el mensaje de fail-closed.)

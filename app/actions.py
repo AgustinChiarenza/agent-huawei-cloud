@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -199,6 +200,122 @@ def _delete_elb(target_id: str) -> dict[str, Any]:
     return {"ok": True, "raw": str(resp)}
 
 
+async def proponer_tf(db: Session, conversation_id: int, user_id: int, comando: str) -> ProposedAction:
+    """Propone un `terraform apply|destroy` para que alguien lo apruebe.
+
+    El mismo gate `propose → approve → apply` que ya usaban las acciones FinOps,
+    ahora también para Terraform: un solo mecanismo de aprobación en vez de dos.
+
+    Guardrails y costo se evalúan ACÁ, al proponer, no al ejecutar. Quien aprueba
+    tiene que poder decidir mirando qué se crea, qué se destruye y cuánto cuesta
+    — sin leer el HCL y sin correr nada.
+    """
+    from . import cost_estimate, terraform_executor, tf_guardrails
+
+    resumen: dict[str, Any] = {"comando": comando}
+    try:
+        gr = await tf_guardrails.evaluate_conversation(conversation_id)
+        resumen["guardrails"] = {
+            "allowed": gr.get("allowed", True),
+            "violations": gr.get("violations") or [],
+        }
+    except Exception as e:  # noqa: BLE001 — sin guardrails se propone igual, marcado
+        logger.warning("proponer_tf: guardrails falló: %s", e)
+        resumen["guardrails"] = {"error": str(e)[:200]}
+
+    try:
+        work_dir = terraform_executor.get_work_dir(conversation_id)
+        plan_json = await cost_estimate.parse_plan_json(work_dir)
+        delta = cost_estimate.estimate_plan_delta(plan_json)
+        resumen["costo"] = delta
+        # Las claves son las que devuelve estimate_plan_delta: created_count y
+        # deleted_count. No hay contador de "modifica" — el estimador mira el
+        # delta de costo, y una modificación aparece como su efecto en el monto.
+        resumen["cambios"] = {
+            "crea": delta.get("created_count", 0),
+            "destruye": delta.get("deleted_count", 0),
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.warning("proponer_tf: costo falló: %s", e)
+        resumen["costo"] = {"error": str(e)[:200]}
+
+    # Una propuesta pendiente por (conversación, comando): aprobar dos veces lo
+    # mismo no tiene sentido y el UniqueConstraint del modelo lo impide igual.
+    previa = (
+        db.query(ProposedAction)
+        .filter(
+            ProposedAction.user_id == user_id,
+            ProposedAction.kind == f"tf_{comando}",
+            ProposedAction.target_id == str(conversation_id),
+            ProposedAction.status.in_(["pending", "approved"]),
+        )
+        .first()
+    )
+    if previa is not None:
+        previa.params_json = json.dumps(resumen, ensure_ascii=False)
+        previa.status = "pending"
+        db.commit()
+        db.refresh(previa)
+        return previa
+
+    a = ProposedAction(
+        user_id=user_id,
+        kind=f"tf_{comando}",
+        target_type="conversation",
+        target_id=str(conversation_id),
+        target_name=f"conversación {conversation_id}",
+        reason=f"terraform {comando} pedido en modo plan: requiere aprobación",
+        params_json=json.dumps(resumen, ensure_ascii=False),
+        status="pending",
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    logger.info("actions: propuesto tf_%s para conv %d (action %d)", comando, conversation_id, a.id)
+    return a
+
+
+async def _ejecutar_tf(a: ProposedAction) -> dict[str, Any]:
+    """Corre el terraform aprobado. Guardrails se re-evalúan justo antes.
+
+    Entre proponer y aprobar pueden haber cambiado los .tf: aprobar una cosa y
+    ejecutar otra es exactamente lo que el arnés tiene que evitar.
+    """
+    from . import terraform_executor, tf_guardrails
+
+    conversation_id = int(a.target_id)
+    comando = a.kind.removeprefix("tf_")
+
+    try:
+        gr = await tf_guardrails.evaluate_conversation(conversation_id)
+        if gr.get("enabled") and not gr.get("allowed"):
+            return {
+                "ok": False,
+                "error": "blocked_by_guardrails",
+                "violations": gr.get("violations"),
+            }
+    except Exception as e:  # noqa: BLE001
+        if os.getenv("HWC_GUARDRAILS_STRICT", "0") == "1":
+            return {"ok": False, "error": f"guardrails falló (fail-closed): {e}"}
+        logger.warning("_ejecutar_tf: guardrails falló (fail-open): %s", e)
+
+    runner = {
+        "apply": terraform_executor.tf_apply_with_healing,
+        "destroy": terraform_executor.tf_destroy,
+    }.get(comando)
+    if runner is None:
+        return {"ok": False, "error": f"comando no soportado: {comando}"}
+
+    res = await runner(conversation_id)
+    return {
+        "ok": res.success,
+        "comando": comando,
+        "returncode": res.returncode,
+        "stdout": res.stdout[-4000:],
+        "stderr": res.stderr[-2000:],
+    }
+
+
 async def execute(db: Session, action_id: int, user_id: int) -> ProposedAction | None:
     """Ejecuta una acción approved. Marca applied/failed + result_json + resolved_at.
 
@@ -218,6 +335,8 @@ async def execute(db: Session, action_id: int, user_id: int) -> ProposedAction |
             res = await asyncio.to_thread(_delete_elb, a.target_id)
         elif a.kind == "resize_ecs":
             res = await _execute_resize(a)
+        elif a.kind.startswith("tf_"):
+            res = await _ejecutar_tf(a)
         else:
             _set_result(a, "failed", {"error": f"kind desconocido: {a.kind}"})
             db.commit()

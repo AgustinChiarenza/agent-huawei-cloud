@@ -487,7 +487,10 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
     writes files to disk, and runs the init → validate → plan pipeline
     with self-healing. Appends pipeline results to the response.
     """
-    response = await handle_chat(db, req)
+    # user_id tiene que viajar: sin él la conversación se crea con user_id NULL,
+    # queda fuera de /api/conversations (que filtra por usuario) y cualquier
+    # chequeo de propiedad la rechaza — incluido el del arnés de permisos.
+    response = await handle_chat(db, req, user_id=user_id)
 
     agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
     if not agent or not is_copilot_agent(agent.name):
