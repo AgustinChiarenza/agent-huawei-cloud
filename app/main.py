@@ -769,6 +769,23 @@ def agent_run_cancel(run_id: int, user: User = Depends(current_user), db: Sessio
     return {"cancelled": runs.cancelar(run_id), "status": run.status}
 
 
+@app.get("/api/audit/timeline")
+def audit_timeline(dias: int = 30, limite: int = 200, solo_cambios: bool = False,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Quién hizo qué, cuándo y con qué resultado.
+
+    Es la respuesta a lo que pregunta una revisión de compliance: quién autorizó
+    un cambio en producción y qué se ejecutó. Sólo lectura, y sólo lo del propio
+    usuario.
+    """
+    from . import audit
+
+    eventos = audit.timeline(db, user.id, dias=dias, limite=min(limite, 500),
+                             solo_cambios=solo_cambios)
+    return {"eventos": eventos, "resumen": audit.resumen(eventos),
+            "dias": dias, "solo_cambios": solo_cambios}
+
+
 @app.get("/api/mcp/health")
 async def mcp_health():
     result = await mcp_client.check_all()

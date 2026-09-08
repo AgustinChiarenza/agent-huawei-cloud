@@ -41,6 +41,18 @@ def _min_flavor() -> str:
     return os.environ.get("HWC_MIN_FLAVOR", "s6.small.1")
 
 
+def _required_tags() -> list[str]:
+    """Tags obligatorios en todo recurso etiquetable, de HWC_REQUIRED_TAGS.
+
+    `require_owner_tag` era el caso particular de esto con un solo tag y dos
+    tipos de recurso. Un equipo real necesita owner, env y cost-center en TODO
+    lo que se crea — es lo que hace que la factura se pueda repartir y que
+    alguien responda por cada recurso.
+    """
+    crudo = os.getenv("HWC_REQUIRED_TAGS", "").strip()
+    return [t.strip() for t in crudo.split(",") if t.strip()]
+
+
 def _require_owner_tag() -> bool:
     return os.environ.get("HWC_REQUIRE_OWNER_TAG", "1") == "1"
 
@@ -62,6 +74,16 @@ POLICIES: list[dict[str, str]] = [
         "id": "require_owner_tag",
         "name": "Tag Owner obligatorio",
         "description": "Todo ECS y OBS creado/debe tener tag 'Owner'.",
+        "severity": "block",
+    },
+    {
+        "id": "required_tags",
+        "name": "Tags obligatorios",
+        "description": (
+            f"Todo recurso etiquetable creado debe tener {', '.join(_required_tags())}."
+            if _required_tags() else
+            "Tags obligatorios en todo recurso creado (definir HWC_REQUIRED_TAGS)."
+        ),
         "severity": "block",
     },
     {
@@ -176,6 +198,38 @@ def _eval_require_owner_tag(plan_json: dict, files: dict[str, str]) -> list[dict
     return violations
 
 
+# Un recurso es etiquetable si el propio plan dice que tiene `tags`. Es más
+# robusto que una lista blanca de tipos: el provider agrega recursos seguido, y
+# una lista desactualizada deja pasar justo lo nuevo.
+def _es_etiquetable(after: dict) -> bool:
+    return isinstance(after.get("tags"), dict) or "tags" in after
+
+
+def _eval_required_tags(plan_json: dict, files: dict[str, str]) -> list[dict]:
+    """Exige un set de tags en todo recurso etiquetable que se crea.
+
+    Compara en minúsculas: Huawei y la gente escriben Owner, owner y OWNER, y
+    rechazar por la capitalización sería ruido, no gobierno.
+    """
+    requeridos = _required_tags()
+    if not requeridos:
+        return []
+    violations = []
+    for ch in _changes(plan_json):
+        if "create" not in _actions(ch):
+            continue  # sólo lo nuevo; no rompemos lo que ya existe
+        after = _after(ch)
+        if not _es_etiquetable(after):
+            continue
+        presentes = {str(k).lower() for k in (after.get("tags") or {})}
+        faltan = [t for t in requeridos if t.lower() not in presentes]
+        if faltan:
+            texto = (f"Faltan los tags {', '.join(faltan)}." if len(faltan) > 1
+                     else f"Falta el tag {faltan[0]}.")
+            violations.append({"address": ch.get("address"), "message": texto})
+    return violations
+
+
 def _eval_region_allowed(plan_json: dict, files: dict[str, str]) -> list[dict]:
     allowed = _allowed_regions()
     if not allowed:
@@ -234,6 +288,7 @@ def _eval_no_public_eip_on_rds(plan_json: dict, files: dict[str, str]) -> list[d
 _EVALUATORS: dict[str, Any] = {
     "no_open_ingress_0000": _eval_no_open_ingress,
     "require_owner_tag": _eval_require_owner_tag,
+    "required_tags": _eval_required_tags,
     "region_allowed": _eval_region_allowed,
     "flavor_minimum": _eval_flavor_minimum,
     "no_public_eip_on_rds": _eval_no_public_eip_on_rds,

@@ -175,11 +175,32 @@ async def _maybe_daily_report(user_id: int) -> None:
         return
     logger.info("insights[user=%d]: generando daily report %s", user_id, today)
     try:
-        await asyncio.wait_for(generate_daily_report(user_id), timeout=LLM_TIMEOUT_SEC * 3)
+        reporte = await asyncio.wait_for(generate_daily_report(user_id), timeout=LLM_TIMEOUT_SEC * 3)
     except TimeoutError:
         logger.warning("insights: daily report timeout")
+        return
     except Exception as e:  # noqa: BLE001
         logger.warning("insights: daily report falló: %s", e)
+        return
+
+    # El reporte ya estaba generado y guardado, pero se quedaba adentro de la
+    # app: quien firma el contrato no entra todos los días. Se manda por los
+    # canales configurados; si no hay ninguno, esto no hace nada.
+    try:
+        from . import notify
+
+        if notify.canales_activos():
+            await notify.enviar_reporte(reporte, destino_email=_email_de(user_id))
+    except Exception as e:  # noqa: BLE001 — el envío nunca corta el loop
+        logger.warning("insights: no se pudo enviar el reporte: %s", e)
+
+
+def _email_de(user_id: int) -> str | None:
+    from .models import User
+
+    with SessionLocal() as db:
+        u = db.query(User).filter(User.id == user_id).first()
+        return u.email if u else None
 
 
 def loop_status() -> dict:
