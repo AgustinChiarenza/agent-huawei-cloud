@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
@@ -226,8 +227,13 @@ async def run_terraform_pipeline(
     db: Session,
     conversation_id: int,
     agent_id: int | None = None,
+    on_progress: Callable[[dict], None] | None = None,
 ) -> TFSelfHealResult:
     """Run the full terraform init → validate → plan pipeline with self-healing.
+
+    `on_progress` recibe un evento por cada etapa apenas ocurre. Sin eso el
+    pipeline es un `await` de varios minutos: el usuario ve "init pendiente" y
+    después nada hasta que termina todo. Con auto-curación puede ser mucho rato.
 
     If validate or plan fails, the system:
     1. Reads the error output
@@ -245,7 +251,15 @@ async def run_terraform_pipeline(
             error="Terraform agent not found",
         )
 
+    def _avisar(**ev) -> None:
+        if on_progress is not None:
+            try:
+                on_progress({"type": "pipeline", **ev})
+            except Exception as e:  # noqa: BLE001 — un observador roto no corta el pipeline
+                logger.warning("pipeline: on_progress falló: %s", e)
+
     # Step 1: terraform init
+    _avisar(step="init", pending=True)
     with tracing.span("tf.init", conversation_id=conversation_id):
         init_result = await terraform_executor.tf_init(conversation_id)
     init_tf = TFCommandResult(
@@ -254,6 +268,7 @@ async def run_terraform_pipeline(
         returncode=init_result.returncode, working_dir=init_result.working_dir,
     )
 
+    _avisar(step="init", ok=init_result.success)
     if init_result.is_error:
         return TFSelfHealResult(init=init_tf, error=f"terraform init failed: {init_result.stderr[:500]}")
 
@@ -264,6 +279,10 @@ async def run_terraform_pipeline(
     plan_tf: TFCommandResult | None = None
 
     for attempt in range(TF_HEAL_MAX_ATTEMPTS + 1):
+        if attempt:
+            _avisar(step="heal", attempt=attempt,
+                    label=f"Corrigiendo errores y reintentando (intento {attempt})…")
+        _avisar(step="validate", pending=True)
         with tracing.span("tf.validate", conversation_id=conversation_id, attempt=attempt):
             validate_result = await terraform_executor.tf_validate(conversation_id)
         validate_tf = TFCommandResult(
@@ -272,6 +291,7 @@ async def run_terraform_pipeline(
             returncode=validate_result.returncode, working_dir=validate_result.working_dir,
         )
 
+        _avisar(step="validate", ok=validate_result.success)
         if validate_result.is_error:
             validate_err_summary = terraform_executor.extract_error_summary(validate_result)
             if _is_credentials_error(validate_err_summary):
@@ -300,6 +320,7 @@ async def run_terraform_pipeline(
             else:
                 break
 
+        _avisar(step="plan", pending=True)
         with tracing.span("tf.plan", conversation_id=conversation_id, attempt=attempt):
             plan_result = await terraform_executor.tf_plan_out(conversation_id)
         plan_tf = TFCommandResult(
@@ -308,6 +329,7 @@ async def run_terraform_pipeline(
             returncode=plan_result.returncode, working_dir=plan_result.working_dir,
         )
 
+        _avisar(step="plan", ok=plan_result.success)
         if plan_result.is_error:
             plan_err_summary = terraform_executor.extract_error_summary(plan_result)
             if _is_credentials_error(plan_err_summary):
@@ -596,12 +618,26 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         # los dos casos — el aviso de la demora de BSS sigue siendo útil.
         _tool_label = "Consultando tu cuenta de Huawei Cloud… (si toca facturación, la 1ª vez puede tardar ~1 min)"
         yield {"type": "stage", "stage": "tool", "label": _tool_label}
+        # Mismo patrón que el pipeline: el agente puede encadenar varias tools
+        # (y delegar en sub-agentes), así que sus pasos salen por una cola y se
+        # emiten mientras corre, en vez de después.
+        cola_tools: asyncio.Queue = asyncio.Queue()
+        tarea_tools = asyncio.create_task(mcp_client.call_tool(
+            mcp_url,
+            tool_name="execute",
+            arguments={"query": req.message, "agent": agent.name},
+            on_progress=cola_tools.put_nowait,
+        ))
         try:
-            call_result = await mcp_client.call_tool(
-                mcp_url,
-                tool_name="execute",
-                arguments={"query": req.message, "agent": agent.name},
-            )
+            while True:
+                try:
+                    yield await asyncio.wait_for(cola_tools.get(), timeout=0.4)
+                except TimeoutError:
+                    if tarea_tools.done():
+                        break
+            while not cola_tools.empty():
+                yield cola_tools.get_nowait()
+            call_result = await tarea_tools
         except Exception as e:
             logger.error("MCP stream call failed: %r", e)
             call_result = {"status": "error", "result": str(e)}
@@ -678,14 +714,25 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         logger.info("Stream: wrote %d TF files for conv %d", len(file_set.files), conv.id)
 
         yield {"type": "stage", "stage": "pipeline", "label": "Ejecutando pipeline…"}
-        yield {"type": "pipeline", "step": "init", "ok": False, "pending": True}
-        pipeline_result = await run_terraform_pipeline(db, conv.id, agent.id)
 
-        yield {"type": "pipeline", "step": "init", "ok": pipeline_result.init.success}
-        if pipeline_result.validate_result:
-            yield {"type": "pipeline", "step": "validate", "ok": pipeline_result.validate_result.success}
-        if pipeline_result.plan_result:
-            yield {"type": "pipeline", "step": "plan", "ok": pipeline_result.plan_result.success}
+        # El pipeline corre como task y sus avisos salen por una cola, así el
+        # stream los va emitiendo mientras tanto. Antes era un `await` de varios
+        # minutos: el usuario veía "init pendiente" y después nada hasta el
+        # final, con la auto-curación completamente invisible.
+        cola: asyncio.Queue = asyncio.Queue()
+        tarea = asyncio.create_task(
+            run_terraform_pipeline(db, conv.id, agent.id, on_progress=cola.put_nowait)
+        )
+        while True:
+            try:
+                yield await asyncio.wait_for(cola.get(), timeout=0.4)
+            except TimeoutError:
+                if tarea.done():
+                    break
+        while not cola.empty():          # lo que haya quedado al terminar
+            yield cola.get_nowait()
+        pipeline_result = await tarea
+
         if pipeline_result.cost_delta and pipeline_result.cost_delta.get("items"):
             yield {"type": "cost_estimate", "delta": pipeline_result.cost_delta}
 

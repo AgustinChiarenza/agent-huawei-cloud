@@ -149,10 +149,29 @@ async function sendTerraformStream(rawText, text) {
         } else if (ev.type === "file") {
           files[ev.name] = true;
         } else if (ev.type === "pipeline") {
-          if (ev.step && ev.label) stageLabel = ev.label;
-          if (ev.step && pipelineOk.hasOwnProperty(ev.step)) {
+          // Los eventos llegan ahora MIENTRAS corre el pipeline, no al final.
+          // `pending` marca que la etapa arrancó; el mismo step vuelve con `ok`
+          // cuando termina.
+          if (ev.label) {
+            stageLabel = ev.label;
+          } else if (ev.pending) {
+            stageLabel = `terraform ${ev.step}…`;
+          } else if (ev.step) {
+            stageLabel = `terraform ${ev.step} — ${ev.ok ? "OK" : "falló"}`;
+          }
+          if (ev.step && pipelineOk.hasOwnProperty(ev.step) && !ev.pending) {
             pipelineOk[ev.step] = !!ev.ok;
           }
+          if (ev.step === "heal") pipelineOk.heal = ev.attempt;
+          renderLive(true);
+        } else if (ev.type === "tool_step") {
+          // Un paso del agente (o de un sub-agente) que terminó. Con varias
+          // herramientas encadenadas, un turno tarda más de un minuto: sin esto
+          // el usuario espera en silencio.
+          stageLabel = ev.ok
+            ? `${ev.label} — listo${ev.ms ? ` (${(ev.ms / 1000).toFixed(1)}s)` : ""}`
+            : `${ev.label} — sin resultado`;
+          renderLive(true);
         } else if (ev.type === "cost_estimate" && ev.delta) {
           const d = ev.delta;
           const delta = d.monthly_delta || 0;

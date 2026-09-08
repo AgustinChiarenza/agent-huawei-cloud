@@ -427,12 +427,16 @@ _PROMPT_AGENTE = (
 )
 
 
-async def _correr_agente(user_message: str) -> dict | None:
+async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
     """Corre el loop de tools sobre el MCP. None si no aplica (que siga el ruteo).
 
     El `ejecutar` que se le pasa al loop es el punto donde se valida: el nombre
     de la tool lo eligió el modelo y puede estar inventado o ser de escritura,
     así que pasa por `call_tool`, que aplica la allowlist igual que siempre.
+
+    `on_progress` recibe un aviso por cada tool que termina. Con sub-agentes un
+    turno puede tardar más de un minuto: sin esto, el usuario espera en silencio
+    sin saber si está pasando algo.
     """
     if not user_message:
         return None
@@ -488,7 +492,19 @@ async def _correr_agente(user_message: str) -> dict | None:
             mensajes.append({"role": "system", "content": contexto_cuenta})
         mensajes.append({"role": "user", "content": user_message})
 
-        res = await agent_loop.correr(mensajes, herramientas, ejecutar)
+        def _aviso(paso) -> None:
+            if on_progress is None:
+                return
+            # Los nombres internos no le dicen nada al usuario: consultar_finops
+            # es "consultando facturación".
+            legible = {
+                "consultar_finops": "Consultando facturación",
+                "consultar_inventario": "Consultando el inventario",
+            }.get(paso.tool, f"Consultando {paso.tool}")
+            on_progress({"type": "tool_step", "tool": paso.tool, "ok": paso.ok,
+                         "ms": paso.ms, "label": legible})
+
+        res = await agent_loop.correr(mensajes, herramientas, ejecutar, on_paso=_aviso)
         if not res.pasos:
             # El modelo no pidió ninguna tool: no es una consulta de infra.
             return None
@@ -508,7 +524,8 @@ async def _correr_agente(user_message: str) -> dict | None:
         return None
 
 
-async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> dict:
+async def call_tool(url: str, tool_name: str, arguments: dict | None = None,
+                    on_progress=None) -> dict:
     """Call a tool on an MCP server.
 
     If tool_name is generic ("execute"), routes by intent:
@@ -525,7 +542,7 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None) -> 
         #    resultado y decide si necesita otra. Es lo que el ruteo por regex
         #    no podía hacer — elegía una y devolvía eso.
         if AGENT_TOOL_CALLING and MCP_HUAWEI_URL:
-            resultado = await _correr_agente(user_message)
+            resultado = await _correr_agente(user_message, on_progress=on_progress)
             if resultado is not None:
                 return resultado
 

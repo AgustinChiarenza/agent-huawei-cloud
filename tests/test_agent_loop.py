@@ -248,3 +248,27 @@ async def test_si_una_falla_las_otras_igual_responden(modelo):
     res = await _correr(ejecutar)
     estados = {p.tool: p.ok for p in res.pasos}
     assert estados == {"buena": True, "rota": False}
+
+
+async def test_avisa_de_la_rapida_sin_esperar_a_la_lenta(modelo):
+    """Con dos tools en paralelo (17s y 42s medidos en producción), esperar al
+    gather hacía que los dos avisos aparecieran juntos al final."""
+    import asyncio
+    modelo["respuestas"] = [_pide_varias("lenta", "rapida"), _responde("ok")]
+    avisos = []
+
+    async def ejecutar(n, a):
+        await asyncio.sleep(0.3 if n == "lenta" else 0.02)
+        return {"status": "ok", "result": n}
+
+    async def correr():
+        return await agent_loop.correr(
+            [{"role": "user", "content": "x"}], TOOLS, ejecutar,
+            on_paso=lambda p: avisos.append(p.tool),
+        )
+
+    tarea = asyncio.create_task(correr())
+    await asyncio.sleep(0.15)          # a mitad de camino
+    assert avisos == ["rapida"], f"la rápida ya tenía que haber avisado: {avisos}"
+    await tarea
+    assert avisos == ["rapida", "lenta"]

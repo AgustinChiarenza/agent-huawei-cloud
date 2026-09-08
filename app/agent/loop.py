@@ -137,7 +137,17 @@ async def correr(
             ms = int((time.monotonic() - t_paso) * 1000)
             texto = str(salida.get("result", ""))[:8000]
             ok = salida.get("status") in ("ok", "success")
-            return tc, Paso(nombre, args, ok, texto[:500], ms), texto
+            paso = Paso(nombre, args, ok, texto[:500], ms)
+            # El aviso sale acá, apenas ESTA tool termina. Si esperáramos al
+            # gather, con dos tools en paralelo (17s y 42s) los dos avisos
+            # aparecerían juntos a los 42s: progreso que llega cuando ya no
+            # sirve. El registro ordenado se arma después.
+            if on_paso is not None:
+                try:
+                    on_paso(paso)
+                except Exception as e:  # noqa: BLE001 — un observador roto no corta el turno
+                    logger.warning("agent.loop: on_paso falló: %s", e)
+            return tc, paso, texto
 
         salidas = (
             [await _una(tool_calls[0])] if len(tool_calls) == 1
@@ -150,12 +160,6 @@ async def correr(
             res.pasos.append(paso)
             logger.info("agent.loop: paso %d tool=%s ok=%s %dms",
                         paso_n + 1, paso.tool, paso.ok, paso.ms)
-            if on_paso is not None:
-                try:
-                    on_paso(paso)
-                except Exception as e:  # noqa: BLE001 — un observador roto no corta el turno
-                    logger.warning("agent.loop: on_paso falló: %s", e)
-
             historial.append({
                 "role": "tool",
                 "tool_call_id": tc.get("id") or paso.tool,
