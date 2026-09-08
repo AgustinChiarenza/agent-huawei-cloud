@@ -300,10 +300,13 @@ def _hwc_region() -> str:
 AGENT_TOOL_CALLING = os.getenv("AGENT_TOOL_CALLING", "1") == "1"
 
 # Sub-agentes: en vez de ver las 23 tools, el agente principal ve un especialista
-# por dominio y le delega. Cuesta una llamada más al modelo y mantiene el ruido
-# de los resultados crudos fuera de su contexto. Default 0 hasta medirlo con los
-# mismos evals que se usaron para function calling.
-AGENT_SUBAGENTS = os.getenv("AGENT_SUBAGENTS", "0") == "1"
+# por dominio y le delega. Cada especialista trabaja con SUS herramientas y
+# devuelve texto, así que el ruido de los resultados crudos no le come el
+# contexto al principal — que es lo que hace que responda mejor cuando la
+# pregunta toca varios dominios. Cuesta una llamada más al modelo; como las
+# delegaciones de una misma vuelta corren en paralelo, no cuesta el doble de
+# tiempo.
+AGENT_SUBAGENTS = os.getenv("AGENT_SUBAGENTS", "1") == "1"
 
 _PROMPT_DECISION = (
     "Sos el router de herramientas de un copiloto de Huawei Cloud. Decidí si el "

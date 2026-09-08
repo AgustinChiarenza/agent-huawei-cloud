@@ -16,8 +16,10 @@ tools" y "podés dejarlo suelto contra la cuenta de alguien":
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -26,10 +28,12 @@ from .. import maas_client
 
 logger = logging.getLogger(__name__)
 
-# Un pedido normal se resuelve en 1-3 tools. Con 6 hay margen para encadenar sin
-# dejar que un modelo enroscado siga pidiendo para siempre.
-MAX_PASOS = 6
-MAX_SEGUNDOS = 180.0
+# El tope existe para que un modelo enroscado no siga para siempre, no para
+# ahorrar: un pedido que necesita 10 consultas tiene que poder hacerlas. Como
+# las tools de cada vuelta corren en paralelo, más pasos no significa
+# proporcionalmente más tiempo.
+MAX_PASOS = int(os.getenv("AGENT_MAX_PASOS", "12"))
+MAX_SEGUNDOS = float(os.getenv("AGENT_MAX_SEGUNDOS", "300"))
 
 
 @dataclass
@@ -117,7 +121,12 @@ async def correr(
             "tool_calls": tool_calls,
         })
 
-        for tc in tool_calls:
+        # Las tools de una misma vuelta se ejecutan EN PARALELO. El modelo las
+        # pidió juntas porque son independientes: en serie, "cuánto gasté y qué
+        # ECS tengo" tardaba la suma de las dos (17s + 22s medidos contra el MCP
+        # real); en paralelo, lo que tarde la más lenta. Con sub-agentes la
+        # diferencia es mayor todavía, porque cada uno corre su propio loop.
+        async def _una(tc: dict) -> tuple[dict, Paso, str]:
             nombre = (tc.get("function") or {}).get("name") or ""
             args = _args_de(tc)
             t_paso = time.monotonic()
@@ -128,9 +137,19 @@ async def correr(
             ms = int((time.monotonic() - t_paso) * 1000)
             texto = str(salida.get("result", ""))[:8000]
             ok = salida.get("status") in ("ok", "success")
-            paso = Paso(nombre, args, ok, texto[:500], ms)
+            return tc, Paso(nombre, args, ok, texto[:500], ms), texto
+
+        salidas = (
+            [await _una(tool_calls[0])] if len(tool_calls) == 1
+            else list(await asyncio.gather(*(_una(tc) for tc in tool_calls)))
+        )
+
+        # El orden de los resultados sigue al de los tool_calls, no al de
+        # finalización: el modelo espera una respuesta por cada uno, en su orden.
+        for tc, paso, texto in salidas:
             res.pasos.append(paso)
-            logger.info("agent.loop: paso %d tool=%s ok=%s %dms", paso_n + 1, nombre, ok, ms)
+            logger.info("agent.loop: paso %d tool=%s ok=%s %dms",
+                        paso_n + 1, paso.tool, paso.ok, paso.ms)
             if on_paso is not None:
                 try:
                     on_paso(paso)
@@ -139,8 +158,8 @@ async def correr(
 
             historial.append({
                 "role": "tool",
-                "tool_call_id": tc.get("id") or nombre,
-                "name": nombre,
+                "tool_call_id": tc.get("id") or paso.tool,
+                "name": paso.tool,
                 "content": texto or "(sin resultado)",
             })
     else:

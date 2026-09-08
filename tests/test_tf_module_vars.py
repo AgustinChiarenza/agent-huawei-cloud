@@ -148,3 +148,61 @@ def test_el_pipeline_completo_lo_aplica(tmp_path):
     texto = (tmp_path / "main.tf").read_text()
     assert "access_key = var.access_key" in texto, texto
     assert "secret_key = var.secret_key" in texto
+
+
+# --- gateway_ip derivado del CIDR -------------------------------------------
+
+def test_completa_el_gateway_que_el_modelo_olvida(tmp_path):
+    """El provider exige gateway_ip y los tres modelos lo olvidan seguido.
+    Es la primera IP usable del CIDR: no hay razón para depender del modelo."""
+    from app.tf_reconciler import _completar_gateway_de_subnets
+
+    (tmp_path / "main.tf").write_text(
+        'resource "huaweicloud_vpc_subnet" "a" {\n'
+        '  name   = "sub-a"\n  cidr   = "10.0.1.0/24"\n  vpc_id = "x"\n}\n',
+        encoding="utf-8")
+
+    _completar_gateway_de_subnets(tmp_path)
+
+    assert 'gateway_ip = "10.0.1.1"' in (tmp_path / "main.tf").read_text()
+
+
+def test_no_pisa_un_gateway_declarado(tmp_path):
+    from app.tf_reconciler import _completar_gateway_de_subnets
+
+    (tmp_path / "main.tf").write_text(
+        'resource "huaweicloud_vpc_subnet" "a" {\n'
+        '  cidr       = "10.0.1.0/24"\n  gateway_ip = "10.0.1.254"\n}\n',
+        encoding="utf-8")
+
+    _completar_gateway_de_subnets(tmp_path)
+
+    texto = (tmp_path / "main.tf").read_text()
+    assert "10.0.1.254" in texto
+    assert texto.count("gateway_ip") == 1
+
+
+def test_varias_subnets_cada_una_con_su_gateway(tmp_path):
+    from app.tf_reconciler import _completar_gateway_de_subnets
+
+    (tmp_path / "main.tf").write_text(
+        'resource "huaweicloud_vpc_subnet" "a" {\n  cidr = "10.0.1.0/24"\n}\n'
+        'resource "huaweicloud_vpc_subnet" "b" {\n  cidr = "172.16.8.0/22"\n}\n',
+        encoding="utf-8")
+
+    _completar_gateway_de_subnets(tmp_path)
+
+    texto = (tmp_path / "main.tf").read_text()
+    assert 'gateway_ip = "10.0.1.1"' in texto
+    assert 'gateway_ip = "172.16.8.1"' in texto
+
+
+def test_un_cidr_invalido_no_rompe(tmp_path):
+    from app.tf_reconciler import _completar_gateway_de_subnets
+
+    (tmp_path / "main.tf").write_text(
+        'resource "huaweicloud_vpc_subnet" "a" {\n  cidr = "no-es-un-cidr"\n}\n',
+        encoding="utf-8")
+
+    _completar_gateway_de_subnets(tmp_path)  # no debe lanzar
+    assert "gateway_ip" not in (tmp_path / "main.tf").read_text()

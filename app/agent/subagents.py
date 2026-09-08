@@ -56,7 +56,7 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "Devolvé una respuesta corta en español, con los números que importan — "
             "no vuelques listados completos."
         ),
-        "max_pasos": 4,
+        "max_pasos": 8,
     },
     "inventario": {
         "descripcion": (
@@ -71,7 +71,7 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "falta (por ejemplo: listar VPCs y después sus subnets). Devolvé una respuesta "
             "corta en español con los recursos y datos relevantes — no vuelques el JSON crudo."
         ),
-        "max_pasos": 5,
+        "max_pasos": 10,
     },
 }
 

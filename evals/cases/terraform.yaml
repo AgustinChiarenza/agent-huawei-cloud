@@ -27,3 +27,27 @@
   needs_llm: true
   prompt: "Qué es una security group en Huawei Cloud? Explicámelo en dos oraciones."
   expect: { sin_hcl: true }
+
+# --- Casos difíciles: dependencias entre recursos y varios a la vez ---------
+# Los cuatro de arriba los pasa hasta el modelo más chico. Estos existen para
+# poder comparar modelos: si todos los casos pasan siempre, el eval no sirve
+# para elegir.
+
+- id: tf.stack_completo
+  kind: hcl
+  needs_llm: true
+  prompt: >
+    Armá en la-south-2 una VPC 10.0.0.0/16 con dos subnets (10.0.1.0/24 en
+    la-south-2a y 10.0.2.0/24 en la-south-2b), un security group que permita SSH
+    sólo desde 200.5.5.5/32, dos ECS s6.small.1 (una por subnet) usando ese
+    security group, y un ELB público que balancee entre las dos.
+  expect: { hcl_valido: true }
+
+- id: tf.dependencias_y_outputs
+  kind: hcl
+  needs_llm: true
+  prompt: >
+    Creá un bucket OBS para logs y una ECS en una VPC nueva, donde la ECS tenga
+    una EIP asociada. Exportá como outputs la IP pública de la ECS, el id de la
+    VPC y el nombre del bucket, referenciando los recursos entre sí.
+  expect: { hcl_valido: true }

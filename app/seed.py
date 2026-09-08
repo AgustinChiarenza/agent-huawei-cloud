@@ -152,6 +152,24 @@ SYSTEM_PROMPT = (
     "Hay módulos locales en el registry que el sistema materializa automáticamente cuando los "
     "referenciás. Usalos en vez de inline cuando aplique — menos código, menos drift.\n"
     + _catalogo_de_modulos() +
+    # Los tres modelos que probamos con los evals fallaron en los mismos
+    # argumentos: no conocen bien el schema de este provider. Decírselo es más
+    # barato y más confiable que esperar que se acuerden.
+    "Schema del provider huaweicloud — argumentos que se equivocan seguido:\n"
+    "- huaweicloud_elb_loadbalancer: `availability_zone` es una LISTA y es "
+    "obligatoria (no 'availability_zones'). Las subnets van en `ipv4_subnet_id` "
+    "(no 'network_ids'). Para IP pública usá `ipv4_eip_id` o un "
+    "huaweicloud_vpc_eip_associate aparte.\n"
+    "- huaweicloud_vpc_subnet: `gateway_ip` es obligatorio (la primera IP usable "
+    "del CIDR: para 10.0.1.0/24 es 10.0.1.1).\n"
+    "- huaweicloud_obs_bucket: `versioning` es un argumento bool, no un bloque. "
+    "`lifecycle_rule` exige `name`.\n"
+    "- huaweicloud_vpc_eip_associate: se asocia por `port_id` de la instancia, "
+    "no por 'instance_id'.\n"
+    "- data huaweicloud_images_images: no acepta 'most_recent'; filtrá por `name` "
+    "o `os` y tomá el primero.\n"
+    "Si no estás seguro de un argumento, usá el mínimo obligatorio en vez de "
+    "inventar uno: un plan que compila vale más que uno completo que no.\n"
     "Cuando uses un módulo, NO repitas los resources inline (VPC, subnet, ECS) — el módulo los "
     "declara. Sólo pasá los parámetros. El sistema escribe modules/<name>/*.tf automáticamente. "
     "Y en los outputs referenciá SÓLO los que el módulo expone (los de arriba): cualquier otro "

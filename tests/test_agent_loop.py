@@ -192,3 +192,59 @@ async def test_un_observador_roto_no_corta_el_turno(modelo):
         [{"role": "user", "content": "x"}], TOOLS, ejecutar, on_paso=observador_roto,
     )
     assert res.texto == "igual respondo"
+
+
+def _pide_varias(*nombres):
+    return {"content": "", "tool_calls": [
+        {"id": f"c{i}", "type": "function",
+         "function": {"name": n, "arguments": "{}"}} for i, n in enumerate(nombres)]}
+
+
+async def test_ejecuta_las_tools_de_una_vuelta_en_paralelo(modelo):
+    """En serie, "cuánto gasté y qué ECS tengo" tarda la suma de las dos."""
+    import asyncio
+    import time
+    modelo["respuestas"] = [_pide_varias("bss_total_cost", "ecs_list_servers"), _responde("listo")]
+
+    async def ejecutar(n, a):
+        await asyncio.sleep(0.3)
+        return {"status": "ok", "result": n}
+
+    t0 = time.monotonic()
+    res = await _correr(ejecutar)
+    transcurrido = time.monotonic() - t0
+
+    assert len(res.pasos) == 2
+    assert transcurrido < 0.55, f"tardó {transcurrido:.2f}s: parece que corrieron en serie"
+
+
+async def test_el_orden_de_las_respuestas_sigue_al_de_los_pedidos(modelo):
+    """El modelo espera una respuesta por cada tool_call, en su orden — aunque
+    la segunda termine antes que la primera."""
+    import asyncio
+    modelo["respuestas"] = [_pide_varias("lenta", "rapida"), _responde("ok")]
+
+    async def ejecutar(n, a):
+        await asyncio.sleep(0.3 if n == "lenta" else 0.01)
+        return {"status": "ok", "result": f"datos de {n}"}
+
+    res = await _correr(ejecutar)
+
+    assert res.tools_usadas == ["lenta", "rapida"]
+    ultimo = modelo["vistos"][-1]["messages"]
+    tools = [m for m in ultimo if m.get("role") == "tool"]
+    assert [t["name"] for t in tools] == ["lenta", "rapida"]
+    assert tools[0]["tool_call_id"] == "c0" and tools[1]["tool_call_id"] == "c1"
+
+
+async def test_si_una_falla_las_otras_igual_responden(modelo):
+    modelo["respuestas"] = [_pide_varias("buena", "rota"), _responde("ok")]
+
+    async def ejecutar(n, a):
+        if n == "rota":
+            raise RuntimeError("se cayó")
+        return {"status": "ok", "result": "datos"}
+
+    res = await _correr(ejecutar)
+    estados = {p.tool: p.ok for p in res.pasos}
+    assert estados == {"buena": True, "rota": False}

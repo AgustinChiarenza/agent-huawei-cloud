@@ -537,6 +537,57 @@ def _propagar_vars_a_modulos(work_dir: Path) -> None:
             p.write_text(salida, encoding="utf-8")
 
 
+_SUBNET_BLOQUE_RE = re.compile(r'resource\s+"huaweicloud_vpc_subnet"\s+"[^"]+"\s*\{')
+_CIDR_RE = re.compile(r'^\s*cidr\s*=\s*"([^"]+)"', re.M)
+_GATEWAY_RE = re.compile(r'^\s*gateway_ip\s*=', re.M)
+
+
+def _gateway_de(cidr: str) -> str | None:
+    """Primera IP usable de la red, que es lo que Huawei espera como gateway."""
+    import ipaddress
+
+    try:
+        red = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return None
+    hosts = red.hosts()
+    try:
+        return str(next(hosts))
+    except StopIteration:
+        return None
+
+
+def _completar_gateway_de_subnets(work_dir: Path) -> None:
+    """Rellena `gateway_ip` en las subnets que no lo declaran.
+
+    El provider lo exige y el modelo lo olvida seguido — los tres modelos que
+    probamos fallaron alguna vez por esto. Es derivable del CIDR, así que no hay
+    razón para depender de que el modelo se acuerde: la primera IP usable de la
+    red es el gateway.
+    """
+    for p in work_dir.glob("*.tf"):
+        texto = p.read_text(encoding="utf-8", errors="replace")
+        salida = texto
+        for m in reversed(list(_SUBNET_BLOQUE_RE.finditer(texto))):
+            apertura = texto.index("{", m.start())
+            cierre = _fin_de_bloque(texto, apertura)
+            if cierre == -1:
+                continue
+            cuerpo = texto[apertura + 1:cierre]
+            if _GATEWAY_RE.search(cuerpo):
+                continue
+            cidr = _CIDR_RE.search(cuerpo)
+            if not cidr:
+                continue
+            gw = _gateway_de(cidr.group(1))
+            if not gw:
+                continue
+            salida = salida[:apertura + 1] + f'\n  gateway_ip = "{gw}"' + salida[apertura + 1:]
+            logger.info("Reconciler: subnet sin gateway_ip → %s (de %s)", gw, cidr.group(1))
+        if salida != texto:
+            p.write_text(salida, encoding="utf-8")
+
+
 def _reconcile_tf_files(work_dir: Path) -> None:
     tf_files = [p for p in work_dir.glob("*.tf")]
     if not tf_files:
@@ -554,6 +605,7 @@ def _reconcile_tf_files(work_dir: Path) -> None:
     _ensure_modules(work_dir)
     # Después de materializar los módulos: ya se puede leer qué exigen.
     _propagar_vars_a_modulos(work_dir)
+    _completar_gateway_de_subnets(work_dir)
     tf_files = [p for p in work_dir.glob("*.tf")]
 
     declared: set[str] = set()
