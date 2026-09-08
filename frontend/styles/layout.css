@@ -70,8 +70,23 @@
 
 /* chips de región / modelo / project (command bar) */
 .cmd-chips { display: flex; gap: var(--space-2); align-items: center; }
-.cmd-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--surface-3); border: 1px solid var(--border-2); color: var(--text-secondary); font-family: var(--font-mono); }
-.cmd-chip .cmd-chip-val { color: var(--text-strong); }
+.cmd-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--text-xs); padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1); border: 1px solid var(--border-1);
+  color: var(--text-placeholder); font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.cmd-chip .cmd-chip-val { color: var(--text-secondary); }
+
+/* Cluster de acciones a la derecha: una hairline lo separa del contexto.
+   Sin ella los ocho iconos de la topbar se leen como una sola fila indistinta. */
+.topbar #insights-bell { position: relative; margin-inline-start: var(--space-3); }
+.topbar #insights-bell::before {
+  content: ""; position: absolute; inset-block: 22%; left: calc(var(--space-3) / -1);
+  width: 1px; background: var(--border-1);
+}
 
 /* Icon buttons (collapse, theme, sidebar toggle) */
 .icon-btn {

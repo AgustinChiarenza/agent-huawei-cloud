@@ -146,10 +146,15 @@
   /* Punteros gruesos: nada interactivo por debajo del mínimo táctil.
      Sólo en `coarse` — en desktop achicaría el chrome sin motivo. */
   @media (pointer: coarse) {
-    button, [role="button"], select, summary, .nav-btn, .icon-btn, .side-link {
+    /* Lista curada, no `button` a secas: estirar TODO botón a 44px deforma
+       los chips y los botoncitos inline (un "+ Nuevo" de 44px de alto se ve
+       roto, no accesible). Los controles chicos crecen por padding. */
+    .nav-btn, .icon-btn, .side-link, .view-btn, select, summary,
+    #send-btn, #attach-btn, #mic-btn, .login-submit {
       min-block-size: var(--tap-min);
     }
     .icon-btn { inline-size: var(--tap-min); }
+    .new-btn { padding-block: 6px; padding-inline: var(--space-3); }
   }
 
   /* El scroll de un panel no arrastra la página detrás. */
