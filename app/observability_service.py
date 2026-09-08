@@ -484,8 +484,21 @@ def list_all_resources(
             limit=min(200, limit - len(out)),
             marker=marker,
         )
-        resp = _safe(lambda req=req: obs_client.client("rms").list_all_resources(req))
-        if resp is None:
+        try:
+            resp = obs_client.client("rms").list_all_resources(req)
+        except ObsError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # Una tabla vacía y "RMS no contestó" se veían igual: el modo "Toda
+            # la cuenta" mostraba cero recursos sin decir por qué. Si falla la
+            # primera página no hay nada que mostrar → que se vea el motivo. Si
+            # ya trajimos algo, devolvemos lo parcial y lo dejamos en el log.
+            logger.warning("RMS list_all_resources falló (traídos %d): %s", len(out), e)
+            if not out:
+                raise ObsError(
+                    "RMS no respondió el inventario de la cuenta. Puede ser permisos "
+                    f"(rms:resources:list) o que el servicio no esté habilitado. Detalle: {e}"
+                ) from e
             break
         for r in getattr(resp, "resources", None) or []:
             try:

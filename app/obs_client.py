@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -154,14 +155,57 @@ _regiones_cache: dict[str, tuple[float, list[str]]] = {}
 _REGIONES_TTL = 900.0
 
 
+# Una región de Huawei tiene forma `xx-zona-N` (la-south-2, sa-argentina-1,
+# eu-west-101). IAM devuelve además proyectos que no son regiones — "MOS" es el
+# caso típico — y meterlos en el fan-out son 8 listers que fallan por nada.
+_RE_REGION = re.compile(r"^[a-z]{2,3}-[a-z]+-\d+$")
+
+
+def _regiones_por_rms(creds: Creds) -> list[str]:
+    """Regiones donde la cuenta tiene recursos DE VERDAD, según RMS.
+
+    RMS es global: una sola llamada devuelve recursos de toda la cuenta, cada uno
+    con su `region_id`. Es mejor fuente que IAM, que lista las regiones donde la
+    cuenta *podría* operar (16 en una cuenta común, la mayoría vacías).
+    """
+    from huaweicloudsdkrms.v1 import ListAllResourcesRequest
+
+    cli = _build_client("rms", creds)
+    vistas: list[str] = []
+    marker = None
+    for _ in range(5):  # muestreo: 1000 recursos alcanzan para saber qué regiones hay
+        resp = cli.list_all_resources(ListAllResourcesRequest(limit=200, marker=marker))
+        for r in getattr(resp, "resources", None) or []:
+            rid = getattr(r, "region_id", None)
+            if rid and rid not in vistas:
+                vistas.append(rid)
+        page_info = getattr(resp, "page_info", None)
+        marker = getattr(page_info, "next_marker", None) if page_info else None
+        if not marker:
+            break
+    return [r for r in vistas if _RE_REGION.match(r)]
+
+
+def _regiones_por_iam(creds: Creds) -> list[str]:
+    """Regiones donde la cuenta tiene proyecto habilitado. Fallback de RMS:
+    incluye regiones vacías, pero funciona sin permiso de RMS."""
+    from huaweicloudsdkiam.v3 import KeystoneListProjectsRequest
+
+    client = _build_client("iam", creds, with_project=False)
+    resp = client.keystone_list_projects(KeystoneListProjectsRequest())
+    nombres = {getattr(p, "name", "") for p in (getattr(resp, "projects", None) or [])}
+    # IAM devuelve también sub-proyectos con sufijo (region_xxx) y entradas que
+    # no son regiones (MOS).
+    return sorted(n for n in nombres if _RE_REGION.match(n or ""))
+
+
 def regiones_de_la_cuenta() -> list[str]:
-    """Regiones donde la cuenta tiene proyecto habilitado.
+    """Regiones sobre las que se arma el inventario.
 
-    Sale de IAM, que es la fuente autoritativa: un proyecto por región. Es lo
-    que permite mirar toda la cuenta en vez de sólo la región del login — un
-    cliente con infra en tres regiones veía un tercio de la suya.
-
-    Si IAM falla, devuelve la región de las credenciales: mejor una que ninguna.
+    Primero RMS (dónde hay recursos), después IAM (dónde podría haberlos) y por
+    último la del login: mejor una que ninguna. Es lo que permite mirar toda la
+    cuenta en vez de sólo la región del login — un cliente con infra en tres
+    regiones veía un tercio de la suya.
     """
     creds = require_creds()
     cuenta = _ak_fingerprint(creds.ak)
@@ -170,30 +214,26 @@ def regiones_de_la_cuenta() -> list[str]:
     if hit and ahora - hit[0] < _REGIONES_TTL:
         return hit[1]
 
-    try:
-        from huaweicloudsdkiam.v3 import KeystoneListProjectsRequest
-
-        client = _build_client("iam", creds, with_project=False)
-        resp = client.keystone_list_projects(KeystoneListProjectsRequest())
-        nombres = {
-            getattr(p, "name", "") for p in (getattr(resp, "projects", None) or [])
-        }
-        # IAM devuelve también sub-proyectos con sufijo (region_xxx). Nos quedamos
-        # con los nombres que son una región a secas.
-        regiones = sorted(n for n in nombres if n and "_" not in n)
-        if not regiones:
-            regiones = [creds.region]
-    except Exception as e:  # noqa: BLE001 — sin IAM seguimos con la región del login
-        logger.warning("no se pudieron descubrir las regiones de la cuenta: %s", e)
+    regiones: list[str] = []
+    for fuente, fn in (("RMS", _regiones_por_rms), ("IAM", _regiones_por_iam)):
+        try:
+            regiones = fn(creds)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("regiones vía %s falló: %s", fuente, e)
+            continue
+        if regiones:
+            logger.info("regiones de la cuenta (vía %s): %s", fuente, ", ".join(regiones))
+            break
+    if not regiones:
         regiones = [creds.region]
 
-    # La región del login primero: es la que el usuario espera ver arriba.
+    # La región del login primero: es la que el usuario espera ver arriba, y es
+    # la que sobrevive al tope de `HUAWEI_MAX_REGIONES`.
     if creds.region in regiones:
         regiones.remove(creds.region)
     regiones.insert(0, creds.region)
 
     _regiones_cache[cuenta] = (ahora, regiones)
-    logger.info("regiones de la cuenta: %s", ", ".join(regiones))
     return regiones
 
 
@@ -214,8 +254,17 @@ def _resolve_project_id(creds: Creds, region: str) -> str:
     raise ObsError(f"No se encontró project_id para la región {region}")
 
 
+# Servicios globales: un solo endpoint para toda la cuenta y credenciales de
+# dominio, no de proyecto. El SDK lo valida y rechaza BasicCredentials con
+# "credential type error, supported credential type is GlobalCredentials".
+# (BSS también es global pero tiene su propio builder, `bss_client`.)
+_GLOBAL_SERVICES = frozenset({"rms"})
+
+
 def _build_client(service: str, creds: Creds, with_project: bool = True) -> Any:
     region_obj = _resolve_region(service, creds.region)
+    if service in _GLOBAL_SERVICES:
+        return _build_global_client(service, creds, region_obj)
     bc = BasicCredentials(ak=creds.ak, sk=creds.sk)
     if with_project:
         bc = BasicCredentials(ak=creds.ak, sk=creds.sk, project_id=_project_id_for(creds, creds.region))
@@ -223,6 +272,16 @@ def _build_client(service: str, creds: Creds, with_project: bool = True) -> Any:
     mod = importlib.import_module(client_mod)
     Client = getattr(mod, client_cls)
     return Client.new_builder().with_credentials(bc).with_region(region_obj).build()
+
+
+def _build_global_client(service: str, creds: Creds, region_obj: Any) -> Any:
+    """Cliente de un servicio global (RMS). Ver `_GLOBAL_SERVICES`."""
+    from huaweicloudsdkcore.auth.credentials import GlobalCredentials
+
+    _, _, client_mod, client_cls = _SERVICES[service]
+    Client = getattr(importlib.import_module(client_mod), client_cls)
+    gc = GlobalCredentials(ak=creds.ak, sk=creds.sk)
+    return Client.new_builder().with_credentials(gc).with_region(region_obj).build()
 
 
 def client(service: str) -> Any:

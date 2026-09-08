@@ -169,3 +169,48 @@ def test_rightsizing_pide_las_metricas_en_la_region_del_ecs(monkeypatch):
     monkeypatch.setattr(rightsizing.observability_service, "get_metric", _fake_metric)
     rightsizing._ecs_cpu_avg_7d("ecs-1", "cn-north-4")
     assert regiones_consultadas == ["cn-north-4"]
+
+
+# --- De dónde salen las regiones -------------------------------------------
+# IAM lista las regiones donde la cuenta PODRÍA operar (16 en una cuenta común,
+# casi todas vacías) e incluye entradas que no son regiones, como "MOS". Meter
+# eso en el fan-out son 8 listers que fallan por nada, y con el tope de
+# MAX_REGIONES el orden alfabético dejaba afuera regiones que sí tenían recursos.
+
+def test_prefiere_las_regiones_donde_hay_recursos(monkeypatch):
+    monkeypatch.setattr(obs_client, "_regiones_por_rms",
+                        lambda c: ["la-south-2", "sa-argentina-1"])
+    monkeypatch.setattr(obs_client, "_regiones_por_iam",
+                        lambda c: pytest.fail("con RMS disponible no hace falta IAM"))
+    assert obs_client.regiones_de_la_cuenta() == ["la-south-2", "sa-argentina-1"]
+
+
+def test_si_no_hay_RMS_cae_a_IAM(monkeypatch):
+    monkeypatch.setattr(obs_client, "_regiones_por_rms",
+                        lambda c: (_ for _ in ()).throw(RuntimeError("sin permiso rms")))
+    monkeypatch.setattr(obs_client, "_regiones_por_iam", lambda c: ["cn-north-4", "la-south-2"])
+    assert obs_client.regiones_de_la_cuenta() == ["la-south-2", "cn-north-4"]
+
+
+def test_si_no_hay_nada_queda_la_del_login(monkeypatch):
+    monkeypatch.setattr(obs_client, "_regiones_por_rms", lambda c: [])
+    monkeypatch.setattr(obs_client, "_regiones_por_iam", lambda c: [])
+    assert obs_client.regiones_de_la_cuenta() == ["la-south-2"]
+
+
+@pytest.mark.parametrize("nombre", ["MOS", "la-south-2_subproyecto", "", "eu-west"])
+def test_lo_que_no_es_una_region_no_entra(nombre):
+    assert not obs_client._RE_REGION.match(nombre)
+
+
+@pytest.mark.parametrize("nombre", ["la-south-2", "sa-argentina-1", "cn-north-4", "eu-west-101"])
+def test_las_regiones_de_verdad_pasan(nombre):
+    assert obs_client._RE_REGION.match(nombre)
+
+
+def test_la_del_login_va_primera_y_sobrevive_al_tope(monkeypatch):
+    """El tope corta por el final; si la del login no fuera primera, una cuenta
+    con 16 regiones podía no mirar justamente la que el usuario está viendo."""
+    monkeypatch.setattr(obs_client, "_regiones_por_rms",
+                        lambda c: ["af-north-1", "af-south-1", "la-south-2"])
+    assert obs_client.regiones_de_la_cuenta()[0] == "la-south-2"
