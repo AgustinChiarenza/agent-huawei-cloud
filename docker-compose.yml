@@ -43,14 +43,18 @@ services:
     restart: unless-stopped
 
   # MCP de Huawei Cloud Ops (ECS/VPC/OBS...) + BSS (billing/cost). Imagen local
-  # autocontenida (MCP/mcp-huawei-cloud-master/hwc-ops-bss) con tools BSS.
+  # autocontenida (MCP/mcp-huawei-cloud/hwc-ops-bss) con tools BSS.
   # AK/SK desde .env vía interpolación de compose; BSS usa GlobalCredentials.
   hwc-ops-mcp:
-    # Build autocontenido desde MCP/mcp-huawei-cloud-master/hwc-ops-bss, que trae
+    # Build autocontenido desde MCP/mcp-huawei-cloud/hwc-ops-bss, que trae
     # el paquete mcp_server_hwc_ops como source (base + tools BSS + credenciales
     # por request). Antes esto era un FROM de la imagen del SWR privado: sin
     # acceso a ese registry no había forma de levantarlo ni de auditar el server.
-    build: ./MCP/mcp-huawei-cloud-master/hwc-ops-bss
+    #
+    # Ese directorio es un submodule: en un clone sin --recurse-submodules está
+    # vacío y este build falla. `make up` lo inicializa; a mano es
+    # `git submodule update --init --recursive`.
+    build: ./MCP/mcp-huawei-cloud/hwc-ops-bss
     image: hwc-ops-bss:dev
     command: ["-t", "http", "-p", "8080"]
     environment:

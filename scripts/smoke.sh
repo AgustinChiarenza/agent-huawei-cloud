@@ -17,6 +17,14 @@ limpiar() {
 }
 trap limpiar EXIT
 
+# hwc-ops-mcp se buildea desde MCP/mcp-huawei-cloud, que es un submodule. En un
+# clone sin --recurse-submodules el directorio está vacío y compose falla con un
+# "failed to read dockerfile" que no dice nada.
+if [ ! -f MCP/mcp-huawei-cloud/hwc-ops-bss/Dockerfile ]; then
+  echo "[smoke] inicializando submodule MCP/mcp-huawei-cloud"
+  git submodule update --init --recursive MCP/mcp-huawei-cloud
+fi
+
 echo "[smoke] volumen limpio"
 docker compose down -v >/dev/null 2>&1 || true
 

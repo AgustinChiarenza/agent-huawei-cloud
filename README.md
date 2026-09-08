@@ -43,6 +43,15 @@ Backend FastAPI ── /api/*
 
 ## Levantar
 
+Los MCP viven en un submodule, así que el clone lo tiene que traer:
+
+```bash
+git clone --recurse-submodules https://github.com/AgustinChiarenza/agent-huawei-cloud.git
+```
+
+Si ya lo clonaste sin eso: `git submodule update --init --recursive` (o `make up`,
+que lo hace solo).
+
 ```bash
 docker compose up --build
 # → https://localhost
@@ -69,8 +78,15 @@ Los dos MCP se buildean/bajan solos con el compose, sin registries privados:
 
 | MCP | Origen | Puerto host |
 |-----|--------|-------------|
-| `hwc-ops-mcp` | build local desde `MCP/mcp-huawei-cloud-master/hwc-ops-bss` | 8888 |
+| `hwc-ops-mcp` | build local desde `MCP/mcp-huawei-cloud/hwc-ops-bss` | 8888 |
 | `terraform-mcp` | imagen pública `hashicorp/terraform-mcp-server` | 8088 |
+
+`MCP/mcp-huawei-cloud` es un **submodule** de
+[`mcp-huawei-cloud`](https://github.com/AgustinChiarenza/mcp-huawei-cloud), que es
+la fuente única de los servers. Antes era una copia vendorizada acá adentro, y la
+copia se desincronizó: las descripciones de las tools de BSS se mejoraron en este
+repo y nunca volvieron al de origen. Para tocar un MCP: commitear en el submodule,
+pushear allá, y acá commitear el gitlink nuevo (`git add MCP/mcp-huawei-cloud`).
 
 `hwc-ops-mcp` expone 41 tools (38 ops read-only + 3 de BSS/billing) y corre en
 **modo multi-tenant**: no guarda credenciales propias. La app manda las del

@@ -58,6 +58,10 @@ services:
     restart: unless-stopped
 
   hwc-ops-mcp:
+    # Igual que en el compose de dev: build autocontenido desde el submodule, no
+    # un `image:` suelto. Antes esto asumía que hwc-ops-bss:dev ya existía en el
+    # host, así que en una máquina nueva `make prod` fallaba con "image not found".
+    build: ./MCP/mcp-huawei-cloud/hwc-ops-bss
     image: hwc-ops-bss:dev
     command: ["-t", "http", "-p", "8080"]
     environment:

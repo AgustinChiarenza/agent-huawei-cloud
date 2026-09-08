@@ -16,7 +16,12 @@ jobs:
       # Los tests no necesitan un secret real: no cifran nada que salga del runner.
       HWC_CRED_MASTER_KEY: Y2ktZmFrZS1tYXN0ZXIta2V5LW5vdC1mb3ItcHJvZCE=
     steps:
+      # `submodules` porque MCP/mcp-huawei-cloud es un submodule y
+      # tests/test_mcp_per_request_creds.py carga un archivo de ahí. Sin esto el
+      # directorio queda vacío y el test falla con un FileNotFoundError opaco.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: actions/setup-python@v5
         with:
@@ -77,7 +82,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint-test
     steps:
+      # Idem: el compose buildea hwc-ops-mcp desde MCP/mcp-huawei-cloud.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: .env mínimo con secretos de CI
         run: |

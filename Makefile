@@ -1,5 +1,5 @@
 # Huawei IaC Studio — tasks comunes.
-.PHONY: help install dev test test-front evals evals-llm smoke lint format migrate migrate-prod build prod up down logs traces
+.PHONY: help install dev test test-front evals evals-llm smoke lint format migrate migrate-prod submodules build prod up down logs traces
 
 PYTHON ?= python
 
@@ -16,6 +16,8 @@ help:
 	@echo "  format       - ruff format + black app tests"
 	@echo "  migrate      - alembic upgrade head (dev DB)"
 	@echo "  migrate-prod - alembic upgrade head (DATABASE_URL del env)"
+	@echo "  submodules   - git submodule update --init --recursive"
+	@echo "  up           - docker compose up --build -d (inicializa submodules)"
 	@echo "  build        - docker build"
 	@echo "  prod         - docker compose -f docker-compose.prod.yml up --build -d"
 	@echo "  down         - docker compose -f docker-compose.prod.yml down"
@@ -55,6 +57,14 @@ migrate:
 
 migrate-prod:
 	alembic upgrade head
+
+submodules:
+	git submodule update --init --recursive
+
+# `up` estaba declarado en .PHONY pero no tenía regla. Depende de submodules
+# porque el compose buildea hwc-ops-mcp desde MCP/mcp-huawei-cloud.
+up: submodules
+	docker compose up --build -d
 
 build:
 	docker build -t huawei-iac-studio:dev .

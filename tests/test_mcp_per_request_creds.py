@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-MODULE_PATH = ROOT / "MCP/mcp-huawei-cloud-master/hwc-ops-bss/mcp_server_hwc_ops" / "per_request_creds.py"
+MODULE_PATH = ROOT / "MCP/mcp-huawei-cloud/hwc-ops-bss/mcp_server_hwc_ops" / "per_request_creds.py"
 
 
 def _cargar_modulo(monkeypatch, *, require: bool, headers: dict | None):

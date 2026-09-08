@@ -1,0 +1,3 @@
+[submodule "MCP/mcp-huawei-cloud"]
+	path = MCP/mcp-huawei-cloud
+	url = https://github.com/AgustinChiarenza/mcp-huawei-cloud.git

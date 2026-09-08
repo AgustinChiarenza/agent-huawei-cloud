@@ -1,3 +1,0 @@
-service_code: hwc_ops
-transport: stdio
-port: 8888

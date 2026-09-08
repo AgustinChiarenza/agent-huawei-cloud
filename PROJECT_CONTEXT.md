@@ -87,7 +87,8 @@ INSIGHTS_BUDGET_MONTHLY=   (opcional)
 ## Cómo levantarlo (en otra máquina)
 
 ```bash
-git clone <este-repo> && cd agent-huawei-cloud
+git clone --recurse-submodules <este-repo> && cd agent-huawei-cloud
+# Si ya estaba clonado sin el submodule:  git submodule update --init --recursive
 cp .env.example .env   # o crear a mano (ver arriba)
 # generar Fernet key y pegarla en .env:
 python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -95,7 +96,7 @@ docker compose up -d --build
 # App en https://localhost (self-signed, puerto 443→8000)
 ```
 
-Requiere Docker + Docker Compose. Las imágenes de los MCPs (`terraform-mcp`, `hwc-ops-mcp`) viven en SWR de Huawei Cloud — ver `docker-compose.yml` para los `image:` exactos; si no tenés acceso al registry, construilas local o ajustá el `image:`.
+Requiere Docker + Docker Compose, nada más: `terraform-mcp` sale de la imagen pública de HashiCorp y `hwc-ops-mcp` se buildea local desde `MCP/mcp-huawei-cloud/hwc-ops-bss`. Ese directorio es un **submodule** del repo `mcp-huawei-cloud`, que es la fuente única del código de los MCPs — de ahí el `--recurse-submodules`. Sin él queda vacío y el build del compose falla.
 
 ## Decisiones de diseño
 
