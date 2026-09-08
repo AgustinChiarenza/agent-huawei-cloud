@@ -1,16 +1,21 @@
 /* =========================================================================
    Huawei Cloud Copilot — entry de estilos.
    Paleta corporativa Huawei Cloud (rojo #C7000B). Importa módulos en orden.
+
+   Los ?v= de cada import NO son decorativos: versionar sólo style.css deja
+   los módulos cacheados y el usuario ve tokens nuevos con componentes viejos.
+   Al tocar cualquier styles/*.css hay que subir este número Y el de
+   index.html (?v= del <link>) juntos.
    ========================================================================= */
-@import url("./styles/tokens.css");
-@import url("./styles/base.css");
-@import url("./styles/login.css");
-@import url("./styles/layout.css");
-@import url("./styles/sidebar.css");
-@import url("./styles/messages.css");
-@import url("./styles/buttons.css");
-@import url("./styles/mcp.css");
-@import url("./styles/terraform.css");
-@import url("./styles/obs.css");
-@import url("./styles/solution.css");
-@import url("./styles/insights.css");
+@import url("./styles/tokens.css?v=56");
+@import url("./styles/base.css?v=56");
+@import url("./styles/login.css?v=56");
+@import url("./styles/layout.css?v=56");
+@import url("./styles/sidebar.css?v=56");
+@import url("./styles/messages.css?v=56");
+@import url("./styles/buttons.css?v=56");
+@import url("./styles/mcp.css?v=56");
+@import url("./styles/terraform.css?v=56");
+@import url("./styles/obs.css?v=56");
+@import url("./styles/solution.css?v=56");
+@import url("./styles/insights.css?v=56");

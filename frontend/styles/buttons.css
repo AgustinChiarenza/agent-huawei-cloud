@@ -8,11 +8,18 @@
   padding: var(--space-3) var(--space-5);
   font-size: var(--text-base);
   font-weight: 600;
+  letter-spacing: var(--tracking-tight);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast);
+  box-shadow: 0 1px 0 color-mix(in oklch, white 18%, transparent) inset,
+              0 2px 8px color-mix(in oklch, var(--brand-primary) 30%, transparent);
+  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast), box-shadow var(--duration-fast);
 }
-.input-area button:hover { background: var(--brand-primary-hover); }
-.input-area button:active { background: var(--brand-primary-active); transform: translateY(1px); }
+.input-area button:hover {
+  background: var(--brand-primary-hover);
+  box-shadow: 0 1px 0 color-mix(in oklch, white 22%, transparent) inset,
+              0 4px 14px color-mix(in oklch, var(--brand-primary) 38%, transparent);
+}
+.input-area button:active { background: var(--brand-primary-active); transform: translateY(1px); box-shadow: none; }
 .input-area button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* Botón quitar archivo (ghost) — destructivo en hover */
@@ -43,4 +50,17 @@
 @keyframes mic-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--semantic-error) 40%, transparent); }
   50%      { box-shadow: 0 0 0 8px color-mix(in srgb, var(--semantic-error) 0%, transparent); }
+}
+
+/* El brillo interior del CTA no aplica a los iconos del composer: son ghost. */
+#attach-btn, #mic-btn:not(.recording), .file-remove { box-shadow: none !important; }
+
+@media (max-width: 767px) {
+  /* En móvil el texto del CTA se come el ancho del textarea. */
+  #send-btn { padding-inline: var(--space-4); }
+  #attach-btn, #mic-btn { width: 38px; min-width: 38px; height: 38px; }
+}
+@media (max-width: 375px) {
+  /* Con 375px reales, adjuntar + micrófono + enviar no entran los tres. */
+  #attach-btn { display: none; }
 }
