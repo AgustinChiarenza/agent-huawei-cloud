@@ -33,6 +33,67 @@ MAX_SEGUNDOS = 900.0
 _tasks: dict[int, asyncio.Task] = {}
 
 
+def registrar_turno(
+    user_id: int | None,
+    conversation_id: int | None,
+    goal: str,
+    pasos: list,
+    tokens: int,
+    resultado: str = "",
+) -> int | None:
+    """Deja la traza de un turno de chat como una corrida más.
+
+    El turno y la corrida en background hacían lo mismo —el agente encadena
+    herramientas y responde— pero se registraban distinto: uno escribía ToolLog
+    y el otro AgentRun. Con dos registros no se puede responder "qué hizo el
+    agente en esta conversación" sin cruzar tablas a mano.
+
+    Un turno sin herramientas no deja corrida: no hubo nada que trazar.
+    """
+    if not pasos:
+        return None
+    ahora = datetime.now(UTC).replace(tzinfo=None)
+    try:
+        with SessionLocal() as db:
+            run = AgentRun(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                goal=goal[:2000],
+                status="done",
+                steps_json=json.dumps(
+                    [{"tool": p.tool, "ok": p.ok, "ms": p.ms,
+                      "resultado": (p.resultado or "")[:300]} for p in pasos],
+                    ensure_ascii=False,
+                ),
+                result=(resultado or "")[:20000] or None,
+                tokens=tokens,
+                created_at=ahora,
+                finished_at=ahora,
+            )
+            db.add(run)
+            db.commit()
+            db.refresh(run)
+            _metricas_de_run(run.status, pasos, tokens)
+            return run.id
+    except Exception as e:  # noqa: BLE001 — la traza no puede tumbar el turno
+        logger.warning("no se pudo registrar la traza del turno: %s", e)
+        return None
+
+
+def _metricas_de_run(status: str, pasos: list, tokens: int) -> None:
+    """Series de Prometheus. Silencioso si las métricas no están disponibles."""
+    try:
+        from .. import metrics
+
+        metrics.AGENT_RUNS.labels(status=status).inc()
+        metrics.AGENT_TOKENS.inc(tokens)
+        for p in pasos:
+            metrics.AGENT_STEPS.labels(tool=p.tool, ok=str(bool(p.ok)).lower()).inc()
+            metrics.AGENT_STEP_LATENCY.labels(tool=p.tool).observe(p.ms / 1000.0)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("métricas del agente no registradas: %s", e)
+
+
 def crear(user_id: int | None, conversation_id: int | None, goal: str) -> int:
     with SessionLocal() as db:
         run = AgentRun(user_id=user_id, conversation_id=conversation_id, goal=goal, status="running")
@@ -113,6 +174,7 @@ async def _correr(run_id: int, goal: str, creds) -> None:
             on_paso=lambda paso: _guardar_paso(run_id, paso),
         )
         _terminar(run_id, "done", result=res.texto, tokens=res.tokens)
+        _metricas_de_run("done", res.pasos, res.tokens)
         logger.info("run %d: listo en %d paso(s), %d tokens", run_id, len(res.pasos), res.tokens)
     except asyncio.CancelledError:
         _terminar(run_id, "cancelled")
@@ -120,6 +182,7 @@ async def _correr(run_id: int, goal: str, creds) -> None:
     except Exception as e:  # noqa: BLE001 — el run falla, el server sigue
         logger.exception("run %d falló: %s", run_id, e)
         _terminar(run_id, "failed", error=f"{type(e).__name__}: {e}")
+        _metricas_de_run("failed", [], 0)
     finally:
         credentials.set_request_creds(None)
         _tasks.pop(run_id, None)

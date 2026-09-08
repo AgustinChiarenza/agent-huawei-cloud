@@ -144,6 +144,17 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
             arguments={"query": req.message, "agent": agent.name},
         )
 
+        # La traza del turno queda como una corrida más: el turno y el run en
+        # background hacen lo mismo, así que se registran igual.
+        if call_result.get("_pasos"):
+            from .agent import runs as agent_runs
+
+            agent_runs.registrar_turno(
+                user_id, conv.id, req.message,
+                call_result["_pasos"], call_result.get("_tokens", 0),
+                str(call_result.get("result", ""))[:20000],
+            )
+
         tool_used = call_result["status"] == "success"
         tool_result_str = json.dumps(call_result["result"], ensure_ascii=False) if tool_used else call_result["result"]
 
@@ -638,6 +649,14 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             while not cola_tools.empty():
                 yield cola_tools.get_nowait()
             call_result = await tarea_tools
+            if call_result.get("_pasos"):
+                from .agent import runs as agent_runs
+
+                agent_runs.registrar_turno(
+                    user_id, conv.id, req.message,
+                    call_result["_pasos"], call_result.get("_tokens", 0),
+                    str(call_result.get("result", ""))[:20000],
+                )
         except Exception as e:
             logger.error("MCP stream call failed: %r", e)
             call_result = {"status": "error", "result": str(e)}

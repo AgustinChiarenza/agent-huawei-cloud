@@ -4,164 +4,764 @@
   "schemaVersion": 39,
   "version": 4,
   "refresh": "30s",
-  "time": { "from": "now-1h", "to": "now" },
-  "tags": ["huawei", "overview"],
-  "templating": { "list": [] },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "tags": [
+    "huawei",
+    "overview"
+  ],
+  "templating": {
+    "list": []
+  },
   "panels": [
     {
-      "id": 1, "type": "stat", "title": "Exporter up",
-      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "huawei_exporter_up", "refId": "A" }],
-      "fieldConfig": { "defaults": { "mappings": [{ "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }] } }
-    },
-    {
-      "id": 2, "type": "stat", "title": "Recursos exportados",
-      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(huawei_resources_count)", "refId": "A" }]
-    },
-    {
-      "id": 3, "type": "table", "title": "Recursos por tipo",
-      "gridPos": { "x": 8, "y": 0, "w": 16, "h": 4 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "huawei_resources_count", "refId": "A", "format": "table" }]
-    },
-
-    { "id": 10, "type": "row", "title": "ECS — CPU / Memoria / Disco", "gridPos": { "x": 0, "y": 4, "w": 24, "h": 1 } },
-    {
-      "id": 11, "type": "timeseries", "title": "ECS CPU %",
-      "gridPos": { "x": 0, "y": 5, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_ecs_cpu_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-    {
-      "id": 12, "type": "timeseries", "title": "ECS Memoria %",
-      "gridPos": { "x": 8, "y": 5, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_ecs_mem_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-    {
-      "id": 13, "type": "timeseries", "title": "ECS Disco %",
-      "gridPos": { "x": 16, "y": 5, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_ecs_disk_util_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-
-    { "id": 20, "type": "row", "title": "ECS — Tráfico de disco y red", "gridPos": { "x": 0, "y": 13, "w": 24, "h": 1 } },
-    {
-      "id": 21, "type": "timeseries", "title": "ECS Disco lectura/escritura (B/s)",
-      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "id": 1,
+      "type": "stat",
+      "title": "Exporter up",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_ecs_disk_read_bytes_per_sec)", "refId": "A", "legendFormat": "{{name}} read" },
-        { "expr": "avg by (instance_id, name) (huawei_ecs_disk_write_bytes_per_sec)", "refId": "B", "legendFormat": "{{name}} write" }
+        {
+          "expr": "huawei_exporter_up",
+          "refId": "A"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        }
+      }
     },
     {
-      "id": 22, "type": "timeseries", "title": "ECS Red in/out (B/s)",
-      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "id": 2,
+      "type": "stat",
+      "title": "Recursos exportados",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_ecs_net_in_bytes_per_sec)", "refId": "A", "legendFormat": "{{name}} in" },
-        { "expr": "avg by (instance_id, name) (huawei_ecs_net_out_bytes_per_sec)", "refId": "B", "legendFormat": "{{name}} out" }
-      ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
-    },
-    {
-      "id": 23, "type": "timeseries", "title": "ECS Paquetes in/out (pps)",
-      "gridPos": { "x": 0, "y": 22, "w": 12, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_ecs_pps_in)", "refId": "A", "legendFormat": "{{name}} in" },
-        { "expr": "avg by (instance_id, name) (huawei_ecs_pps_out)", "refId": "B", "legendFormat": "{{name}} out" }
+        {
+          "expr": "sum(huawei_resources_count)",
+          "refId": "A"
+        }
       ]
     },
     {
-      "id": 24, "type": "timeseries", "title": "ECS IOPS disco (read/write)",
-      "gridPos": { "x": 12, "y": 22, "w": 12, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "id": 3,
+      "type": "table",
+      "title": "Recursos por tipo",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 16,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_ecs_disk_read_iops)", "refId": "A", "legendFormat": "{{name}} read" },
-        { "expr": "avg by (instance_id, name) (huawei_ecs_disk_write_iops)", "refId": "B", "legendFormat": "{{name}} write" }
-      ]
-    },
-
-    { "id": 30, "type": "row", "title": "RDS — CPU / Memoria / Disco / Conexiones", "gridPos": { "x": 0, "y": 29, "w": 24, "h": 1 } },
-    {
-      "id": 31, "type": "timeseries", "title": "RDS CPU %",
-      "gridPos": { "x": 0, "y": 30, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_rds_cpu_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-    {
-      "id": 32, "type": "timeseries", "title": "RDS Memoria %",
-      "gridPos": { "x": 8, "y": 30, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_rds_mem_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-    {
-      "id": 33, "type": "timeseries", "title": "RDS Disco %",
-      "gridPos": { "x": 16, "y": 30, "w": 8, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_rds_disk_util_percent)", "refId": "A", "legendFormat": "{{name}}" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } }
-    },
-    {
-      "id": 34, "type": "timeseries", "title": "RDS Conexiones",
-      "gridPos": { "x": 0, "y": 38, "w": 8, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_rds_connections)", "refId": "A", "legendFormat": "{{name}}" }]
-    },
-    {
-      "id": 35, "type": "timeseries", "title": "RDS IOPS",
-      "gridPos": { "x": 8, "y": 38, "w": 8, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_rds_iops)", "refId": "A", "legendFormat": "{{name}}" }]
-    },
-    {
-      "id": 36, "type": "timeseries", "title": "RDS Tráfico in/out (B/s)",
-      "gridPos": { "x": 16, "y": 38, "w": 8, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_rds_traffic_in_bytes_per_sec)", "refId": "A", "legendFormat": "{{name}} in" },
-        { "expr": "avg by (instance_id, name) (huawei_rds_traffic_out_bytes_per_sec)", "refId": "B", "legendFormat": "{{name}} out" }
-      ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
-    },
-
-    { "id": 40, "type": "row", "title": "ELB — HTTP / Conexiones / Tráfico", "gridPos": { "x": 0, "y": 45, "w": 24, "h": 1 } },
-    {
-      "id": 41, "type": "timeseries", "title": "ELB HTTP 2xx / 4xx / 5xx (rate)",
-      "gridPos": { "x": 0, "y": 46, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        { "expr": "sum by (instance_id, name) (rate(huawei_elb_http_2xx[5m]))", "refId": "A", "legendFormat": "{{name}} 2xx" },
-        { "expr": "sum by (instance_id, name) (rate(huawei_elb_http_4xx[5m]))", "refId": "B", "legendFormat": "{{name}} 4xx" },
-        { "expr": "sum by (instance_id, name) (rate(huawei_elb_http_5xx[5m]))", "refId": "C", "legendFormat": "{{name}} 5xx" }
+        {
+          "expr": "huawei_resources_count",
+          "refId": "A",
+          "format": "table"
+        }
       ]
     },
     {
-      "id": 42, "type": "timeseries", "title": "ELB Conexiones concurrentes",
-      "gridPos": { "x": 12, "y": 46, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (instance_id, name) (huawei_elb_connections)", "refId": "A", "legendFormat": "{{name}}" }]
+      "id": 10,
+      "type": "row",
+      "title": "ECS — CPU / Memoria / Disco",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 1
+      }
     },
     {
-      "id": 43, "type": "timeseries", "title": "ELB Red in/out (bit/s)",
-      "gridPos": { "x": 0, "y": 54, "w": 24, "h": 7 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "id": 11,
+      "type": "timeseries",
+      "title": "ECS CPU %",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "avg by (instance_id, name) (huawei_elb_net_in_bits_per_sec)", "refId": "A", "legendFormat": "{{name}} in" },
-        { "expr": "avg by (instance_id, name) (huawei_elb_net_out_bits_per_sec)", "refId": "B", "legendFormat": "{{name}} out" }
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_cpu_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "bps" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "ECS Memoria %",
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_mem_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "ECS Disco %",
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_disk_util_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "ECS — Tráfico de disco y red",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "ECS Disco lectura/escritura (B/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_disk_read_bytes_per_sec)",
+          "refId": "A",
+          "legendFormat": "{{name}} read"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_disk_write_bytes_per_sec)",
+          "refId": "B",
+          "legendFormat": "{{name}} write"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "ECS Red in/out (B/s)",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_net_in_bytes_per_sec)",
+          "refId": "A",
+          "legendFormat": "{{name}} in"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_net_out_bytes_per_sec)",
+          "refId": "B",
+          "legendFormat": "{{name}} out"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "ECS Paquetes in/out (pps)",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_pps_in)",
+          "refId": "A",
+          "legendFormat": "{{name}} in"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_pps_out)",
+          "refId": "B",
+          "legendFormat": "{{name}} out"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "ECS IOPS disco (read/write)",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_disk_read_iops)",
+          "refId": "A",
+          "legendFormat": "{{name}} read"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_ecs_disk_write_iops)",
+          "refId": "B",
+          "legendFormat": "{{name}} write"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "RDS — CPU / Memoria / Disco / Conexiones",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "RDS CPU %",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_cpu_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "RDS Memoria %",
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_mem_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "RDS Disco %",
+      "gridPos": {
+        "x": 16,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_disk_util_percent)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "RDS Conexiones",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_connections)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "RDS IOPS",
+      "gridPos": {
+        "x": 8,
+        "y": 38,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_iops)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "RDS Tráfico in/out (B/s)",
+      "gridPos": {
+        "x": 16,
+        "y": 38,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_traffic_in_bytes_per_sec)",
+          "refId": "A",
+          "legendFormat": "{{name}} in"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_rds_traffic_out_bytes_per_sec)",
+          "refId": "B",
+          "legendFormat": "{{name}} out"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      }
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "ELB — HTTP / Conexiones / Tráfico",
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "ELB HTTP 2xx / 4xx / 5xx (rate)",
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (instance_id, name) (rate(huawei_elb_http_2xx[5m]))",
+          "refId": "A",
+          "legendFormat": "{{name}} 2xx"
+        },
+        {
+          "expr": "sum by (instance_id, name) (rate(huawei_elb_http_4xx[5m]))",
+          "refId": "B",
+          "legendFormat": "{{name}} 4xx"
+        },
+        {
+          "expr": "sum by (instance_id, name) (rate(huawei_elb_http_5xx[5m]))",
+          "refId": "C",
+          "legendFormat": "{{name}} 5xx"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "ELB Conexiones concurrentes",
+      "gridPos": {
+        "x": 12,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_elb_connections)",
+          "refId": "A",
+          "legendFormat": "{{name}}"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "ELB Red in/out (bit/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg by (instance_id, name) (huawei_elb_net_in_bits_per_sec)",
+          "refId": "A",
+          "legendFormat": "{{name}} in"
+        },
+        {
+          "expr": "avg by (instance_id, name) (huawei_elb_net_out_bits_per_sec)",
+          "refId": "B",
+          "legendFormat": "{{name}} out"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps"
+        }
+      }
+    },
+    {
+      "id": 44,
+      "type": "row",
+      "title": "Agente",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "panels": []
+    },
+    {
+      "id": 45,
+      "type": "timeseries",
+      "title": "Corridas por minuto",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(agent_runs_total[5m])) * 60",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{status}}"
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "type": "timeseries",
+      "title": "Tokens por minuto",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "rate(agent_tokens_total[5m]) * 60",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "type": "timeseries",
+      "title": "Herramientas que fallan",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (tool) (rate(agent_steps_total{ok=\"false\"}[15m])) * 60",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "type": "timeseries",
+      "title": "Duración por herramienta (p95)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (tool, le) (rate(agent_step_duration_seconds_bucket[10m])))",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "type": "timeseries",
+      "title": "Herramientas más usadas",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (tool) (rate(agent_steps_total[15m])) * 60",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{tool}}"
+        }
+      ]
     }
   ]
 }

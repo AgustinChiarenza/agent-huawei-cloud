@@ -368,3 +368,42 @@
 .prom-grafana-wrap { height: 78vh; min-height: 640px; width: 100%; }
 .prom-grafana-iframe { width: 100%; height: 100%; border: 0; display: block; }
 .prom-raw { font-family: var(--font-mono, monospace); font-size: .72rem; background: var(--surface-1, var(--surface-2)); padding: .75rem; border-radius: 8px; max-height: 280px; overflow: auto; white-space: pre-wrap; color: var(--text-secondary); }
+
+/* ===== Corridas del agente ==================================================
+   Elevación por superficie + borde. El rojo de marca sólo en los pasos que
+   fallaron y en el estado failed — estado crítico, que es uno de sus dos usos
+   permitidos. Los números van en mono y tabulares. */
+.runs-list { display: flex; flex-direction: column; gap: 1px; background: var(--border-1);
+             border: 1px solid var(--border-1); }
+.run-row { background: var(--surface); padding: var(--space-3); cursor: pointer; }
+.run-row:hover { background: var(--surface-alt); }
+
+.run-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+.run-goal { flex: 1; min-width: 12rem; }
+.run-status { font-family: var(--font-mono); font-size: var(--text-xs);
+              padding: 0.1rem 0.4rem; border: 1px solid var(--border-2); }
+.run-running { color: var(--data-warning); border-color: color-mix(in oklch, var(--data-warning) 45%, transparent); }
+.run-done    { color: var(--data-positive); border-color: color-mix(in oklch, var(--data-positive) 45%, transparent); }
+.run-failed, .run-cancelled { color: var(--brand-primary);
+              border-color: color-mix(in oklch, var(--brand-primary) 45%, transparent); }
+
+.run-nums { display: flex; gap: var(--space-3); font-family: var(--font-mono);
+            font-size: var(--text-sm); color: var(--text-secondary);
+            font-variant-numeric: tabular-nums; }
+.run-fallados { color: var(--brand-primary); }
+.run-tools { font-family: var(--font-mono); font-size: var(--text-sm);
+             color: var(--text-placeholder); margin-top: 0.2rem; }
+
+.run-steps { margin-top: var(--space-3); display: flex; flex-direction: column; gap: 0.35rem;
+             border-top: 1px solid var(--border-1); padding-top: var(--space-3); }
+.run-step { display: grid; grid-template-columns: 10rem 4rem 1fr; gap: var(--space-2);
+            font-family: var(--font-mono); font-size: var(--text-sm); align-items: baseline; }
+.run-step-ms { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.run-step-out { color: var(--text-placeholder); overflow: hidden; text-overflow: ellipsis;
+                white-space: nowrap; }
+.run-step-err .run-step-tool { color: var(--brand-primary); }
+.run-result { margin-top: var(--space-2); padding: var(--space-2); background: var(--surface-sunken);
+              border-left: 2px solid var(--data-positive); white-space: pre-wrap; }
+.run-error { margin-top: var(--space-2); padding: var(--space-2); background: var(--surface-sunken);
+             border-left: 2px solid var(--brand-primary); font-family: var(--font-mono);
+             font-size: var(--text-sm); }

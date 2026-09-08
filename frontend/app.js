@@ -15,6 +15,7 @@ import { initObs, showObsView, hideObsView, showFinopsView, hideFinopsView } fro
 import { initModules, showModulesView, hideModulesView } from "./js/modules.js";
 import { initPolicy, showPolicyView, hidePolicyView } from "./js/policy.js";
 import { initProm, showPromView, hidePromView } from "./js/prom.js";
+import { initRuns, showRunsView, hideRunsView } from "./js/runs.js";
 import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.js";
 import { initPulse } from "./js/pulse.js";
 import { showSolutionView, hideSolutionView } from "./js/solution.js";
@@ -91,12 +92,13 @@ function bootApp() {
   initModules();
   initPolicy();
   initProm();
+  initRuns();
   initInsights();
   initPulse();  // capa reactiva: pulse strip + toasts de alertas proactivas.
   initAccountSelector();
   loadAccountSelector();  // multi-cuenta: selector de cuenta/región en topbar.
   const viewBtns = document.querySelectorAll(".nav-btn[data-view]");
-  const hideAllViews = () => { hideObsView(); hideFinopsView(); hideSolutionView(); hideInsightsView(); hideModulesView(); hidePolicyView(); hidePromView(); };
+  const hideAllViews = () => { hideObsView(); hideFinopsView(); hideSolutionView(); hideInsightsView(); hideModulesView(); hidePolicyView(); hidePromView(); hideRunsView(); };
   viewBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       viewBtns.forEach((b) => b.classList.toggle("active", b === btn));
@@ -107,6 +109,7 @@ function bootApp() {
       else if (v === "modules") { hideAllViews(); showModulesView(); }
       else if (v === "policy") { hideAllViews(); showPolicyView(); }
       else if (v === "prom") { hideAllViews(); showPromView(); }
+      else if (v === "runs") { hideAllViews(); showRunsView(); }
       else { hideAllViews(); document.querySelector(".chat-area").style.display = ""; }
     });
   });

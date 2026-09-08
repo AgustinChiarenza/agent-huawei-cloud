@@ -53,6 +53,32 @@ LLM_LATENCY = Histogram(
     ["op"], registry=REGISTRY,
 )
 
+# --- El agente ---------------------------------------------------------------
+# Hasta acá se medía la app (requests, latencia del LLM) pero no el agente: no
+# había forma de responder cuánto cuesta una conversación, qué herramienta falla
+# más, ni si un cambio de prompt lo hizo dar más vueltas. Un turno de chat y una
+# corrida en background emiten lo mismo — son la misma cosa.
+AGENT_RUNS = Counter(
+    "agent_runs_total", "Corridas del agente terminadas",
+    ["status"], registry=REGISTRY,
+)
+AGENT_STEPS = Counter(
+    "agent_steps_total", "Herramientas ejecutadas por el agente",
+    ["tool", "ok"], registry=REGISTRY,
+)
+AGENT_TOKENS = Counter(
+    "agent_tokens_total", "Tokens consumidos por el agente",
+    registry=REGISTRY,
+)
+AGENT_STEP_LATENCY = Histogram(
+    "agent_step_duration_seconds", "Duración de cada herramienta del agente",
+    ["tool"], registry=REGISTRY,
+    # Las tools van de décimas de segundo (una lista cacheada) a decenas
+    # (BSS paginando, o un sub-agente entero). Los buckets por default llegan
+    # sólo hasta 10s y aplastarían todo lo interesante en el +Inf.
+    buckets=(0.5, 1, 2, 5, 10, 20, 40, 80, 160),
+)
+
 
 def render_metrics() -> bytes:
     """Respuesta para el endpoint /metrics (formato texto Prometheus)."""

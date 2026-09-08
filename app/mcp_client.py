@@ -518,6 +518,9 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
             "result": res.texto,
             "tools": res.tools_usadas,
             "steps": len(res.pasos),
+            # Para la traza: quien llame decide si la persiste.
+            "_pasos": res.pasos,
+            "_tokens": res.tokens,
         }
     except Exception as e:  # noqa: BLE001 — si falla, cae al ruteo de siempre
         logger.warning("agente: falló el loop (%s); sigo con el ruteo por regex", e)
