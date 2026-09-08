@@ -19,31 +19,39 @@
 /* Vista completa */
 .obs-view {
   flex: 1 1 0%; flex-direction: column; gap: var(--space-5);
-  padding: var(--space-6) var(--space-6); overflow: auto;
+  padding: var(--space-6) var(--gutter) var(--space-8); overflow: auto;
   background: var(--surface-sunken); min-height: 0;
+  scroll-padding-top: var(--space-8);
 }
 .obs-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
-.obs-header h1 { margin: 0; font-size: var(--text-xl); color: var(--text-strong); letter-spacing: -0.01em; font-family: var(--font-serif); }
-.obs-sub { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
-.obs-controls { display: flex; align-items: center; gap: var(--space-3); }
+.obs-header h1 { margin: 0; font-size: var(--text-h1); line-height: var(--leading-tight); color: var(--text-strong); letter-spacing: var(--tracking-tight); font-family: var(--font-serif); text-wrap: balance; }
+.obs-sub { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: var(--text-sm); max-width: 62ch; }
+.obs-controls { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .obs-region { font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); font-family: var(--font-mono); }
 .obs-live-toggle { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); cursor: pointer; color: var(--text-secondary); }
 
 /* Barra de filtros */
 .obs-filterbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
-  padding: var(--space-3); background: var(--surface-2);
-  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
-  box-shadow: var(--elev-1);
-  position: sticky; top: 0; z-index: 5;
+  padding: var(--space-3); background: var(--surface-glass);
+  backdrop-filter: var(--blur-chrome);
+  -webkit-backdrop-filter: var(--blur-chrome);
+  border: 1px solid var(--border-1); border-radius: var(--radius-xl);
+  box-shadow: var(--elev-2);
+  position: sticky; top: 0; z-index: var(--z-sticky);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .obs-filterbar { background: var(--surface-2); }
 }
 .obs-filter {
   font-family: inherit; font-size: var(--text-sm);
   padding: var(--space-2) var(--space-3); background: var(--surface-3);
   color: var(--text-strong); border: 1px solid var(--border-2);
   border-radius: var(--radius-md); min-width: 140px;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast);
 }
-.obs-filter:focus { outline: none; border-color: var(--border-3); }
+.obs-filter:hover { border-color: var(--border-3); }
+.obs-filter:focus { outline: none; border-color: color-mix(in oklch, var(--cat-1) 55%, var(--border-3)); background: var(--surface-hover); }
 .obs-mode-toggle { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); cursor: pointer; color: var(--text-strong); font-weight: 600; }
 .obs-mode-toggle input { accent-color: var(--cat-1); }
 .obs-tag-chip {
@@ -58,17 +66,20 @@
 .obs-detail-cell { max-width: 280px; font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Cards de overview */
-.obs-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-3); }
+.obs-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: var(--space-3); }
 .obs-card {
-  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-xl);
   padding: var(--space-4); box-shadow: var(--elev-2);
-  transition: border-color var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
-.obs-card:hover { border-color: var(--border-3); }
+.obs-card:hover { border-color: var(--border-3); transform: translateY(-1px); }
 .obs-card-wide { grid-column: span 2; }
+.obs-card { min-width: 0; }
 /* KPI value = dato común (count) → neutral, tabular. Costo (finops) → cat-1 abajo. */
-.obs-card-val { font-size: var(--text-2xl); font-weight: 800; color: var(--data-neutral); letter-spacing: -0.03em; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.obs-card-lbl { font-size: var(--text-xs); color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 2px; }
+/* nowrap: "USD 412,80" partido en dos líneas estiraba toda la fila de KPIs
+   y desalineaba los labels entre tarjetas. */
+.obs-card-val { font-size: clamp(20px, 17px + 0.55vw, 26px); line-height: 1.1; font-weight: 700; color: var(--text-strong); letter-spacing: -0.03em; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.obs-card-lbl { font-size: 10px; font-weight: 600; color: var(--text-placeholder); text-transform: uppercase; letter-spacing: 0.09em; margin-top: var(--space-2); }
 .obs-card-error { color: var(--semantic-error); display: flex; align-items: center; }
 .obs-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-2); }
 .obs-chip { font-size: var(--text-xs); padding: 3px 9px; border-radius: var(--radius-pill); background: var(--surface-hover); color: var(--text-strong); font-family: var(--font-mono); }
@@ -83,8 +94,8 @@
 
 /* Grid recursos + métricas */
 .obs-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--space-4); }
-.obs-panel { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-4); box-shadow: var(--elev-2); }
-.obs-panel h2 { margin: 0 0 var(--space-3); font-size: var(--text-sm); color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1.2px; font-weight: 600; font-family: var(--font-sans); }
+.obs-panel { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-xl); padding: var(--space-4); box-shadow: var(--elev-2); min-width: 0; }
+.obs-panel h2 { margin: 0 0 var(--space-3); font-size: 10px; color: var(--text-placeholder); text-transform: uppercase; letter-spacing: 0.09em; font-weight: 650; font-family: var(--font-sans); }
 
 /* Tabla recursos — densidad terminal, sticky header, hover de fila */
 .obs-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); font-family: var(--font-sans); }
@@ -93,8 +104,10 @@
   border-bottom: 1px solid var(--border-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em;
   position: sticky; top: 0; background: var(--surface-2); z-index: 2;
 }
-.obs-table td { padding: var(--space-2); border-bottom: 1px solid var(--border-1); color: var(--text-strong); }
+.obs-table td { padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border-1); color: var(--text-strong); vertical-align: middle; }
+.obs-table tr:last-child td { border-bottom: none; }
 .obs-table tr.selected td { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--border-3); }
+.obs-table tbody tr { transition: background var(--duration-fast) var(--ease-out); cursor: pointer; }
 .obs-table tr:hover td { background: var(--surface-hover); }
 .obs-type { font-weight: 700; color: var(--text-strong); font-family: var(--font-mono); }
 .obs-status { font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-pill); font-weight: 600; font-family: var(--font-mono); }
@@ -128,7 +141,7 @@
 .obs-empty { fill: var(--text-placeholder); font-size: 11px; }
 #obs-metrics-title { font-family: var(--font-sans); font-weight: 700; }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .obs-grid { grid-template-columns: 1fr; }
   .obs-card-wide { grid-column: span 1; }
 }
@@ -407,3 +420,71 @@
 .run-error { margin-top: var(--space-2); padding: var(--space-2); background: var(--surface-sunken);
              border-left: 2px solid var(--brand-primary); font-family: var(--font-mono);
              font-size: var(--text-sm); }
+
+/* =========================================================================
+   Región de tabla y responsive — REBRAND etapa 4.
+
+   La tabla de recursos pasa a ser una región con scroll propio en vez de
+   estirar la página: con 77 recursos en 3 regiones, el thead sticky pegado
+   al scroll de .obs-view dejaba de servir apenas se scrolleaba el resto de
+   la vista. Ahora la tabla scrollea dentro de su panel y la cabecera queda
+   siempre visible sobre las filas.
+   ========================================================================= */
+.obs-resources {
+  overflow: auto;
+  max-height: min(62vh, 640px);
+  margin-inline: calc(var(--space-4) * -1);
+  padding-inline: var(--space-4);
+  overscroll-behavior: contain;
+  /* Sombras de scroll: se encienden solas cuando hay más tabla a los lados.
+     Las capas `local` tapan la sombra cuando ya estás en el borde. */
+  background:
+    linear-gradient(to right, var(--surface-2) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left,  var(--surface-2) 40%, transparent) right / 28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, oklch(0.02 0 0 / 0.30), transparent) left / 13px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, oklch(0.02 0 0 / 0.30), transparent) right / 13px 100% no-repeat scroll;
+}
+/* Sin ancho mínimo las columnas se comprimen hasta que "sa-argentina-1" sale
+   partido en tres líneas. Preferimos scroll horizontal a texto ilegible. */
+.obs-table { min-width: 720px; }
+.obs-table th { top: 0; box-shadow: 0 1px 0 var(--border-2); }
+
+/* Panel de métricas: se pega arriba mientras la tabla scrollea al lado. */
+@media (min-width: 1024px) {
+  .obs-metrics-panel { position: sticky; top: calc(var(--space-6) + 52px); align-self: start; }
+}
+
+/* --- ≤1023 (tablet) ----------------------------------------------------- */
+@media (max-width: 1023px) {
+  .obs-resources { max-height: min(56vh, 520px); }
+}
+
+/* --- ≤767 (móvil) ------------------------------------------------------- */
+@media (max-width: 767px) {
+  .obs-view { padding-block: var(--space-4) var(--space-7); gap: var(--space-4); }
+  .obs-header { flex-direction: column; align-items: stretch; gap: var(--space-3); }
+  .obs-controls { justify-content: space-between; }
+
+  /* La barra de filtros deja de ser una fila y pasa a ser una grilla: seis
+     controles envueltos en una fila de 375px se apilan de a uno y ocupan
+     media pantalla. */
+  .obs-filterbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    border-radius: var(--radius-lg);
+  }
+  .obs-mode-toggle, .obs-cycle-toggle, #obs-search { grid-column: 1 / -1; }
+  .obs-filter { min-width: 0; width: 100%; }
+  #obs-clear-filters { grid-column: 1 / -1; }
+
+  .obs-panel { padding: var(--space-3); border-radius: var(--radius-lg); }
+  .obs-resources {
+    max-height: none;
+    margin-inline: calc(var(--space-3) * -1);
+    padding-inline: var(--space-3);
+  }
+  .obs-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .obs-card { padding: var(--space-3); }
+  .obs-spark { height: 120px; }
+}
