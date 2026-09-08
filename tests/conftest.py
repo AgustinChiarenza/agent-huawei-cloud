@@ -33,3 +33,25 @@ def logged_in():
     credentials.set_credentials("HPUATEST1234", "secret-test-key", "la-south-2")
     yield
     credentials.clear()
+
+
+@pytest.fixture(autouse=True)
+def sin_cache_de_recursos():
+    """El cache de `list_resources` vive en el módulo y su key lleva la huella
+    de la cuenta — que acá es SIEMPRE la misma, porque la pone `logged_in`.
+
+    Desde que el cache guarda también las llamadas filtradas (antes sólo
+    cacheaba `types is None`), un test se comía el resultado del anterior y su
+    lister no llegaba a correr. Apareció como flake, no como falla: el TTL es
+    de 20s y la suite tarda ~30s, así que pegaba o no según cuán rápido hubiera
+    corrido esa vez. Un cache de módulo que sobrevive al test es siempre esto.
+    """
+    from app import observability_service as obs
+
+    def _limpiar():
+        obs._list_resources_cache.clear()
+        obs._list_resources_locks.clear()
+
+    _limpiar()
+    yield
+    _limpiar()
