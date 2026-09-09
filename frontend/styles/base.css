@@ -87,14 +87,34 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Atmosphere: grano neutro sutil + vignette (no brand, no repaint).
-     Segunda capa fija, pointer-events none → no cuesta repaint. */
+  /* Atmósfera: retícula técnica + una sola brasa arriba a la derecha.
+     Antes eran dos radiales fríos que no se veían y no decían nada — el fondo
+     de la app era gris plano mientras el login tenía retícula e identidad
+     propia: dos productos distintos pegados con cinta.
+     Ahora la app entera comparte la trama del panel de marca. Alfa 0.022: no
+     se lee como cuadrícula, se lee como que la superficie tiene material.
+     Capa fija con pointer-events none → no cuesta repaint al scrollear. */
   body::before {
     content: "";
     position: fixed; inset: 0;
-    background:
-      radial-gradient(1200px 600px at 80% -10%, oklch(0.30 0.01 250 / 0.10), transparent 60%),
-      radial-gradient(900px 500px at -10% 110%, oklch(0.20 0.01 250 / 0.08), transparent 60%);
+    background-image:
+      repeating-linear-gradient(to right,  var(--app-grid-line) 0 1px, transparent 1px var(--app-grid-size)),
+      repeating-linear-gradient(to bottom, var(--app-grid-line) 0 1px, transparent 1px var(--app-grid-size));
+    /* Enmascarada hacia el centro-izquierda: sin máscara la trama cubre el
+       ancho de lectura y compite con el texto de los mensajes, que es
+       exactamente el error de convertir material en patrón. Fuerte arriba a la
+       derecha (donde está la brasa, así las dos capas son un solo gesto) y
+       apagada donde se lee. */
+    -webkit-mask-image: radial-gradient(120% 105% at 100% 0%, #000 0%, transparent 72%);
+            mask-image: radial-gradient(120% 105% at 100% 0%, #000 0%, transparent 72%);
+    pointer-events: none;
+    z-index: 0;
+  }
+  /* La brasa va en su propia capa: la retícula se enmascara, el halo no. */
+  body::after {
+    content: "";
+    position: fixed; inset: 0;
+    background: var(--app-ember);
     pointer-events: none;
     z-index: 0;
   }
@@ -102,11 +122,13 @@
   /* --- Scrollbar --- */
   /* Barra fina y sin track: en una consola densa el scrollbar grueso roba
      ancho a los datos y es lo primero que delata una UI sin terminar. */
-  ::-webkit-scrollbar        { width: 11px; height: 11px; }
+  ::-webkit-scrollbar        { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track  { background: transparent; }
   ::-webkit-scrollbar-thumb  {
     background: color-mix(in oklch, var(--border-3) 70%, transparent);
-    border-radius: var(--radius-pill);
+    /* Recto, no pastilla: el pulgar redondeado es el mismo tell que el radio
+       uniforme. Con canto vivo el scrollbar se lee como parte del chasis. */
+    border-radius: var(--radius-xs);
     border: 3px solid transparent;
     background-clip: padding-box;
   }
@@ -118,7 +140,9 @@
   }
 
   /* --- Tipografía: serif SOLO h1/h2, sans el resto --- */
-  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 700; letter-spacing: var(--tracking-tight); text-wrap: balance; }
+  /* Source Serif a 700 en tamaño display se empasta y pierde el ductus que la
+     hace valer la pena. 600 con el tracking apretado tiene más presencia. */
+  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 600; letter-spacing: var(--tracking-tight); text-wrap: balance; }
   h1 { font-size: var(--text-h1); line-height: var(--leading-tight); }
   h2 { font-size: var(--text-h2); line-height: var(--leading-snug); }
   h3 { font-family: var(--font-sans); font-size: var(--text-h3); font-weight: 600; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-snug); margin-bottom: var(--space-2); }

@@ -7,7 +7,11 @@
   display: grid;
   grid-template-columns: var(--sidebar-w) 1fr;
   height: 100%;
-  background: var(--surface-1);
+  /* Transparente a propósito. `.app` pintaba surface-1 opaco encima del body,
+     así que la capa de atmósfera del body nunca se vio: el fondo era gris
+     plano y la retícula existía sólo en el CSS. El body ya pinta surface-1;
+     dejar pasar es lo que hace visible la trama. */
+  background: transparent;
   position: relative;
   z-index: var(--z-base);
   isolation: isolate;
@@ -31,8 +35,14 @@
 /* === Sidebar === */
 .sidebar {
   grid-column: 1;
-  background: var(--surface-2);
-  border-right: 1px solid var(--border-2);
+  /* El sidebar era surface-2, MÁS claro que el área de contenido: el menú
+     pesaba visualmente más que el trabajo. Ahora se hunde por debajo del
+     contenido con un degradé mínimo hacia el borde, y lo que separa es la
+     hairline, no un salto de gris. */
+  background: linear-gradient(to right,
+                color-mix(in oklch, var(--surface-1) 82%, black) 0%,
+                var(--surface-1) 100%);
+  border-right: 1px solid var(--border-1);
   display: flex; flex-direction: column; overflow: hidden; position: relative;
 }
 .sidebar-scroll { flex: 1 1 auto; overflow-y: auto; padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; gap: var(--space-5); }
@@ -74,7 +84,7 @@
 .cmd-chip {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: var(--text-xs); padding: 3px 9px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--surface-1); border: 1px solid var(--border-1);
   color: var(--text-placeholder); font-family: var(--font-mono);
   white-space: nowrap;
@@ -101,7 +111,7 @@
 .icon-btn svg { width: 18px; height: 18px; }
 
 /* === Chat Area === */
-.chat-area { flex: 1 1 0%; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--surface-1); position: relative; min-height: 0; }
+.chat-area { flex: 1 1 0%; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: transparent; position: relative; min-height: 0; }
 
 /* === Messages scroll area === */
 .messages { flex: 1 1 0%; overflow-y: scroll; padding: var(--space-6) var(--gutter); min-height: 0; scroll-behavior: smooth; }
@@ -117,13 +127,15 @@
 .input-row {
   display: flex; gap: var(--space-2); align-items: flex-end;
   background: var(--surface-2); border: 1px solid var(--border-3);
-  border-radius: var(--radius-xl); padding: var(--space-2);
+  /* 14px de radio hacía del composer una burbuja de chat de soporte. A 7px es
+     un campo de entrada de consola, que es lo que esto realmente es. */
+  border-radius: var(--radius-lg); padding: var(--space-2);
   box-shadow: var(--elev-2);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast);
 }
 .input-row:focus-within {
-  border-color: color-mix(in oklch, var(--brand-primary) 45%, var(--border-3));
-  box-shadow: var(--elev-3);
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px var(--brand-primary-subtle);
 }
 .input-area textarea {
   flex: 1; background: transparent; color: var(--text-strong); border: none; border-radius: var(--radius-md);
@@ -136,10 +148,10 @@
 .composer-meta { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); color: var(--text-placeholder); }
 .char-count { font-family: var(--font-mono); }
 .char-count.warn { color: var(--semantic-warning); }
-.context-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--surface-3); border: 1px solid var(--border-2); color: var(--text-secondary); font-family: var(--font-mono); }
+.context-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--radius-xs); background: var(--surface-3); border: 1px solid var(--border-2); color: var(--text-secondary); font-family: var(--font-mono); }
 
 /* === Connection status === */
-.conn-status { font-size: var(--text-xs); font-weight: 600; padding: 3px var(--space-2); border-radius: var(--radius-pill); text-transform: uppercase; letter-spacing: 0.5px; transition: all var(--duration-normal); }
+.conn-status { font-size: var(--text-xs); font-weight: 600; padding: 3px var(--space-2); border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; transition: all var(--duration-normal); }
 .conn-status.conn-ok       { display: none; }
 .conn-status.conn-degraded { display: inline; background: var(--semantic-warning-bg); color: var(--semantic-warning); animation: pulse 1.5s infinite; }
 .conn-status.conn-down     { display: inline; background: var(--semantic-error-bg); color: var(--semantic-error); }

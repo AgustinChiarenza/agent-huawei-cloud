@@ -3,7 +3,7 @@
    brand), panel derecho con el form. Rojo: login-submit (CTA primario).
    Contrato: .claude/skills/design-system/SKILL.md
    ========================================================================= */
-.login-overlay { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: 1.1fr 1fr; background: var(--surface-1); overflow: hidden; animation: loginIn 0.4s var(--ease-out); }
+.login-overlay { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: 1.15fr 1fr; background: var(--surface-1); overflow: hidden; animation: loginIn 0.4s var(--ease-out); }
 @keyframes loginIn { from { opacity: 0; } to { opacity: 1; } }
 
 /* =========================================================================
@@ -44,7 +44,7 @@
    hace el mismo trabajo de cerrar el panel y no es decoración. */
 .login-brand-panel::after {
   content: ""; position: absolute; inset-block: 0; inset-inline-end: 0;
-  width: 1px; background: oklch(0.98 0 0 / 0.10);
+  width: 1px; background: oklch(0.98 0.01 60 / 0.12);
 }
 
 .login-brand-mark { position: relative; display: flex; align-items: center; gap: var(--space-3); }
@@ -52,10 +52,13 @@
 .login-brand-mark .login-logo {
   width: 42px; height: 42px; flex: 0 0 auto;
   display: inline-grid; place-items: center;
-  border-radius: var(--radius-lg);
-  background: oklch(0.98 0 0 / 0.07);
-  border: 1px solid oklch(0.98 0 0 / 0.16);
-  color: var(--text-on-brand);
+  border-radius: var(--radius-sm);
+  background: oklch(0.98 0 0 / 0.06);
+  border: 1px solid oklch(0.98 0 0 / 0.18);
+  /* El trazo de la marca en rojo, no en blanco: sobre el canvas de grafito el
+     rojo es lo único saturado del panel y ancla la identidad sin pintar nada
+     de fondo. El CTA del form vive en la otra columna, así que no compiten. */
+  color: oklch(0.72 0.20 30);
   backdrop-filter: blur(6px);
 }
 .login-brand-mark .login-logo svg { width: 23px; height: 23px; }
@@ -64,8 +67,8 @@
 .login-brand-mark .login-brand-tag { font-size: var(--text-sm); color: oklch(0.98 0 0 / 0.58); letter-spacing: var(--tracking-normal); margin-top: 1px; }
 
 .login-brand-hero { position: relative; }
-.login-brand-hero h1 { color: var(--text-on-brand); font-family: var(--font-serif); font-size: var(--text-display); font-weight: 700; line-height: var(--leading-tight); letter-spacing: var(--tracking-tight); max-width: 18ch; text-wrap: balance; }
-.login-brand-hero p { color: oklch(0.98 0 0 / 0.66); font-size: var(--text-base); margin-top: var(--space-4); max-width: 40ch; line-height: var(--leading-body); }
+.login-brand-hero h1 { color: var(--text-on-brand); font-family: var(--font-serif); font-size: var(--text-display); font-weight: 600; line-height: 1.06; letter-spacing: var(--tracking-tight); max-width: 15ch; text-wrap: balance; }
+.login-brand-hero p { color: oklch(0.98 0 0 / 0.62); font-size: var(--text-md); margin-top: var(--space-5); max-width: 38ch; line-height: var(--leading-body); }
 
 /* Los cuatro pilares. Los puntos eran blancos con glow (decoración); ahora
    cada pilar toma su color de la categórica --cat-*, que es la escala que ya
@@ -114,13 +117,14 @@
 .login-submit {
   width: 100%; margin-top: var(--space-2);
   background: var(--brand-primary); color: var(--text-on-brand);
-  border: none; border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4); font-size: var(--text-base); font-weight: 700;
+  border: 1px solid color-mix(in oklch, black 22%, var(--brand-primary));
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4); font-size: var(--text-base); font-weight: 650;
   cursor: pointer; display: flex; align-items: center; justify-content: center; gap: var(--space-2);
-  transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast);
-  box-shadow: var(--elev-2);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast);
+  box-shadow: none;
 }
-.login-submit:hover { background: var(--brand-primary-hover); box-shadow: var(--elev-3); }
+.login-submit:hover { background: var(--brand-primary-hover); border-color: color-mix(in oklch, black 12%, var(--brand-primary)); }
 .login-submit:active { background: var(--brand-primary-active); }
 .login-submit:disabled { opacity: 0.6; cursor: wait; }
 
@@ -149,16 +153,16 @@
 .login-footer .lock { color: var(--text-secondary); }
 
 /* --- Badge de credenciales (topbar) --- */
-.cred-badge { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; padding: 4px var(--space-3); border-radius: var(--radius-pill); background: var(--semantic-success-bg); color: var(--semantic-success); border: 1px solid transparent; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out); }
+.cred-badge { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; padding: 4px var(--space-3); border-radius: var(--radius-xs); background: var(--semantic-success-bg); color: var(--semantic-success); border: 1px solid transparent; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out); }
 .cred-badge:hover { border-color: var(--semantic-success); }
-.cred-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--semantic-success); box-shadow: 0 0 6px var(--semantic-success); }
+.cred-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--semantic-success); }
 
 /* Multi-cuenta: selector de cuenta/región en el topbar. */
 .account-selector {
   font-size: var(--text-xs);
   font-weight: 600;
   padding: 5px var(--space-3);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--surface-3);
   color: var(--text-strong);
   border: 1px solid var(--border-2);

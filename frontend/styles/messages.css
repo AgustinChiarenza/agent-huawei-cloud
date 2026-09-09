@@ -30,8 +30,13 @@
   background: var(--surface-3);
   border: 1px solid var(--border-2);
   color: var(--text-strong);
-  border-radius: var(--radius-xl);
-  border-bottom-right-radius: var(--radius-sm);
+  /* La burbuja con una esquina "mordida" (14px + 3px abajo a la derecha) es
+     literalmente la forma de iMessage/WhatsApp. Este producto devuelve planes
+     de Terraform y tablas de costo, no mensajitos. Rectángulo con canto vivo
+     y un filete de marca del lado del usuario: se sigue leyendo de quién es
+     el turno, sin disfrazar la consola de app de mensajería. */
+  border-radius: var(--radius-md);
+  border-inline-end: 2px solid var(--border-3);
   box-shadow: var(--elev-1);
 }
 
@@ -42,8 +47,10 @@
   color: var(--text-strong);
   padding-inline-start: var(--space-4);
   /* Filete de sangría: reemplaza al borde de la burbuja. Marca el turno sin
-     cerrarlo, así una tabla ancha puede desbordar hacia la derecha. */
-  border-inline-start: 2px solid var(--border-1);
+     cerrarlo, así una tabla ancha puede desbordar hacia la derecha.
+     border-2 y no border-1: con border-1 (hairline decorativo) el filete
+     desaparecía sobre el fondo y el turno del asistente quedaba flotando. */
+  border-inline-start: 2px solid var(--border-2);
 }
 .msg.assistant:last-child { margin-bottom: var(--space-2); }
 
@@ -58,7 +65,7 @@
   display: flex; align-items: center; gap: 7px;
   margin-bottom: var(--space-2);
   font-size: var(--text-xs); color: var(--text-placeholder);
-  font-family: var(--font-mono); letter-spacing: var(--tracking-normal);
+  font-family: var(--font-mono); letter-spacing: var(--tracking-wide);
 }
 .msg-assistant-head .msg-agent { color: var(--text-secondary); font-weight: 600; }
 .msg.assistant code {

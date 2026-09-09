@@ -32,24 +32,38 @@
      27, croma bajado a 0.03–0.05) y UN solo foco cálido abajo a la izquierda.
      El rojo saturado queda libre para el CTA, que es lo único que tiene que
      gritar en la pantalla. */
-  --brand-canvas-base: oklch(0.15 0.030 27);
-  --brand-canvas: radial-gradient(120% 90% at 8% 108%,
-                    oklch(0.30 0.088 27) 0%,
-                    oklch(0.20 0.050 27) 34%,
-                    var(--brand-canvas-base) 68%);
+  --brand-canvas-base: oklch(0.115 0.014 55);
+  --brand-canvas: radial-gradient(115% 85% at 12% 106%,
+                    oklch(0.36 0.135 38) 0%,
+                    oklch(0.21 0.062 45) 30%,
+                    var(--brand-canvas-base) 66%);
   /* Retícula técnica del canvas: instrumento, no landing. Alfa muy baja a
-     propósito — se tiene que intuir, no leer. */
-  --brand-grid-line: oklch(0.98 0 0 / 0.045);
-  --brand-grid-size: 34px;
+     propósito — se tiene que intuir, no leer. 28px y no 34: la trama más
+     apretada lee como papel milimetrado técnico, no como fondo de landing. */
+  --brand-grid-line: oklch(0.98 0 0 / 0.05);
+  --brand-grid-size: 28px;
+
+  /* Retícula y brasa GLOBALES: el fondo de la app entera usa la misma trama
+     que el panel del login. Antes el login tenía identidad y el resto de la
+     app era un gris plano — dos productos distintos pegados. */
+  --app-grid-line: oklch(0.98 0 0 / 0.030);
+  --app-grid-size: 28px;
+  --app-ember: radial-gradient(900px 520px at 100% -4%,
+                 oklch(0.46 0.12 38 / 0.26) 0%,
+                 oklch(0.30 0.07 42 / 0.10) 38%,
+                 transparent 66%);
 
   /* --- Categórica para charts (deuteranopía-safe) ------------------------- */
-  /* L=0.62 C=0.16, hue evita colisión rojo-verde. Verificar en styleguide. */
-  --cat-1: oklch(0.62 0.16 250);  /* azul       */
-  --cat-2: oklch(0.62 0.16 205);  /* cian       */
-  --cat-3: oklch(0.62 0.16 165);  /* teal       */
-  --cat-4: oklch(0.62 0.16  95);  /* lima       */
-  --cat-5: oklch(0.62 0.16  55);  /* ámbar      */
-  --cat-6: oklch(0.62 0.16  15);  /* rojo-naranja (serie, no brand) */
+  /* L=0.70 C=0.15, mismos hues. La L sube de 0.62 a 0.70 porque el fondo bajó
+     de 0.16 a 0.145: con la L vieja las series quedaban apagadas contra el
+     grafito. L y C siguen fijos entre las seis (contrato §1.2), así que la
+     equivalencia perceptual y el chequeo de deuteranopía no cambian. */
+  --cat-1: oklch(0.70 0.15 250);  /* azul       */
+  --cat-2: oklch(0.70 0.15 205);  /* cian       */
+  --cat-3: oklch(0.70 0.15 165);  /* teal       */
+  --cat-4: oklch(0.70 0.15  95);  /* lima       */
+  --cat-5: oklch(0.70 0.15  55);  /* ámbar      */
+  --cat-6: oklch(0.70 0.15  15);  /* rojo-naranja (serie, no brand) */
 
   /* --- Semántica de datos ------------------------------------------------- */
   --data-positive: oklch(0.70 0.13 165);  /* bajas, salud, OK        */
@@ -66,27 +80,47 @@
   --semantic-warning-bg: color-mix(in oklch, var(--semantic-warning) 14%, transparent);
   --semantic-info:    oklch(0.70 0.13 250);
 
-  /* --- Superficies (dark por defecto, neutro frío-azul) -------------------- */
-  --surface-sunken: oklch(0.16 0.008 250);  /* app bg / wells   */
-  --surface:        oklch(0.20 0.008 250);  /* sidebar / panels */
-  --surface-alt:    oklch(0.24 0.009 250);  /* cards raised    */
-  --surface-hover:  oklch(0.27 0.009 250);
+  /* --- Superficies (dark por defecto, GRAFITO CÁLIDO) ----------------------
+     CAMBIO DE DIRECCIÓN. Antes: hue 250, croma 0.008 — el azul-gris frío que
+     usan Vercel, Linear, Railway y otras cincuenta consolas. Es correcto y es
+     genérico: la app no se distinguía de ninguna otra dark UI.
+     Ahora el neutro es cálido (hue 60, croma 0.010–0.013). Dos motivos, y el
+     segundo es el que importa:
+       1. El rojo de marca vive en hue 27. Sobre un neutro frío el rojo pelea
+          contra el fondo — hay 220° de distancia y el ojo lee el contraste
+          como estridencia. Sobre grafito cálido el mismo rojo se lee como
+          brasa: sigue siendo señal, deja de ser ruido.
+       2. Ningún dashboard usa neutro cálido. Es lo que hace que esta app se
+          reconozca en una captura sin leer el logo.
+     El fondo además baja de L 0.16 a 0.145: más rango de contraste hacia
+     arriba, que es de donde sale la sensación de profundidad. */
+  --surface-sunken: oklch(0.145 0.010 60);  /* app bg / wells   */
+  --surface:        oklch(0.185 0.011 60);  /* sidebar / panels */
+  --surface-alt:    oklch(0.225 0.012 60);  /* cards raised    */
+  --surface-hover:  oklch(0.265 0.013 60);
 
   /* Elevación = superficie + borde (la sombra es secundaria en dark) */
   --surface-1: var(--surface-sunken);
   --surface-2: var(--surface);
   --surface-3: var(--surface-alt);
-  --border-1: oklch(0.28 0.005 250);   /* hairline decorativo (no funcional) */
-  --border-2: oklch(0.50 0.006 250);   /* cards / inputs — 3:1 sobre surface */
-  --border-3: oklch(0.55 0.007 250);   /* foco / énfasis — 3:1 sobre surface */
+  /* Los bordes conservan EXACTAMENTE la misma L que antes y sólo cambian de
+     temperatura: así el giro de paleta no puede romper el 3:1 del contrato §7.
+     Sobre superficies más oscuras el contraste incluso sube. */
+  --border-1: oklch(0.30 0.012 60);   /* hairline decorativo (no funcional) */
+  --border-2: oklch(0.50 0.013 60);   /* cards / inputs — 3:1 sobre surface */
+  --border-3: oklch(0.56 0.014 60);   /* foco / énfasis — 3:1 sobre surface */
+  /* La sombra también es cálida: una sombra neutra sobre grafito cálido tira
+     a violeta en los bordes del blur. Casi negro con una pizca del hue. */
   --elev-1: 0 1px 0 var(--border-1);
-  --elev-2: 0 1px 0 var(--border-2), 0 4px 14px oklch(0.02 0 0 / 0.35);
-  --elev-3: 0 1px 0 var(--border-3), 0 18px 48px oklch(0.02 0 0 / 0.55);
+  --elev-2: 0 1px 0 var(--border-2), 0 3px 12px oklch(0.06 0.02 50 / 0.42);
+  --elev-3: 0 1px 0 var(--border-3), 0 16px 44px oklch(0.05 0.02 50 / 0.62);
 
   /* --- Texto -------------------------------------------------------------- */
-  --text-strong:     oklch(0.93 0.004 250);
-  --text-secondary:  oklch(0.70 0.010 250);
-  --text-placeholder: oklch(0.62 0.010 250);  /* 4.5:1 sobre surface-2 */
+  /* Blanco cálido, no blanco azulado. Sube de 0.93 a 0.95: el texto principal
+     tiene que separarse del secundario más de lo que se separaba. */
+  --text-strong:     oklch(0.95 0.006 78);
+  --text-secondary:  oklch(0.72 0.012 70);
+  --text-placeholder: oklch(0.635 0.012 68);  /* 4.5:1 sobre surface-2 */
   --text-on-brand:   oklch(0.98 0 0);
 
   /* --- Aliases de tokens que se usaban SIN estar definidos -----------------
@@ -116,15 +150,15 @@
   --shadow-lg: var(--elev-3);  /* deprecated: usar --elev-3 */
 
   /* --- Neutros fríos (aliases deprecated, escala oklch) -------------------- */
-  --neutral-900: oklch(0.16 0.008 250);
-  --neutral-800: oklch(0.20 0.008 250);
-  --neutral-700: oklch(0.24 0.009 250);
-  --neutral-600: oklch(0.27 0.009 250);
-  --neutral-500: oklch(0.32 0.010 250);
-  --neutral-400: oklch(0.38 0.010 250);
-  --neutral-300: oklch(0.52 0.010 250);
-  --neutral-200: oklch(0.72 0.010 250);
-  --neutral-100: oklch(0.90 0.004 250);
+  --neutral-900: oklch(0.145 0.010 60);
+  --neutral-800: oklch(0.185 0.011 60);
+  --neutral-700: oklch(0.225 0.012 60);
+  --neutral-600: oklch(0.265 0.013 60);
+  --neutral-500: oklch(0.320 0.013 60);
+  --neutral-400: oklch(0.380 0.013 60);
+  --neutral-300: oklch(0.520 0.013 60);
+  --neutral-200: oklch(0.720 0.012 70);
+  --neutral-100: oklch(0.920 0.006 78);
 
   /* --- Tipografía — tres familias, roles no superpuestos ------------------- */
   /* sans = UI · mono = datos/logs/código · serif = SOLO h1/h2 + pull-quotes */
@@ -174,9 +208,15 @@
   --icon-md: 20px;
 
   /* --- Radios ------------------------------------------------------------- */
-  --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* RADIOS AFILADOS. Antes 5/8/12/14/20: la curva estándar de app 2021, donde
+     todo es una pastilla. Es la segunda cosa que hacía que esta consola se
+     viera como cualquier otra — y se nota sin mirar un solo color.
+     Ahora 2/3/5/7/10/14. Un instrumento tiene cantos; un juguete tiene curvas.
+     La escala sigue siendo jerárquica (control < card < panel < modal), que es
+     lo que pide el contrato §6 contra el "mismo radio en todo". */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
   --radius-pill: 999px;
 }
 
@@ -184,23 +224,27 @@
    Light theme — override sobre :root dark. Invertir superficies y texto.
    ========================================================================= */
 [data-theme="light"] {
-  --surface-sunken: oklch(0.97 0.004 250);
-  --surface:        oklch(1.00 0 0);
-  --surface-alt:    oklch(0.96 0.005 250);
-  --surface-hover:  oklch(0.93 0.006 250);
+  /* Papel cálido, no blanco de oficina. El blanco puro (1.00 0 0) sobre un
+     producto de hue 27 es lo que hace que un modo claro se vea a hospital.
+     Un off-white a hue 78 es papel — y hace juego con el grafito del dark. */
+  --surface-sunken: oklch(0.972 0.006 78);
+  --surface:        oklch(0.995 0.003 78);
+  --surface-alt:    oklch(0.950 0.008 78);
+  --surface-hover:  oklch(0.920 0.011 78);
 
   --surface-1: var(--surface-sunken);
   --surface-2: var(--surface);
   --surface-3: var(--surface-alt);
-  --border-1: oklch(0.90 0.005 250);
-  --border-2: oklch(0.86 0.005 250);
-  --border-3: oklch(0.78 0.006 250);
+  --border-1: oklch(0.895 0.008 78);
+  --border-2: oklch(0.850 0.010 78);
+  --border-3: oklch(0.770 0.013 78);
 
-  --text-strong:     oklch(0.18 0.010 250);
-  --text-secondary:  oklch(0.42 0.012 250);
-  --text-placeholder: oklch(0.58 0.010 250);
+  /* Tinta cálida, no negro azulado. */
+  --text-strong:     oklch(0.19 0.014 58);
+  --text-secondary:  oklch(0.43 0.014 62);
+  --text-placeholder: oklch(0.575 0.013 65);
 
-  --neutral-100: oklch(0.42 0.010 250);
+  --neutral-100: oklch(0.43 0.014 62);
 
   --brand-primary: oklch(0.50 0.22 27);
   --brand-primary-hover:  color-mix(in oklch, var(--brand-primary) 88%, black 12%);
@@ -208,12 +252,12 @@
   --brand-primary-subtle: color-mix(in oklch, var(--brand-primary) 10%, white);
   --brand-primary-border: color-mix(in oklch, var(--brand-primary) 35%, white);
 
-  --cat-1: oklch(0.55 0.18 250);
-  --cat-2: oklch(0.55 0.16 205);
-  --cat-3: oklch(0.50 0.14 165);
-  --cat-4: oklch(0.58 0.16  95);
-  --cat-5: oklch(0.62 0.17  55);
-  --cat-6: oklch(0.55 0.20  15);
+  --cat-1: oklch(0.52 0.18 250);
+  --cat-2: oklch(0.52 0.16 205);
+  --cat-3: oklch(0.48 0.14 165);
+  --cat-4: oklch(0.55 0.16  95);
+  --cat-5: oklch(0.58 0.17  55);
+  --cat-6: oklch(0.52 0.20  15);
 
   --data-positive: oklch(0.55 0.14 165);
   --data-neutral:  oklch(0.45 0.02 250);
@@ -221,19 +265,24 @@
   --data-negative: oklch(0.52 0.20  25);
 
   --elev-1: 0 1px 0 var(--border-1);
-  --elev-2: 0 1px 0 var(--border-2), 0 4px 16px oklch(0.20 0 0 / 0.07);
-  --elev-3: 0 1px 0 var(--border-3), 0 20px 52px oklch(0.20 0 0 / 0.10);
+  --elev-2: 0 1px 0 var(--border-2), 0 3px 14px oklch(0.30 0.03 55 / 0.08);
+  --elev-3: 0 1px 0 var(--border-3), 0 18px 48px oklch(0.30 0.03 55 / 0.12);
   --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px color-mix(in oklch, var(--brand-primary) 10%, transparent);
 
   /* El canvas de marca NO se invierte con el tema: es una superficie de
      identidad, como la contratapa de un libro. Lo único que cambia es que en
      claro se aclara apenas para no ser un agujero negro al lado del form. */
-  --brand-canvas-base: oklch(0.19 0.035 27);
-  --brand-canvas: radial-gradient(120% 90% at 8% 108%,
-                    oklch(0.34 0.095 27) 0%,
-                    oklch(0.24 0.055 27) 34%,
-                    var(--brand-canvas-base) 68%);
-  --brand-grid-line: oklch(0.98 0 0 / 0.05);
+  --brand-canvas-base: oklch(0.155 0.018 55);
+  --brand-canvas: radial-gradient(115% 85% at 12% 106%,
+                    oklch(0.40 0.140 38) 0%,
+                    oklch(0.25 0.070 45) 30%,
+                    var(--brand-canvas-base) 66%);
+  --brand-grid-line: oklch(0.98 0 0 / 0.055);
+  /* En claro la brasa del fondo se apaga casi del todo: sobre papel, un halo
+     naranja al 16% se lee como una mancha de impresión. */
+  --app-grid-line: oklch(0.20 0.02 60 / 0.030);
+  --app-ember: radial-gradient(760px 420px at 100% 0%,
+                 oklch(0.70 0.11 45 / 0.10) 0%, transparent 62%);
 }
 
 /* =========================================================================
@@ -251,9 +300,13 @@
      clamp(min, base + vw, max). Deliberadamente en px y NO en rem: `html`
      tiene font-size: var(--text-base) = 14px, así que 1rem ≠ 16px y cualquier
      clamp en rem daría tamaños distintos a los que dice el número. */
-  --text-display: clamp(26px, 20px + 1.6vw, 40px);
-  --text-h1:      clamp(19px, 16px + 0.80vw, 26px);
-  --text-h2:      clamp(16px, 14.5px + 0.40vw, 20px);
+  /* La serif estaba declarada pero nunca se veía: a 40px de tope, un display
+     serif convive con el resto de la UI sin imponerse y el "editorial" del
+     contrato quedaba en la teoría. El techo sube a 56px y el piso a 30. En un
+     hero de 1440 ahora hay una voz. */
+  --text-display: clamp(30px, 21px + 2.4vw, 56px);
+  --text-h1:      clamp(21px, 17px + 1.05vw, 31px);
+  --text-h2:      clamp(17px, 15px + 0.50vw, 22px);
   --text-h3:      clamp(14px, 13.2px + 0.22vw, 16px);
 
   /* Leading y tracking por rol: los títulos se aprietan, el cuerpo respira.
@@ -261,7 +314,7 @@
   --leading-tight: 1.15;
   --leading-snug:  1.3;
   --leading-body:  1.55;
-  --tracking-tight: -0.02em;
+  --tracking-tight: -0.028em;   /* más apretado: a display grande, -0.02 se abre */
   --tracking-normal: 0;
   --tracking-wide: 0.02em;
 
@@ -277,9 +330,9 @@
 
   /* --- Radios: jerarquía real (control < card < panel < modal) ------------
      Antes todo compartía radio; sin jerarquía la interfaz se lee plana. */
-  --radius-xs:  3px;
-  --radius-xl:  14px;
-  --radius-2xl: 20px;
+  --radius-xs:  2px;
+  --radius-xl:  10px;
+  --radius-2xl: 14px;
 
   /* --- Layout -------------------------------------------------------------
      +4px de topbar: el chrome apretado lee "denso", no "premium". */

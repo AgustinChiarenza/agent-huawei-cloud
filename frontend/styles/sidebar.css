@@ -17,11 +17,20 @@
   border-bottom: 1px solid var(--border-1);
 }
 .brand-header { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+/* Era un cuadrado rojo con gradiente de tres paradas. Un chip de color saturado
+   arriba a la izquierda es el ancla visual permanente de la app: con eso puesto
+   el rojo nunca descansa, y un gradiente diagonal en una placa de 30px es
+   decoración pura (§6) que además se ve barata al lado de texto bien tratado.
+   Ahora la placa es del material del chasis —superficie hundida y hairline— y
+   el rojo queda SÓLO en el trazo de la marca. Se lee igual de Huawei y el rojo
+   vuelve a estar disponible para el CTA. */
 .brand-logo {
   width: 30px; height: 30px; flex: 0 0 auto;
-  display: inline-grid; place-items: center; border-radius: var(--radius-md);
-  background: var(--brand-gradient); color: var(--text-on-brand);
-  box-shadow: var(--elev-2);
+  display: inline-grid; place-items: center; border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  color: var(--brand-primary);
+  box-shadow: none;
 }
 .brand-logo svg { width: 17px; height: 17px; }
 .brand-text { line-height: 1.2; min-width: 0; }
@@ -48,7 +57,7 @@
 .nav-btn::before {
   content: "";
   position: absolute; left: -1px; top: 50%;
-  width: 3px; height: 0; border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  width: 3px; height: 0; border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--brand-primary);
   transform: translateY(-50%);
   transition: height var(--duration-normal) var(--ease-spring);
@@ -63,7 +72,10 @@
    rojo era permanente. Con el rojo de fondo puesto, el ojo lo lee como una
    alerta y el CTA real (Enviar) pierde peso — el contrato pide ≤3 rojos por
    vista y este solo se comía dos. */
-.nav-btn.active { background: var(--surface-hover); border-color: var(--border-1); color: var(--text-strong); font-weight: 600; }
+/* El activo era surface-hover con hairline: dos escalones de gris sobre un
+   sidebar gris, o sea nada. Ahora es un bloque sólido de superficie elevada con
+   borde funcional — se lee de un vistazo, sin gastar rojo de más. */
+.nav-btn.active { background: var(--surface-3); border-color: var(--border-2); color: var(--text-strong); font-weight: 600; }
 .nav-btn.active::before { height: 62%; }
 .nav-btn.active .nav-ico { color: var(--text-strong); }
 .nav-btn .nav-ico { width: 18px; display: inline-grid; place-items: center; flex: 0 0 auto; }
@@ -96,11 +108,14 @@
 .agent-icon.small { width: 16px; height: 16px; font-size: 13px; }
 .agent-card .name { font-weight: 600; font-size: var(--text-base); color: var(--text-strong); }
 .agent-card .desc { font-size: var(--text-sm); color: var(--text-secondary); margin-top: var(--space-1); line-height: 1.4; }
+/* Las caps sobreviven sólo acá (badges tipo pill, §6). Para que se lean como
+   rol y no como grito necesitan tracking real: 0.04em era demasiado poco para
+   10px y quedaban apretadas. Y pasan a canto vivo como el resto del chasis. */
 .agent-tag {
-  display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;
   color: var(--text-secondary); background: var(--surface-1);
-  border: 1px solid var(--border-2); border-radius: var(--radius-pill);
-  padding: 2px 8px; margin-top: var(--space-1);
+  border: 1px solid var(--border-2); border-radius: var(--radius-xs);
+  padding: 2px 7px; margin-top: var(--space-1);
 }
 /* accent bar decidida → categórica cat-2 (identidad de agente, no brand) */
 .agent-card.accent-terrabot { border-left: 3px solid var(--cat-2); }
@@ -122,7 +137,7 @@
    necesita marca, y alcanza con un riel de 2px. */
 .conv-item::before {
   content: ""; position: absolute; left: 0; top: 50%;
-  width: 2px; height: 0; border-radius: var(--radius-pill);
+  width: 2px; height: 0; border-radius: var(--radius-xs);
   background: var(--text-secondary); transform: translateY(-50%);
   transition: height var(--duration-fast) var(--ease-out);
 }
@@ -160,7 +175,7 @@
 .mcp-status { display: flex; flex-direction: column; gap: var(--space-2); }
 .mcp-item { display: flex; justify-content: space-between; align-items: center; }
 .mcp-label { font-size: var(--text-sm); color: var(--text-strong); }
-.mcp-badge { font-size: var(--text-xs); font-weight: 600; padding: 2px var(--space-2); border-radius: var(--radius-pill); text-transform: uppercase; letter-spacing: 0.04em; }
+.mcp-badge { font-size: var(--text-xs); font-weight: 600; padding: 2px var(--space-2); border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; }
 .mcp-badge.ok             { background: var(--semantic-success-bg); color: var(--semantic-success); }
 .mcp-badge.error          { background: var(--semantic-error-bg); color: var(--semantic-error); }
 .mcp-badge.not_configured { background: var(--surface-hover); color: var(--text-secondary); }
@@ -171,7 +186,17 @@
 .empty-state { margin: var(--space-6) auto; max-width: 820px; animation: welcomeIn 0.32s var(--ease-out); }
 @keyframes welcomeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .empty-hero { text-align: center; padding: clamp(var(--space-5), 4vh, var(--space-8)) var(--space-4) var(--space-6); }
-.empty-mark { display: inline-grid; place-items: center; width: 52px; height: 52px; margin-bottom: var(--space-4); background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-xl); color: var(--text-secondary); box-shadow: var(--elev-2); }
+/* La marca del estado vacío era un cuadrado gris con el ícono gris: no decía
+   ni marca ni estado. Mismo tratamiento que la placa del sidebar (el rojo es
+   el trazo, no el fondo) y el canvas de marca detrás, para que la pantalla de
+   bienvenida y el login se lean como el mismo producto. */
+.empty-mark {
+  display: inline-grid; place-items: center; width: 56px; height: 56px;
+  margin-bottom: var(--space-5);
+  background: var(--brand-canvas); background-color: var(--brand-canvas-base);
+  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  color: var(--brand-primary); box-shadow: var(--elev-2);
+}
 .empty-hero h1 { font-family: var(--font-serif); font-size: var(--text-display); font-weight: 700; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-tight); max-width: 22ch; margin: 0 auto; text-wrap: balance; }
 .empty-sub { font-size: var(--text-base); color: var(--text-secondary); line-height: 1.65; max-width: 52ch; margin: var(--space-3) auto 0; }
 .empty-sub code { background: var(--surface-1); padding: 2px 6px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12px; color: var(--text-strong); }
@@ -183,7 +208,7 @@
 .example-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: var(--space-3); }
 .example-card {
   display: flex; flex-direction: column; gap: var(--space-2); text-align: left; padding: var(--space-4);
-  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-md);
   cursor: pointer; font-family: inherit;
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast), transform var(--duration-fast) var(--ease-out);
 }

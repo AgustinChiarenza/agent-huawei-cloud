@@ -13,10 +13,26 @@ metadata:
 
 ## Dirección
 
-Consola industrial dark → **consola editorial técnica**. Referencias: Vercel
-dashboard, Linear, Railway, Grafana-dark con carácter. La dirección ya está
-decidida; el trabajo es elevarla, no reemplazarla. No es landing page: no hay
+**Consola editorial técnica en grafito cálido.** No es landing page: no hay
 hero, social proof ni CTA above the fold.
+
+La referencia explícita ya NO es "Vercel / Linear / Railway". Esa familia es el
+dark UI azul-gris (hue ~250, croma casi cero) con radios blandos, y copiarla
+producía una app correcta e indistinguible de otras cincuenta. Los dos ejes que
+definen esta identidad y que **no se negocian**:
+
+1. **Neutro cálido, hue 60.** Todas las superficies, bordes y textos viven en
+   hue 55–78 con croma 0.006–0.014. El rojo de marca está en hue 27: sobre un
+   neutro frío pelea con el fondo, sobre grafito cálido se lee como brasa.
+   Ningún token de superficie/borde/texto vuelve a hue 250.
+2. **Canto vivo.** La escala de radios llega hasta 14px y empieza en 2px
+   (`--radius-xs`). Chips, badges y pills de estado usan `--radius-xs`; la
+   `--radius-pill` sobrevive sólo donde la forma es funcional (barras de
+   progreso, contadores circulares). Un instrumento tiene cantos.
+
+La atmósfera —retícula técnica + una brasa cálida arriba a la derecha— es la
+misma en el panel de marca del login y en el fondo de la app. Antes el login
+tenía identidad y el resto era gris plano: dos productos pegados con cinta.
 
 ## 1. Paleta
 
@@ -51,13 +67,16 @@ Series perceptualmente equivalentes, **deuteranopía-safe**. L y C fijos, hue en
 pasos parejos sobre un arco que evita la colisión rojo-verde:
 
 ```css
-/* L=0.62  C=0.16  (dark). Huesos: 250, 205, 165, 95, 55, 15 */
---cat-1: oklch(0.62 0.16 250);  /* azul   */
---cat-2: oklch(0.62 0.16 205);  /* cian   */
---cat-3: oklch(0.62 0.16 165);  /* teal   */
---cat-4: oklch(0.62 0.16  95);  /* lima→amarillo en deuteranopía */
---cat-5: oklch(0.62 0.16  55);  /* ámbar  */
---cat-6: oklch(0.62 0.16  15);  /* rojo-naranja (no es brand; es serie) */
+/* L=0.70  C=0.15  (dark). Huesos: 250, 205, 165, 95, 55, 15.
+   La L subió de 0.62 a 0.70 cuando el fondo bajó a 0.145: con la L vieja las
+   series quedaban apagadas contra el grafito. L y C siguen FIJOS entre las
+   seis, así que la equivalencia perceptual no cambia. */
+--cat-1: oklch(0.70 0.15 250);  /* azul   */
+--cat-2: oklch(0.70 0.15 205);  /* cian   */
+--cat-3: oklch(0.70 0.15 165);  /* teal   */
+--cat-4: oklch(0.70 0.15  95);  /* lima→amarillo en deuteranopía */
+--cat-5: oklch(0.70 0.15  55);  /* ámbar  */
+--cat-6: oklch(0.70 0.15  15);  /* rojo-naranja (no es brand; es serie) */
 ```
 
 **Aceptación:** el `styleguide.html` renderiza las 6 + una vista simulada
@@ -92,13 +111,14 @@ lee; es secundaria.
 --surface-2: var(--surface);          /* panels / sidebar */
 --surface-3: var(--surface-alt);      /* cards raised    */
 
---border-1: oklch(0.28 0.005 250);   /* hairline decorativo (no funcional) */
---border-2: oklch(0.50 0.006 250);   /* cards / inputs — 3:1 sobre surface */
---border-3: oklch(0.55 0.007 250);   /* foco / enfasis — 3:1 sobre surface */
+--border-1: oklch(0.30 0.012 60);   /* hairline decorativo (no funcional) */
+--border-2: oklch(0.50 0.013 60);   /* cards / inputs — 3:1 sobre surface */
+--border-3: oklch(0.56 0.014 60);   /* foco / enfasis — 3:1 sobre surface */
 
+/* La sombra también es cálida: neutra sobre grafito cálido tira a violeta. */
 --elev-1: 0 1px 0 var(--border-1);                     /* hairline */
---elev-2: 0 1px 0 var(--border-2), 0 4px 14px rgba(0,0,0,0.35);
---elev-3: 0 1px 0 var(--border-3), 0 18px 48px rgba(0,0,0,0.55);
+--elev-2: 0 1px 0 var(--border-2), 0 3px 12px oklch(0.06 0.02 50 / 0.42);
+--elev-3: 0 1px 0 var(--border-3), 0 16px 44px oklch(0.05 0.02 50 / 0.62);
 ```
 
 `--shadow-sm/md/lg` quedan como alias `/* deprecated */` apuntando a `--elev-*`.
@@ -151,6 +171,11 @@ pipeline) sí es bienvenida.
 - metadatos unidos con puntos medios (`A · B · C`)
 - flechas `→` pegadas al texto de links/botones
 - mismo `border-radius` y misma sombra en todo, sin jerarquía
+- brillo interior blanco (`inset`) o halo de color bajo un botón: el CTA se
+  apoya en la página, no flota sobre ella
+- burbuja de chat con una esquina "mordida" (la forma de iMessage/WhatsApp)
+- placa de logo pintada con un gradiente de marca: el rojo es el trazo, no el
+  fondo
 - marcadores `01/02/03` salvo secuencia real
 - `fade-and-slide-up` en cada sección; transición hover en cada card
 - una sola palabra del titular en otro color o itálica

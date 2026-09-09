@@ -55,7 +55,7 @@
 .toast.info     .toast-ico { color: var(--semantic-info, var(--text-secondary)); }
 .toast-body { min-width: 0; }
 .toast-title { font-size: var(--text-sm); font-weight: 600; color: var(--text-strong); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.toast-sev { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-placeholder); margin-top: 2px; }
+.toast-sev { font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text-placeholder); margin-top: 2px; }
 .toast-view {
   font-size: var(--text-xs); font-weight: 600; color: var(--text-strong);
   background: var(--surface-1); border: 1px solid var(--border-3); border-radius: var(--radius-sm);
@@ -78,7 +78,7 @@
 .insights-sub { margin: var(--space-1) 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
 .insights-controls { display: flex; align-items: center; gap: var(--space-3); }
 
-.insights-loop-badge { font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--surface-3); color: var(--text-secondary); border: 1px solid var(--border-2); }
+.insights-loop-badge { font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-xs); background: var(--surface-3); color: var(--text-secondary); border: 1px solid var(--border-2); }
 .insights-loop-badge.ok { color: var(--semantic-success); border-color: var(--semantic-success); }
 .insights-loop-badge.warn { color: var(--semantic-warning); border-color: var(--semantic-warning); }
 
@@ -184,7 +184,7 @@
   scrollbar-width: thin; scrollbar-color: var(--border-3) transparent;
 }
 .insights-alerts::-webkit-scrollbar { width: 8px; }
-.insights-alerts::-webkit-scrollbar-thumb { background: var(--border-3); border-radius: 8px; }
+.insights-alerts::-webkit-scrollbar-thumb { background: var(--border-3); border-radius: var(--radius-xs); }
 .insights-alerts::-webkit-scrollbar-track { background: transparent; }
 .insight-card {
   background: var(--surface-3); border: 1px solid var(--border-2);
@@ -201,7 +201,7 @@
 .insight-card.critical .insight-sev-icon { color: var(--semantic-error); }
 .insight-card.warn .insight-sev-icon { color: var(--semantic-warning); }
 .insight-title { font-weight: 600; color: var(--text-strong); font-size: var(--text-sm); flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.insight-sev { font-size: 10px; padding: 1px 6px; border-radius: var(--radius-pill); text-transform: uppercase; letter-spacing: .04em; font-family: var(--font-sans); flex: 0 0 auto; }
+.insight-sev { font-size: 10px; padding: 1px 6px; border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; font-family: var(--font-sans); flex: 0 0 auto; }
 .insight-sev.critical { background: var(--semantic-error-bg); color: var(--semantic-error); }
 .insight-sev.warn { background: var(--semantic-warning-bg); color: var(--semantic-warning); }
 .insight-sev.info { background: color-mix(in oklch, var(--semantic-info) 14%, transparent); color: var(--semantic-info); }
@@ -212,7 +212,7 @@
 .insight-card.expanded .insight-body { display: block; }
 .insight-body strong { color: var(--text-strong); }
 .insight-meta { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); margin-top: 6px; }
-.insight-ack { font-size: var(--text-xs); background: transparent; border: 1px solid var(--border-3); color: var(--text-secondary); border-radius: var(--radius-pill); padding: 2px 10px; cursor: pointer; }
+.insight-ack { font-size: var(--text-xs); background: transparent; border: 1px solid var(--border-3); color: var(--text-secondary); border-radius: var(--radius-xs); padding: 2px 10px; cursor: pointer; }
 .insight-ack:hover { color: var(--text-strong); border-color: var(--text-strong); }
 
 /* --- Ask --- */
@@ -263,7 +263,7 @@
 .action-icon { font-size: 18px; }
 .action-label { font-weight: 600; }
 .action-target { color: var(--text-muted); font-family: var(--font-mono); font-size: 13px; }
-.action-status { margin-left: auto; font-size: 11px; padding: 2px 8px; border-radius: var(--radius-pill); text-transform: uppercase; }
+.action-status { margin-left: auto; font-size: 11px; padding: 2px 8px; border-radius: var(--radius-xs); text-transform: uppercase; }
 .action-status.approved { background: var(--semantic-warning); color: var(--text-on-brand); }
 .action-reason { color: var(--text-muted); font-size: 13px; margin-bottom: var(--space-3); }
 .action-buttons { display: flex; gap: var(--space-2); }

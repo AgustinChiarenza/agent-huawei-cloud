@@ -61,7 +61,7 @@
 .tf-bar-info { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-strong); }
 .tf-bar-info strong { color: var(--text-strong); font-size: 14px; }
 .tf-bar-files { color: var(--text-secondary); }
-.tf-bar-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cat-1); background: color-mix(in oklch, var(--cat-1) 14%, transparent); border: 1px solid color-mix(in oklch, var(--cat-1) 40%, transparent); border-radius: var(--radius-pill); padding: 2px 8px; }
+.tf-bar-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cat-1); background: color-mix(in oklch, var(--cat-1) 14%, transparent); border: 1px solid color-mix(in oklch, var(--cat-1) 40%, transparent); border-radius: var(--radius-xs); padding: 2px 8px; }
 
 .tf-bar-icon { font-size: var(--text-lg); }
 .tf-bar-collapse { margin-left: auto; background: none !important; color: var(--text-secondary) !important; border: none !important; font-size: var(--text-base) !important; cursor: pointer !important; padding: 2px var(--space-2) !important; }
