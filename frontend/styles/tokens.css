@@ -19,8 +19,28 @@
   --brand-primary-border: color-mix(in oklch, var(--brand-primary) 40%, transparent);
   /* gradientes reservados para el panel de marca del login (excepción brand) */
   --brand-gradient: linear-gradient(135deg, oklch(0.58 0.24 27) 0%, oklch(0.50 0.22 27) 50%, oklch(0.32 0.14 27) 100%);
+  /* deprecated: el panel de marca ya no se pinta de rojo. Ver --brand-canvas. */
   --brand-gradient-deep: linear-gradient(155deg, oklch(0.12 0.02 27) 0%, oklch(0.28 0.12 27) 38%, oklch(0.50 0.22 27) 100%);
   --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px color-mix(in oklch, var(--brand-primary) 18%, transparent);
+
+  /* --- Canvas de marca (panel del login) ----------------------------------
+     Antes esto era --brand-gradient-deep: medio viewport lavado de rojo a
+     C=0.22. Con eso el rojo dejaba de ser señal y pasaba a ser campo, que es
+     exactamente lo que el contrato §1.1 prohíbe — y de paso el CTA rojo del
+     form quedaba compitiendo contra 700px de rojo.
+     Ahora el canvas es casi negro con la temperatura de la marca (mismo hue
+     27, croma bajado a 0.03–0.05) y UN solo foco cálido abajo a la izquierda.
+     El rojo saturado queda libre para el CTA, que es lo único que tiene que
+     gritar en la pantalla. */
+  --brand-canvas-base: oklch(0.15 0.030 27);
+  --brand-canvas: radial-gradient(120% 90% at 8% 108%,
+                    oklch(0.30 0.088 27) 0%,
+                    oklch(0.20 0.050 27) 34%,
+                    var(--brand-canvas-base) 68%);
+  /* Retícula técnica del canvas: instrumento, no landing. Alfa muy baja a
+     propósito — se tiene que intuir, no leer. */
+  --brand-grid-line: oklch(0.98 0 0 / 0.045);
+  --brand-grid-size: 34px;
 
   /* --- Categórica para charts (deuteranopía-safe) ------------------------- */
   /* L=0.62 C=0.16, hue evita colisión rojo-verde. Verificar en styleguide. */
@@ -69,6 +89,23 @@
   --text-placeholder: oklch(0.62 0.010 250);  /* 4.5:1 sobre surface-2 */
   --text-on-brand:   oklch(0.98 0 0);
 
+  /* --- Aliases de tokens que se usaban SIN estar definidos -----------------
+     Las vistas de Módulos, Import, Política/Drift y Prometheus (la cola de
+     obs.css) se escribieron contra --text-muted, --text, --accent, --ok y
+     --bad, que nunca existieron. Un var() sin definir cae al fallback, y los
+     fallbacks eran hex claros de Material (#2e7d32, #c62828): verde y rojo
+     oscuros sobre superficie oscura, ~2.6:1 — abajo del 4.5:1 que pide el
+     contrato §7. Los que no tenían fallback directamente heredaban el color
+     del padre y perdían toda la jerarquía.
+     Definirlos como alias arregla las ~40 declaraciones de una y deja el
+     camino abierto para migrarlas de a poco a los tokens reales. */
+  --text-muted:    var(--text-placeholder);  /* deprecated: usar --text-placeholder */
+  --text-tertiary: var(--text-placeholder);  /* deprecated: usar --text-placeholder */
+  --text:          var(--text-strong);       /* deprecated: usar --text-strong */
+  --accent:        var(--cat-1);             /* deprecated: identificadores → --cat-1 */
+  --ok:            var(--semantic-success);  /* deprecated: usar --semantic-success */
+  --bad:           var(--semantic-error);    /* deprecated: usar --semantic-error */
+
   /* --- Bordes (aliases deprecated → nueva escala) -------------------------- */
   --border-color: var(--border-2);   /* deprecated: usar --border-2 */
   --border-strong: var(--border-3);  /* deprecated: usar --border-3 */
@@ -114,7 +151,7 @@
 
   /* --- Marca -------------------------------------------------------------- */
   --brand-name: "Huawei Cloud Copilot";
-  --brand-tagline: "IaC + FinOps + Ops con IA";
+  --brand-tagline: "Infraestructura, costos y operación con IA";
 
   /* --- Espaciado ---------------------------------------------------------- */
   --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
@@ -187,6 +224,16 @@
   --elev-2: 0 1px 0 var(--border-2), 0 4px 16px oklch(0.20 0 0 / 0.07);
   --elev-3: 0 1px 0 var(--border-3), 0 20px 52px oklch(0.20 0 0 / 0.10);
   --glow-brand: 0 0 0 1px var(--brand-primary-border), 0 8px 24px color-mix(in oklch, var(--brand-primary) 10%, transparent);
+
+  /* El canvas de marca NO se invierte con el tema: es una superficie de
+     identidad, como la contratapa de un libro. Lo único que cambia es que en
+     claro se aclara apenas para no ser un agujero negro al lado del form. */
+  --brand-canvas-base: oklch(0.19 0.035 27);
+  --brand-canvas: radial-gradient(120% 90% at 8% 108%,
+                    oklch(0.34 0.095 27) 0%,
+                    oklch(0.24 0.055 27) 34%,
+                    var(--brand-canvas-base) 68%);
+  --brand-grid-line: oklch(0.98 0 0 / 0.05);
 }
 
 /* =========================================================================
@@ -243,6 +290,16 @@
      Mismo color de la paleta, sólo que dejando pasar lo que scrollea debajo. */
   --surface-glass: color-mix(in oklch, var(--surface-2) 82%, transparent);
   --blur-chrome: saturate(180%) blur(14px);
+
+  /* --- Labels de sección --------------------------------------------------
+     El contrato §6 prohíbe eyebrows en ALL CAPS. Estaban en el sidebar
+     ("HISTORIAL"), en el tagline de marca, en los labels de campo del login y
+     en el label de ejemplos: cuatro por pantalla. Un solo rol tipográfico los
+     reemplaza — sentence case, 12px, peso medio-alto, tracking neutro. Lee
+     como una consola moderna en lugar de un dashboard de 2016. */
+  --label-size: 12px;
+  --label-weight: 600;
+  --label-tracking: 0.005em;
 
   /* --- Foco: un anillo, no un outline suelto ------------------------------ */
   --focus-ring: 0 0 0 2px var(--surface-1), 0 0 0 4px var(--border-3);

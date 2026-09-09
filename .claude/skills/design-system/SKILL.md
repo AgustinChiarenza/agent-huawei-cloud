@@ -121,6 +121,13 @@ otro rol.** Si aparece en un label, botón o KPI, es un bug.
 Utility `tabular-nums` se aplica a la **sans** (KPIs, celdas numéricas). La mono
 ya es tabular; no la duplica.
 
+**Labels y cabeceras.** Ningún label, título de panel, cabecera de tabla ni
+línea de meta va en ALL CAPS: rol único `--label-size` / `--label-weight` /
+`--label-tracking` (12px, 600, tracking neutro, sentence case). Las mayúsculas
+quedan reservadas a los **badges tipo pill** (`.mcp-badge`, `.agent-tag`,
+`.insight-sev`, `.conn-status`), donde sí son un rol tipográfico y no un
+eyebrow.
+
 Escala tipográfica con roles nombrados (no sólo tamaños): `--text-display`,
 `--text-h1`, `--text-h2`, `--text-h3`, `--text-body`, `--text-sm`, `--text-xs`,
 `--text-mono` — cada uno con familia + tamaño + peso + leading.
@@ -147,8 +154,10 @@ pipeline) sí es bienvenida.
 - marcadores `01/02/03` salvo secuencia real
 - `fade-and-slide-up` en cada sección; transición hover en cada card
 - una sola palabra del titular en otro color o itálica
-- gradientes como decoración (el brand-gradient del login panel es la excepción
-  brand, no decoración)
+- gradientes como decoración. El panel de marca del login NO se pinta de rojo:
+  usa `--brand-canvas` (mismo hue 27, croma 0.03–0.09) para que el rojo
+  saturado quede libre para el CTA. `--brand-gradient` sobrevive sólo en la
+  placa del logo, que es identidad.
 
 ## 7. Criterios de aceptación (medibles)
 

@@ -65,7 +65,8 @@
   letter-spacing: var(--tracking-tight);
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.topbar-title .agent-icon { font-size: 15px; }
+.topbar-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-title .agent-icon { font-size: 15px; flex: 0 0 auto; }
 .topbar-spacer { flex: 1; }
 
 /* chips de región / modelo / project (command bar) */
@@ -181,6 +182,14 @@
 
   .topbar { gap: var(--space-2); }
   .messages { padding-block: var(--space-4); }
+}
+
+/* ≤420: el título de la vista competía con cinco controles por ~120px y
+   quedaba en "Cloud Cop…". El badge AK/SK es estado, no acción: se queda con
+   el punto de color (que es lo que se mira de reojo) y suelta el texto. */
+@media (max-width: 420px) {
+  .cred-badge { padding-inline: var(--space-2); }
+  .cred-badge #cred-badge-text { display: none; }
 }
 
 /* ≤375: el chrome se queda sólo con lo que se usa. */
