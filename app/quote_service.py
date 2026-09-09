@@ -56,7 +56,50 @@ EIP_BANDWIDTH_SPEC = {
     "5_sbgp": "19_sbgp",
 }
 
+# Como se dice cada tipo de disco cuando no se dice el codigo. Quien cotiza
+# pide "disco general purpose" o "un SSD comun", no "GPSSD".
+DISK_ALIASES = {
+    "general purpose": "GPSSD", "general purpose ssd": "GPSSD",
+    "generalpurpose": "GPSSD", "general": "GPSSD", "gp": "GPSSD",
+    "general purpose ssd v2": "GPSSD2", "gpssd v2": "GPSSD2",
+    "ultra high io": "SSD", "ultra-high i/o": "SSD", "ultra": "SSD",
+    "high io": "SAS", "high i/o": "SAS", "sas": "SAS",
+    "common io": "SATA", "common i/o": "SATA", "sata": "SATA",
+    "extreme ssd": "ESSD", "extreme": "ESSD",
+    "extreme ssd v2": "ESSD2",
+}
+
+# El tipo por defecto cuando no se pide ninguno. La regla es del usuario: el
+# criterio de cotizacion es disco de proposito general.
+#
+# Ojo con la regla vieja: antes esto NO tenia default y el agente preguntaba,
+# porque el tipo cambia el precio por GB. Sigue cambiandolo —y si se pide otro
+# tipo se cotiza ese— pero ya no se pregunta por lo mas comun: se asume GPSSD y
+# se deja dicho en la cotizacion cual se uso.
+DEFAULT_DISK_TYPE = "GPSSD"
+
 DEFAULT_SYSTEM_DISK_GB = 40
+
+
+def normalize_disk_type(value: str | None) -> str:
+    """Acepta el codigo, o como se dice hablando. Vacio -> el tipo por defecto.
+
+    "general purpose", "General Purpose SSD", "gp" y "GPSSD" son lo mismo para
+    quien cotiza; que la API distinga entre ellos es un detalle de Huawei.
+    """
+    if value is None or not str(value).strip():
+        return DEFAULT_DISK_TYPE
+    crudo = str(value).strip()
+    if crudo.upper() in VOLUME_TYPES:
+        return crudo.upper()
+    plano = " ".join(crudo.lower().replace("_", " ").replace("-", " ").split())
+    if plano in DISK_ALIASES:
+        return DISK_ALIASES[plano]
+    # "General Purpose SSD" es el label que muestra la UI; tambien vale.
+    for code, label in VOLUME_TYPES.items():
+        if plano == label.lower():
+            return code
+    return crudo.upper()
 
 
 class QuoteError(ValueError):
@@ -65,9 +108,13 @@ class QuoteError(ValueError):
 
 @dataclass
 class Disk:
-    """Un disco. `type_` es la clave de VOLUME_TYPES; no tiene default a propósito."""
+    """Un disco. `type_` es la clave de VOLUME_TYPES (o un alias en castellano/
+    ingles coloquial, ver DISK_ALIASES); si viene vacio se usa DEFAULT_DISK_TYPE."""
     type_: str
     size_gb: int
+
+    def __post_init__(self) -> None:
+        self.type_ = normalize_disk_type(self.type_)
 
     def validate(self, what: str) -> None:
         if self.type_ not in VOLUME_TYPES:

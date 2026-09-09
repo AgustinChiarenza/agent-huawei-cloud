@@ -1,0 +1,112 @@
+"""Tests del resolvedor de flavors: de "4 vCPU y 2 GB" al código que se cotiza.
+
+Sin red ni credenciales: la lista de flavors y el precio se inyectan. Lo que se
+testea con insistencia es la regla que más cuesta caro si se rompe —nunca elegir
+una burstable por barata— y que cuando se cede una condición se diga cuál.
+"""
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
+os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
+os.environ.setdefault("INSIGHTS_ENABLED", "0")
+
+import pytest
+
+from app import flavor_resolver
+from app.flavor_resolver import FlavorError, FlavorSpec
+
+# Precios reales medidos contra la cuenta en la-south-2 (USD/h).
+PRECIOS = {
+    "t7.large.2": 0.0096, "t6.large.2": 0.038, "x0.2u.4g": 0.046,
+    "s3.large.2": 0.054, "s6.large.2": 0.054, "c6.large.2": 0.076,
+    "x0.4u.2g": 0.083, "x.4u.2g": 0.0983,
+    "s6.xlarge.4": 0.12, "t7.xlarge.4": 0.0303,
+}
+
+CATALOGO = [
+    FlavorSpec("t7.large.2", 2, 4.0, "entry_smb"),
+    FlavorSpec("t6.large.2", 2, 4.0, "entry"),
+    FlavorSpec("x0.2u.4g", 2, 4.0, "advanced_smb"),
+    FlavorSpec("s3.large.2", 2, 4.0, "normal"),
+    FlavorSpec("s6.large.2", 2, 4.0, "normal"),
+    FlavorSpec("c6.large.2", 2, 4.0, "computingv3"),
+    FlavorSpec("x0.4u.2g", 4, 2.0, "advanced_smb"),
+    FlavorSpec("x.4u.2g", 4, 2.0, "advanced_smb"),
+    FlavorSpec("s6.xlarge.4", 4, 16.0, "normal"),
+    FlavorSpec("t7.xlarge.4", 4, 16.0, "entry_smb"),
+]
+
+
+@pytest.fixture(autouse=True)
+def _sin_red(monkeypatch):
+    monkeypatch.setattr(flavor_resolver, "list_flavors", lambda region, client=None: CATALOGO)
+
+    def precios(nombres, region, os_type, client=None):
+        return {n: (PRECIOS.get(n), "USD", None if n in PRECIOS else "sin precio")
+                for n in nombres}
+
+    monkeypatch.setattr(flavor_resolver, "_precios", precios)
+
+
+def test_elige_el_mas_barato_de_computo_general():
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
+    assert r.elegido.flavor.name == "s6.large.2"
+    assert r.elegido.hourly == 0.054
+
+
+def test_nunca_elige_una_burstable_por_barata():
+    """t7 sale 0.0096 —5.6x menos que s6— y no sirve: la vCPU no es dedicada.
+
+    Es el test que sostiene toda la regla: si esto se rompe, la cotización sale
+    barata y no se puede defender frente al cliente.
+    """
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
+    assert r.elegido.flavor.perf_type not in flavor_resolver.PERF_BURSTABLE
+    assert r.elegido.hourly > PRECIOS["t7.large.2"]
+
+
+def test_lo_descartado_se_muestra_con_el_motivo():
+    """Más barato y callado sería esconderle una opción a quien cotiza."""
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
+    nombres = [c.flavor.name for c in r.descartados]
+    assert "t7.large.2" in nombres
+    assert any("burstable" in (c.flavor.salvedad or "") for c in r.descartados)
+    assert any("t7.large.2 is cheaper" in n for n in r.notas)
+
+
+def test_a_igual_precio_gana_la_generacion_mas_nueva():
+    """s3 y s6 valen los dos 0.054: entregar s3 sería hardware viejo al mismo precio."""
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
+    assert r.elegido.flavor.name == "s6.large.2"
+    assert FlavorSpec("s6.large.2", 2, 4.0, "normal").generacion == 6
+    assert FlavorSpec("c7n.large.2", 2, 4.0, "computingv3").generacion == 7
+
+
+def test_si_el_ratio_no_existe_en_computo_general_cede_y_lo_dice():
+    """4 vCPU con 2 GB sólo existe en la línea SMB: ninguna s/c baja de 1 GB/vCPU."""
+    r = flavor_resolver.resolve("la-south-2", vcpus=4, ram_gb=2)
+    assert r.elegido.flavor.name == "x0.4u.2g"       # el más barato de los dos
+    assert r.elegido.flavor.salvedad                  # con la salvedad escrita
+    assert any("only exists in specialised families" in n for n in r.notas)
+
+
+def test_si_no_hay_exacto_sube_al_mas_chico_que_alcanza_y_avisa():
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=3)
+    assert r.exacto is False
+    assert r.elegido.flavor.vcpus >= 2 and r.elegido.flavor.ram_gb >= 3
+    assert any("smallest" in n for n in r.notas)
+
+
+def test_pedir_algo_que_no_existe_es_un_error_con_motivo():
+    with pytest.raises(FlavorError, match="at least"):
+        flavor_resolver.resolve("la-south-2", vcpus=999, ram_gb=999)
+
+
+def test_vcpu_o_ram_en_cero_es_error():
+    with pytest.raises(FlavorError, match="greater than 0"):
+        flavor_resolver.resolve("la-south-2", vcpus=0, ram_gb=4)

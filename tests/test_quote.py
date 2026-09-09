@@ -408,3 +408,31 @@ def test_export_sin_lineas_con_precio_no_inventa_un_total():
     r = quote_ecs(_req(flavor="no.existe.99"), allow_bss=False)
     textos = [str(c.value) for row in _wb(r).iter_rows() for c in row if c.value]
     assert any("No priced lines" in t for t in textos)
+
+
+# --- Lenguaje coloquial: alias de disco y defaults --------------------------
+
+
+def test_el_tipo_de_disco_acepta_como_se_dice_hablando():
+    """Quien cotiza pide "general purpose", no "GPSSD"."""
+    from app.quote_service import normalize_disk_type
+
+    assert normalize_disk_type("general purpose") == "GPSSD"
+    assert normalize_disk_type("General Purpose SSD") == "GPSSD"
+    assert normalize_disk_type("high io") == "SAS"
+    assert normalize_disk_type("sata") == "SATA"
+    assert normalize_disk_type("GPSSD") == "GPSSD"
+
+
+def test_sin_tipo_de_disco_se_usa_proposito_general():
+    """Regla del usuario: el criterio por defecto es disco de propósito general.
+
+    Reemplaza a la regla vieja de preguntar el tipo. El tipo sigue cambiando el
+    precio —si se pide otro se cotiza ese— pero lo más común ya no se pregunta.
+    """
+    from app.quote_service import DEFAULT_DISK_TYPE, normalize_disk_type
+
+    assert DEFAULT_DISK_TYPE == "GPSSD"
+    assert normalize_disk_type("") == "GPSSD"
+    assert normalize_disk_type(None) == "GPSSD"
+    assert Disk("", 40).type_ == "GPSSD"
