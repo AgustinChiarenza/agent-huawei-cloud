@@ -50,6 +50,7 @@ class Resultado:
     texto: str
     pasos: list[Paso] = field(default_factory=list)
     tokens: int = 0
+    model: str = ""
     corto_por: str = ""      # "" | "presupuesto" | "tiempo"
 
     @property
@@ -92,7 +93,7 @@ async def correr(
     mirarla.
     """
     historial = list(messages)
-    res = Resultado(texto="")
+    res = Resultado(texto="", model=model or maas_client.MAAS_DEFAULT_MODEL)
     t0 = time.monotonic()
 
     for paso_n in range(max_pasos):

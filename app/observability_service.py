@@ -813,6 +813,7 @@ def _series_avg(points: list[dict]) -> float | None:
 # cacheado en globals().
 _FACADE: dict[str, str] = {
     "bss_cycle_breakdown": "obs_billing",
+    "bss_daily_breakdown": "obs_billing",
     "bss_ecs_usage": "obs_billing",
     "billing_history": "obs_billing",
     "billing_overview": "obs_billing",

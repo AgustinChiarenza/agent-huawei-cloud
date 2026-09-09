@@ -216,3 +216,37 @@ class ProposedAction(Base):
     resolved_at = Column(DateTime, nullable=True)
 
     __table_args__ = (UniqueConstraint("user_id", "kind", "target_id", "status", name="uq_action_pending_dedup"),)
+
+
+class Quote(Base):
+    """Una cotización guardada.
+
+    Es un **snapshot**, no una consulta viva: los precios de Huawei cambian, y
+    una cotización que ya se mandó tiene que seguir diciendo lo que decía el día
+    que se mandó. Por eso se guardan las dos cosas:
+
+    - `request_json`: qué se pidió (región, flavor, discos, EIP…). Permite
+      reabrirla y volver a cotizar con precios de hoy, o clonarla y variar algo.
+    - `lines_json` / `totals_json`: qué se coteó y cuánto dio **entonces**. Es lo
+      que se exporta a Excel y lo que se muestra al reabrir.
+
+    `source` dice si el precio salió del rating de BSS (con el descuento de la
+    cuenta) o del catálogo estático de lista: dos cotizaciones del mismo pedido
+    pueden diferir por eso y hay que poder distinguirlas.
+    """
+
+    __tablename__ = "quotes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    name = Column(String(255), nullable=False)
+    region = Column(String(64), nullable=False)
+    billing_mode = Column(String(16), nullable=False, default="on_demand")
+    period_type = Column(Integer, nullable=True)
+    period_num = Column(Integer, nullable=True)
+    request_json = Column(Text, nullable=False)
+    lines_json = Column(Text, nullable=False)
+    totals_json = Column(Text, nullable=False)
+    currency = Column(String(16), nullable=True)
+    source = Column(String(16), nullable=False, default="bss")  # bss|catalog
+    created_at = Column(DateTime, default=_utcnow, index=True)

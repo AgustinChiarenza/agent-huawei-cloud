@@ -8,6 +8,7 @@ python-dotenv==1.0.1
 python-multipart==0.0.20
 PyPDF2==3.0.1
 python-docx==1.1.2
+openpyxl==3.1.5
 # --- Huawei Cloud SDK (observabilidad en tiempo real + RMS toda la cuenta) ---
 huaweicloudsdkcore==3.1.212
 huaweicloudsdkces==3.1.212

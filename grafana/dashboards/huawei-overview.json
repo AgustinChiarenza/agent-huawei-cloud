@@ -84,7 +84,7 @@
       "gridPos": {
         "x": 8,
         "y": 0,
-        "w": 16,
+        "w": 8,
         "h": 4
       },
       "datasource": {
@@ -96,6 +96,62 @@
           "expr": "huawei_resources_count",
           "refId": "A",
           "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Recursos — listado con nombres",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "last_over_time(huawei_ecs_cpu_percent[30m])",
+          "refId": "A",
+          "format": "table",
+          "legendFormat": "{{name}}"
+        },
+        {
+          "expr": "last_over_time(huawei_rds_cpu_percent[30m])",
+          "refId": "B",
+          "format": "table",
+          "legendFormat": "{{name}}"
+        },
+        {
+          "expr": "last_over_time(huawei_elb_connections[30m])",
+          "refId": "C",
+          "format": "table",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "indexByName": {
+              "name": 0,
+              "instance_id": 1,
+              "type": 2,
+              "region": 3
+            }
+          }
         }
       ]
     },
@@ -639,7 +695,7 @@
     {
       "id": 46,
       "type": "timeseries",
-      "title": "Tokens por minuto",
+      "title": "Tokens por minuto (por modelo)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -658,12 +714,13 @@
       },
       "targets": [
         {
-          "expr": "rate(agent_tokens_total[5m]) * 60",
+          "expr": "sum by (model) (rate(agent_tokens_total[5m])) * 60",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "legendFormat": "{{model}}"
         }
       ]
     },
@@ -760,6 +817,141 @@
             "uid": "prometheus"
           },
           "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "type": "stat",
+      "title": "Tokens totales consumidos",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 69
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 100000},
+              {"color": "orange", "value": 500000},
+              {"color": "red", "value": 1000000}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(agent_tokens_total)",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "type": "stat",
+      "title": "Tokens por modelo (total)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 69
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (model) (agent_tokens_total)",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "Tokens por hora (por modelo)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 73
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (model) (increase(agent_tokens_total[1h]))",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "Corridas totales por status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 73
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (status) (agent_runs_total)",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{status}}"
         }
       ]
     }

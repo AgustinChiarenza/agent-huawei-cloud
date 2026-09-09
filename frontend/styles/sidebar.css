@@ -1,59 +1,47 @@
 /* =========================================================================
    Sidebar — brand + nav + agente + historial + footer.
-   Contrato: .claude/skills/design-system/SKILL.md
-   Rojo: nav-btn.active (1 acento de sección). Logo = brand mark (identidad).
-   Accent bar de agente → categórica, no brand.
+   Cloud Copilot: indigo accent, subtle active states, section labels.
    ========================================================================= */
 
 /* --- Brand --- */
-/* El brand vive fuera de .sidebar-scroll: una marca que se va con el scroll
-   del historial no ancla nada. Altura igual a la topbar → las dos hairlines
-   del chrome quedan sobre la misma línea. */
 .sidebar-head {
   flex: 0 0 auto;
   height: var(--topbar-h);
   display: flex; align-items: center;
   padding-inline: var(--space-4);
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--border-2);
 }
 .brand-header { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-/* Era un cuadrado rojo con gradiente de tres paradas. Un chip de color saturado
-   arriba a la izquierda es el ancla visual permanente de la app: con eso puesto
-   el rojo nunca descansa, y un gradiente diagonal en una placa de 30px es
-   decoración pura (§6) que además se ve barata al lado de texto bien tratado.
-   Ahora la placa es del material del chasis —superficie hundida y hairline— y
-   el rojo queda SÓLO en el trazo de la marca. Se lee igual de Huawei y el rojo
-   vuelve a estar disponible para el CTA. */
 .brand-logo {
-  width: 30px; height: 30px; flex: 0 0 auto;
-  display: inline-grid; place-items: center; border-radius: var(--radius-sm);
-  background: var(--surface-3);
+  width: 32px; height: 32px; flex: 0 0 auto;
+  display: inline-grid; place-items: center; border-radius: var(--radius-md);
+  background: var(--surface);
   border: 1px solid var(--border-2);
   color: var(--brand-primary);
-  box-shadow: none;
+  box-shadow: var(--elev-1);
 }
-.brand-logo svg { width: 17px; height: 17px; }
+.brand-logo svg { width: 18px; height: 18px; }
 .brand-text { line-height: 1.2; min-width: 0; }
-.brand-name { font-size: var(--text-md); font-weight: 650; color: var(--text-strong); letter-spacing: var(--tracking-tight); white-space: nowrap; }
-/* Era "HUAWEI CLOUD" en 10px mayúsculas con tracking, justo debajo del
-   nombre: el eyebrow que prohíbe §6, y encima repetía lo que ya dice la marca.
-   Ahora es el rol del producto, en sentence case. */
-.brand-tag { font-size: var(--text-xs); color: var(--text-placeholder); font-weight: 500; letter-spacing: var(--tracking-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-name { font-size: 14px; font-weight: 700; color: var(--text-strong); letter-spacing: var(--tracking-tight); white-space: nowrap; }
+.brand-tag { font-size: 11px; color: var(--text-placeholder); font-weight: 500; letter-spacing: var(--tracking-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* --- Nav (IaC / Observabilidad) --- */
-.nav { display: flex; flex-direction: column; gap: var(--space-1); }
+/* --- Nav sections --- */
+.nav { display: flex; flex-direction: column; gap: var(--space-4); }
+.nav-section { display: flex; flex-direction: column; gap: var(--space-1); }
+.nav-section-label {
+  font-size: var(--label-size); font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking); color: var(--text-placeholder);
+  text-transform: uppercase; padding: 0 var(--space-3); margin-bottom: var(--space-1);
+}
 .nav-btn {
   position: relative;
   display: flex; align-items: center; gap: var(--space-3); width: 100%;
-  padding: var(--space-2) var(--space-3); background: transparent;
+  padding: 7px var(--space-3); background: transparent;
   border: 1px solid transparent; border-radius: var(--radius-md);
-  color: var(--text-secondary); font-size: var(--text-base); font-weight: 500;
+  color: var(--text-secondary); font-size: var(--text-sm); font-weight: 500;
   letter-spacing: var(--tracking-tight); cursor: pointer; text-align: left;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast), border-color var(--duration-fast);
 }
-/* Riel indicador: barra a la izquierda que crece al activarse. El item activo
-   se lee de un vistazo sin pintar toda la fila de rojo — el rojo pasa a ser
-   una marca de posición, no un fondo. */
 .nav-btn::before {
   content: "";
   position: absolute; left: -1px; top: 50%;
@@ -62,103 +50,84 @@
   transform: translateY(-50%);
   transition: height var(--duration-normal) var(--ease-spring);
 }
-/* hover una superficie por debajo del activo: si los dos usaran el mismo gris,
-   pasar el mouse por un item inactivo lo haría parecer el seleccionado. */
-.nav-btn:hover { background: var(--surface-3); color: var(--text-strong); }
-/* active: superficie elevada + texto fuerte + el riel de marca. El rojo queda
-   SOLO en el riel de 3px.
-   Antes el activo era fondo rojo + texto rojo + ícono rojo + riel rojo: cuatro
-   señales para un mismo estado, y como la nav está en todas las vistas ese
-   rojo era permanente. Con el rojo de fondo puesto, el ojo lo lee como una
-   alerta y el CTA real (Enviar) pierde peso — el contrato pide ≤3 rojos por
-   vista y este solo se comía dos. */
-/* El activo era surface-hover con hairline: dos escalones de gris sobre un
-   sidebar gris, o sea nada. Ahora es un bloque sólido de superficie elevada con
-   borde funcional — se lee de un vistazo, sin gastar rojo de más. */
-.nav-btn.active { background: var(--surface-3); border-color: var(--border-2); color: var(--text-strong); font-weight: 600; }
-.nav-btn.active::before { height: 62%; }
-.nav-btn.active .nav-ico { color: var(--text-strong); }
+.nav-btn:hover { background: var(--surface-alt); color: var(--text-strong); }
+.nav-btn.active { background: var(--surface-alt); border-color: var(--border-2); color: var(--text-strong); font-weight: 600; }
+.nav-btn.active::before { height: 60%; }
+.nav-btn.active .nav-ico { color: var(--brand-primary); }
 .nav-btn .nav-ico { width: 18px; display: inline-grid; place-items: center; flex: 0 0 auto; }
 .nav-btn .nav-label { white-space: nowrap; }
 
 /* --- Section label + action --- */
 .side-section { display: flex; flex-direction: column; gap: var(--space-2); }
 .side-label-row { display: flex; align-items: center; justify-content: space-between; }
-/* "HISTORIAL" era otro eyebrow en caps. Rol de label unificado (§6). */
-.side-label { font-size: var(--label-size); letter-spacing: var(--label-tracking); color: var(--text-placeholder); font-weight: var(--label-weight); }
+.side-label { font-size: var(--label-size); letter-spacing: var(--label-tracking); color: var(--text-placeholder); font-weight: var(--label-weight); text-transform: uppercase; }
 .new-btn {
   font-size: var(--text-xs); font-weight: 600; color: var(--text-secondary); background: transparent;
   border: 1px solid var(--border-2); border-radius: var(--radius-sm);
   padding: 2px var(--space-2); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
-  transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast);
+  transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast), background var(--duration-fast);
 }
-.new-btn:hover { color: var(--text-strong); border-color: var(--border-3); }
+.new-btn:hover { color: var(--text-strong); border-color: var(--border-3); background: var(--surface-alt); }
 
 /* --- Agent card --- */
 .agent-list { display: flex; flex-direction: column; gap: var(--space-2); }
 .agent-card {
-  background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-md);
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--radius-md);
   padding: var(--space-3); cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast);
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast), box-shadow var(--duration-fast);
 }
-.agent-card:hover { border-color: var(--border-3); background: var(--surface-hover); }
-.agent-card.active { border-color: var(--border-3); background: var(--surface-hover); box-shadow: var(--elev-2); }
+.agent-card:hover { border-color: var(--border-3); box-shadow: var(--elev-1); }
+.agent-card.active { border-color: var(--brand-primary-border); background: var(--surface); box-shadow: var(--elev-1); }
 .agent-card-top { display: flex; align-items: center; gap: var(--space-2); }
 .agent-icon { font-size: 15px; line-height: 1; display: inline-grid; place-items: center; width: 20px; height: 20px; flex: 0 0 auto; }
 .agent-icon.small { width: 16px; height: 16px; font-size: 13px; }
-.agent-card .name { font-weight: 600; font-size: var(--text-base); color: var(--text-strong); }
-.agent-card .desc { font-size: var(--text-sm); color: var(--text-secondary); margin-top: var(--space-1); line-height: 1.4; }
-/* Las caps sobreviven sólo acá (badges tipo pill, §6). Para que se lean como
-   rol y no como grito necesitan tracking real: 0.04em era demasiado poco para
-   10px y quedaban apretadas. Y pasan a canto vivo como el resto del chasis. */
+.agent-card .name { font-weight: 600; font-size: var(--text-sm); color: var(--text-strong); }
+.agent-card .desc { font-size: var(--text-xs); color: var(--text-secondary); margin-top: var(--space-1); line-height: 1.4; }
 .agent-tag {
-  display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;
-  color: var(--text-secondary); background: var(--surface-1);
+  display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--text-secondary); background: var(--surface-alt);
   border: 1px solid var(--border-2); border-radius: var(--radius-xs);
   padding: 2px 7px; margin-top: var(--space-1);
 }
-/* accent bar decidida → categórica cat-2 (identidad de agente, no brand) */
-.agent-card.accent-terrabot { border-left: 3px solid var(--cat-2); }
-.agent-card.accent-terrabot .agent-tag { color: var(--cat-2); border-color: color-mix(in oklch, var(--cat-2) 40%, transparent); background: color-mix(in oklch, var(--cat-2) 14%, transparent); }
+.agent-card.accent-terrabot { border-left: 3px solid var(--cat-1); }
+.agent-card.accent-terrabot .agent-tag { color: var(--cat-1); border-color: color-mix(in srgb, var(--cat-1) 40%, transparent); background: color-mix(in srgb, var(--cat-1) 10%, transparent); }
 
-/* --- Historial — agrupado por fecha (Hoy/Ayer/…) --- */
+/* --- Historial — agrupado por fecha --- */
 .conversation-list { display: flex; flex-direction: column; gap: 2px; }
 .conv-group { display: flex; flex-direction: column; gap: 2px; }
-.conv-group-label { font-size: var(--label-size); letter-spacing: var(--label-tracking); color: var(--text-placeholder); font-weight: var(--label-weight); padding: var(--space-3) var(--space-3) var(--space-1); }
+.conv-group-label { font-size: var(--label-size); letter-spacing: var(--label-tracking); color: var(--text-placeholder); font-weight: var(--label-weight); padding: var(--space-3) var(--space-3) var(--space-1); text-transform: uppercase; }
 .conv-item {
   position: relative;
   display: flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  padding: 7px var(--space-3); border-radius: var(--radius-md);
   cursor: pointer; font-size: var(--text-sm); color: var(--text-secondary);
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* Un punto por fila es ruido cuando hay 30 conversaciones: sólo el activo
-   necesita marca, y alcanza con un riel de 2px. */
 .conv-item::before {
   content: ""; position: absolute; left: 0; top: 50%;
   width: 2px; height: 0; border-radius: var(--radius-xs);
-  background: var(--text-secondary); transform: translateY(-50%);
+  background: var(--brand-primary); transform: translateY(-50%);
   transition: height var(--duration-fast) var(--ease-out);
 }
-.conv-item:hover { background: var(--surface-hover); color: var(--text-strong); }
-.conv-item[aria-current="true"], .conv-item.active { background: var(--surface-hover); color: var(--text-strong); font-weight: 550; }
+.conv-item:hover { background: var(--surface-alt); color: var(--text-strong); }
+.conv-item[aria-current="true"], .conv-item.active { background: var(--surface-alt); color: var(--text-strong); font-weight: 550; }
 .conv-item[aria-current="true"]::before, .conv-item.active::before { height: 56%; }
 
-/* --- Sidebar footer (MCP + collapse) --- */
+/* --- Sidebar footer --- */
 .sidebar-footer { flex: 0 0 auto; border-top: 1px solid var(--border-2); padding: var(--space-3); display: flex; align-items: center; gap: var(--space-2); }
 .sidebar-footer .mcp-mini { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; }
-.sidebar-footer .mcp-mini-label { font-size: var(--text-xs); color: var(--text-placeholder); white-space: nowrap; }
+.sidebar-footer .mcp-mini-label { font-size: var(--text-xs); color: var(--text-placeholder); white-space: nowrap; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .collapse-btn {
   margin-left: auto; display: inline-grid; place-items: center; width: 30px; height: 30px;
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-md);
   color: var(--text-secondary); cursor: pointer; transition: all var(--duration-fast) var(--ease-out);
 }
-.collapse-btn:hover { background: var(--surface-hover); color: var(--text-strong); }
+.collapse-btn:hover { background: var(--surface-alt); color: var(--text-strong); }
 .collapse-btn svg { width: 16px; height: 16px; transition: transform var(--duration-normal) var(--ease-out); }
 .app.sidebar-collapsed .collapse-btn svg { transform: rotate(180deg); }
 
-/* Link secundario "Solución" en el footer del sidebar */
+/* Link secundario "Solution" en el footer del sidebar */
 .side-link {
   display: inline-flex; align-items: center; gap: 6px;
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-md);
@@ -166,69 +135,61 @@
   padding: 4px var(--space-2); cursor: pointer;
   transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast);
 }
-.side-link:hover { color: var(--text-strong); background: var(--surface-hover); }
+.side-link:hover { color: var(--text-strong); background: var(--surface-alt); }
 .side-link svg { width: 15px; height: 15px; }
 .app.sidebar-collapsed .side-link-label { display: none; }
 .app.sidebar-collapsed .side-link { padding: 4px; }
 
-/* === Módulo MCP compacto === */
+/* === MCP badges === */
 .mcp-status { display: flex; flex-direction: column; gap: var(--space-2); }
 .mcp-item { display: flex; justify-content: space-between; align-items: center; }
 .mcp-label { font-size: var(--text-sm); color: var(--text-strong); }
-.mcp-badge { font-size: var(--text-xs); font-weight: 600; padding: 2px var(--space-2); border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; }
+.mcp-badge { font-size: var(--text-xs); font-weight: 600; padding: 2px var(--space-2); border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.04em; }
 .mcp-badge.ok             { background: var(--semantic-success-bg); color: var(--semantic-success); }
 .mcp-badge.error          { background: var(--semantic-error-bg); color: var(--semantic-error); }
-.mcp-badge.not_configured { background: var(--surface-hover); color: var(--text-secondary); }
-.mcp-badge.unknown        { background: var(--surface-hover); color: var(--text-secondary); }
+.mcp-badge.not_configured { background: var(--surface-alt); color: var(--text-secondary); }
+.mcp-badge.unknown        { background: var(--surface-alt); color: var(--text-secondary); }
 .tool-info { font-size: var(--text-sm); color: var(--text-secondary); }
 
 /* === Empty state (chat vacío) === */
-.empty-state { margin: var(--space-6) auto; max-width: 820px; animation: welcomeIn 0.32s var(--ease-out); }
+.empty-state { margin: var(--space-6) auto; max-width: 720px; animation: welcomeIn 0.3s var(--ease-out); }
 @keyframes welcomeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-.empty-hero { text-align: center; padding: clamp(var(--space-5), 4vh, var(--space-8)) var(--space-4) var(--space-6); }
-/* La marca del estado vacío era un cuadrado gris con el ícono gris: no decía
-   ni marca ni estado. Mismo tratamiento que la placa del sidebar (el rojo es
-   el trazo, no el fondo) y el canvas de marca detrás, para que la pantalla de
-   bienvenida y el login se lean como el mismo producto. */
+.empty-hero { text-align: center; padding: clamp(var(--space-5), 4vh, var(--space-8)) var(--space-4) var(--space-5); }
 .empty-mark {
-  display: inline-grid; place-items: center; width: 56px; height: 56px;
-  margin-bottom: var(--space-5);
-  background: var(--brand-canvas); background-color: var(--brand-canvas-base);
-  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
-  color: var(--brand-primary); box-shadow: var(--elev-2);
+  display: inline-grid; place-items: center; width: 48px; height: 48px;
+  margin-bottom: var(--space-4);
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  color: var(--brand-primary); box-shadow: var(--elev-1);
 }
-.empty-hero h1 { font-family: var(--font-serif); font-size: var(--text-display); font-weight: 700; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-tight); max-width: 22ch; margin: 0 auto; text-wrap: balance; }
-.empty-sub { font-size: var(--text-base); color: var(--text-secondary); line-height: 1.65; max-width: 52ch; margin: var(--space-3) auto 0; }
-.empty-sub code { background: var(--surface-1); padding: 2px 6px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12px; color: var(--text-strong); }
+.empty-hero h1 { font-family: var(--font-sans); font-size: var(--text-h1); font-weight: 700; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-tight); max-width: 28ch; margin: 0 auto; text-wrap: balance; }
+.empty-sub { font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.6; max-width: 52ch; margin: var(--space-3) auto 0; }
+.empty-sub code { background: var(--surface-alt); padding: 2px 6px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12px; color: var(--text-strong); }
 .empty-pipe { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
 
 /* --- Apartado de ejemplos --- */
 .example-section { margin-top: var(--space-2); }
-.example-label { font-size: var(--label-size); font-weight: var(--label-weight); letter-spacing: var(--label-tracking); color: var(--text-placeholder); margin-bottom: var(--space-3); padding: 0 var(--space-1); }
-.example-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: var(--space-3); }
+.example-label { font-size: var(--label-size); font-weight: var(--label-weight); letter-spacing: var(--label-tracking); color: var(--text-placeholder); margin-bottom: var(--space-3); padding: 0 var(--space-1); text-transform: uppercase; }
+.example-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-3); }
 .example-card {
-  display: flex; flex-direction: column; gap: var(--space-2); text-align: left; padding: var(--space-4);
-  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-md);
+  display: flex; flex-direction: column; gap: var(--space-1); text-align: left; padding: var(--space-3);
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--radius-md);
   cursor: pointer; font-family: inherit;
-  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast), transform var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast), box-shadow var(--duration-fast);
 }
-/* El hover levantaba la card 2px. Seis cards saltando es el "transición hover
-   en cada card" que el contrato §6 lista como anti-tell: en una consola el
-   contenido no flota, se enciende. Ahora sube la superficie y se marca el
-   borde — misma legibilidad del estado, sin el rebote de landing. */
-.example-card:hover { border-color: var(--border-3); background: var(--surface-3); }
-.example-card:active { background: var(--surface-hover); }
-.example-card:hover .example-ico { color: var(--cat-2); }
+.example-card:hover { border-color: var(--border-3); background: var(--surface); box-shadow: var(--elev-1); }
+.example-card:active { background: var(--surface-alt); }
+.example-card:hover .example-ico { color: var(--brand-primary); }
 .example-card:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--border-3); }
-.example-ico { color: var(--cat-1); display: inline-flex; }
-.example-title { font-family: var(--font-sans); font-weight: 600; font-size: var(--text-md); color: var(--text-strong); }
-.example-prompt { font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.5; }
+.example-ico { color: var(--text-secondary); display: inline-flex; transition: color var(--duration-fast); }
+.example-title { font-family: var(--font-sans); font-weight: 600; font-size: var(--text-sm); color: var(--text-strong); }
+.example-prompt { font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.45; }
 
 /* =========================================================================
    Estado colapsado: riel de iconos.
    ========================================================================= */
 .app.sidebar-collapsed .brand-text,
 .app.sidebar-collapsed .nav-label,
+.app.sidebar-collapsed .nav-section-label,
 .app.sidebar-collapsed .side-label-row,
 .app.sidebar-collapsed .agent-list,
 .app.sidebar-collapsed .conversation-list,
@@ -241,24 +202,19 @@
 .app.sidebar-collapsed .sidebar-head { justify-content: center; padding-inline: 0; }
 .app.sidebar-collapsed .brand-header { justify-content: center; }
 .app.sidebar-collapsed .nav-btn { justify-content: center; padding: var(--space-3) 0; }
-.app.sidebar-collapsed .side-section { gap: var(--space-2); }
+.app.sidebar-collapsed .nav-section { gap: var(--space-2); }
 .app.sidebar-collapsed .sidebar-footer { justify-content: center; padding: var(--space-3) 0; }
 .app.sidebar-collapsed .sidebar-footer .mcp-mini { display: none; }
 .app.sidebar-collapsed .collapse-btn { margin: 0; }
 .app.sidebar-collapsed .sidebar-scroll { padding: var(--space-4) var(--space-2); align-items: stretch; }
 
-/* Sidebar angosto (≤1023 el ancho baja a 232px): en el footer entran la
-   etiqueta "MCP", dos badges, el link Solución y el botón de colapsar. Con
-   232px el badge HWC se montaba encima de "Solución". La etiqueta es la que
-   menos aporta —los badges ya dicen TF y HWC, y tienen title— así que es la
-   primera que se va. */
 @media (max-width: 1023px) {
   .sidebar-footer .mcp-mini-label { display: none; }
   .sidebar-footer { gap: var(--space-1); }
 }
 
 /* =========================================================================
-   Drawer móvil — el sidebar deja de ser un panel y pasa a ser una hoja.
+   Drawer móvil
    ========================================================================= */
 @media (max-width: 767px) {
   .sidebar { border-right: none; }
@@ -266,6 +222,5 @@
   .sidebar-scroll { padding: var(--space-4) var(--space-3) var(--space-6); }
   .nav-btn { padding: var(--space-3); font-size: var(--text-md); }
   .sidebar-footer { padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); }
-  /* En drawer, colapsar a riel no tiene sentido: ocupa toda la hoja igual. */
   .collapse-btn { display: none; }
 }

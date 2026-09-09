@@ -39,7 +39,7 @@ async function loadPromStatus(force = false) {
     const url = force ? "/obs/prometheus/status?_=" + Date.now() : "/obs/prometheus/status";
     s = await api(url);
   } catch (e) {
-    el.innerHTML = `<p class="policy-error">No se pudo obtener el estado del exporter. ¿Conectaste AK/SK?</p>`;
+    el.innerHTML = `<p class="policy-error">Could not get exporter status. Did you connect AK/SK?</p>`;
     return;
   }
   const up = s.up ? "ok" : "bad";

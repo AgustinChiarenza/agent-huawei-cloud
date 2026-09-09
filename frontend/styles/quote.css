@@ -1,0 +1,296 @@
+/* === Quote — cotizador de ECS ============================================
+   Contrato: .claude/skills/design-system/SKILL.md
+
+   Rojo (§1.1): UNA sola aparición — el botón "Quote", que es el CTA primario
+   de la vista. Ni los totales, ni los números de la tabla, ni el badge de
+   fuente lo usan: son datos, y los datos no se pintan de marca.
+
+   Elevación (§2): superficie + borde. La sombra no hace jerarquía acá.
+
+   Tipografía (§3): la sans para el chrome, la mono para TODO número —
+   precios, tamaños, cantidades— con tabular-nums, para que los dígitos
+   caigan en columna y dos importes se puedan comparar de un vistazo.
+
+   Estado (§7): nada se comunica sólo por color. Una línea sin precio tiene
+   celda vacía + etiqueta "not priced" + fondo rayado; el badge de fuente dice
+   con palabras cuál es.
+   ========================================================================= */
+
+.quote-view { flex-direction: column; gap: var(--space-5); }
+
+/* `hidden` tiene que ganarle a los `display` de esta hoja. Sin esto, el panel
+   vacío y el badge de fuente siguen ocupando lugar después de cotizar: el
+   atributo aplica `display:none` con especificidad de UA, y cualquier
+   `display:flex` de acá lo pisa. */
+.quote-view [hidden] { display: none !important; }
+
+/* --- Layout: config fija a la izquierda, resultado elástico ---------------
+   La configuración tiene un ancho de lectura natural (un formulario de una
+   columna); estirarla hasta la mitad de un monitor ancho separa los labels de
+   sus campos. El resultado sí quiere todo el aire que sobre. */
+.quote-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+/* --- Configuración ------------------------------------------------------ */
+.quote-config {
+  display: flex; flex-direction: column; gap: var(--space-4);
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.quote-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.quote-group + .quote-group {
+  border-top: 1px solid var(--border-1);
+  padding-top: var(--space-4);
+}
+.quote-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  color: var(--text-placeholder);
+}
+
+.quote-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.quote-label { font-size: var(--text-xs); color: var(--text-secondary); }
+.quote-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+
+.quote-input {
+  font-family: inherit; font-size: var(--text-sm);
+  color: var(--text-strong);
+  background: var(--surface-1);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  width: 100%; min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.quote-input:hover { border-color: var(--border-3); }
+.quote-input:focus { outline: none; border-color: var(--border-3); box-shadow: var(--focus-ring); }
+/* Los campos numéricos son datos: van en mono para que se lean como cifras. */
+.quote-input[type="number"] { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* El placeholder "Choose a type…" no puede parecer un valor ya elegido. */
+.quote-input:invalid, .quote-input option[value=""] { color: var(--text-placeholder); }
+
+.quote-hint {
+  margin: 0; font-size: var(--text-xs); line-height: var(--leading-snug);
+  color: var(--text-placeholder);
+}
+
+.quote-check {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: var(--text-sm); color: var(--text-strong); cursor: pointer;
+}
+.quote-check input { width: 16px; height: 16px; accent-color: var(--brand-primary); cursor: pointer; }
+
+/* --- Discos de datos ---------------------------------------------------- */
+.quote-disks { display: flex; flex-direction: column; gap: var(--space-2); }
+.quote-disk-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 80px auto;
+  gap: var(--space-2); align-items: center;
+}
+.quote-mini-btn {
+  font-family: inherit; font-size: var(--text-xs); font-weight: 500;
+  color: var(--text-secondary); background: transparent;
+  border: 1px solid var(--border-2); border-radius: var(--radius-xs);
+  padding: 4px var(--space-2); cursor: pointer; white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.quote-mini-btn:hover { color: var(--text-strong); border-color: var(--border-3); }
+.quote-disk-del:hover { color: var(--semantic-error); border-color: var(--semantic-error); }
+
+/* --- CTA: la única aparición del rojo en la vista ----------------------- */
+.quote-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.quote-submit {
+  font-family: inherit; font-size: var(--text-base); font-weight: 600;
+  color: var(--text-on-brand);
+  background: var(--brand-primary);
+  border: 1px solid color-mix(in srgb, black 18%, var(--brand-primary));
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-5); cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.quote-submit:hover { background: var(--brand-primary-hover); }
+.quote-submit:active { background: var(--brand-primary-active); }
+.quote-submit:disabled { opacity: 0.55; cursor: progress; }
+.quote-submit:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* El error del formulario lleva marcador dibujado, no sólo color (§7). */
+.quote-form-error {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); color: var(--semantic-error);
+}
+.quote-form-error::before {
+  content: "!"; flex: none;
+  display: grid; place-items: center; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--semantic-error); color: var(--surface-2);
+  font-size: 10px; font-weight: 800; line-height: 1;
+}
+
+/* --- Resultado ---------------------------------------------------------- */
+.quote-result {
+  display: flex; flex-direction: column; gap: var(--space-4);
+  min-width: 0;
+}
+.quote-empty {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg); padding: var(--space-6);
+  display: flex; flex-direction: column; gap: var(--space-3);
+}
+.quote-empty p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.quote-empty strong { color: var(--text-strong); }
+
+/* Badge de fuente: dice con PALABRAS de dónde salió el precio. El color
+   acompaña, no informa por sí solo. */
+.quote-source-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); font-weight: 500;
+  padding: 4px var(--space-3);
+  border: 1px solid var(--border-2); border-radius: var(--radius-pill);
+  color: var(--text-secondary); background: var(--surface-2);
+}
+.quote-source-badge::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.quote-source-badge.is-bss { color: var(--semantic-success); border-color: color-mix(in srgb, var(--semantic-success) 40%, transparent); }
+.quote-source-badge.is-catalog { color: var(--semantic-warning); border-color: color-mix(in srgb, var(--semantic-warning) 40%, transparent); }
+
+/* --- Totales ------------------------------------------------------------
+   Una fila por moneda: sumar USD con CNY da un número sin significado, así que
+   la UI ni siquiera ofrece el gesto. */
+.quote-totals { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.quote-total {
+  flex: 1 1 240px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg); padding: var(--space-4);
+}
+.quote-total-label {
+  font-size: var(--label-size); font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking); text-transform: uppercase;
+  color: var(--text-placeholder);
+}
+.quote-total-value {
+  display: flex; align-items: baseline; gap: 6px;
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: clamp(24px, 18px + 1.2vw, 34px);
+  font-weight: 600; letter-spacing: -0.02em;
+  color: var(--text-strong); line-height: 1.15;
+}
+.quote-total-cur { font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
+/* Metadatos como piezas separadas por un filete, no encadenados con puntos
+   medios (§6). */
+.quote-total-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); }
+.quote-total-meta > span + span { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--border-2); }
+.quote-no-total { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+
+/* --- Tabla de líneas ---------------------------------------------------- */
+.quote-table-wrap {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg); overflow-x: auto;
+}
+.quote-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+.quote-table th, .quote-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left; font-size: var(--text-sm);
+  border-bottom: 1px solid var(--border-1);
+}
+.quote-table th {
+  font-size: var(--label-size); font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking); text-transform: uppercase;
+  color: var(--text-placeholder); white-space: nowrap;
+}
+.quote-table tr:last-child td { border-bottom: none; }
+/* Después de la regla genérica de arriba: si no, la pisa. */
+.quote-table th.num, .quote-table td.num { text-align: right; }
+.quote-table .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--text-xs); }
+.quote-table .strong { color: var(--text-strong); font-weight: 600; }
+.quote-item { color: var(--text-strong); }
+.quote-svc {
+  display: inline-block; font-size: var(--text-xs); font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--surface-3); border: 1px solid var(--border-2);
+  border-radius: var(--radius-xs); padding: 1px var(--space-2);
+}
+
+/* Línea sin precio: rayado + etiqueta. Nunca un 0, y nunca sólo el color. */
+.quote-table tr.is-unpriced td { color: var(--text-placeholder); }
+.quote-table tr.is-unpriced {
+  background: repeating-linear-gradient(
+    135deg, transparent 0 6px,
+    color-mix(in srgb, var(--text-placeholder) 7%, transparent) 6px 12px);
+}
+.quote-unpriced-tag {
+  display: inline-block; margin-inline-start: var(--space-2);
+  font-size: 10px; font-weight: 600; letter-spacing: var(--label-tracking);
+  text-transform: uppercase; color: var(--semantic-warning);
+  border: 1px solid color-mix(in srgb, var(--semantic-warning) 40%, transparent);
+  border-radius: var(--radius-xs); padding: 0 5px;
+}
+
+/* --- Notas -------------------------------------------------------------- */
+.quote-notes {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-inline-start: 3px solid var(--semantic-warning);
+  border-radius: var(--radius-md); padding: var(--space-3) var(--space-4);
+}
+.quote-notes-head {
+  font-size: var(--label-size); font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking); text-transform: uppercase;
+  color: var(--text-placeholder); margin-bottom: var(--space-2);
+}
+.quote-notes ul { margin: 0; padding-inline-start: var(--space-4); }
+.quote-notes li { font-size: var(--text-xs); color: var(--text-secondary); line-height: var(--leading-snug); }
+.quote-notes li + li { margin-top: 4px; }
+
+/* --- Acciones del resultado --------------------------------------------- */
+.quote-result-actions {
+  display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap;
+}
+.quote-name-field { flex: 1 1 220px; max-width: 320px; }
+.quote-save-status { font-size: var(--text-xs); color: var(--text-secondary); }
+
+/* --- Cotizaciones guardadas --------------------------------------------- */
+.quote-saved {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg); padding: var(--space-4);
+}
+.quote-saved h2 { margin: 0 0 var(--space-3); font-size: var(--text-h3); color: var(--text-strong); }
+.quote-saved-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.quote-saved-row {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  background: var(--surface-1); border: 1px solid var(--border-2);
+  border-radius: var(--radius-md); padding: var(--space-2) var(--space-3);
+}
+.quote-saved-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.quote-saved-name { font-size: var(--text-sm); color: var(--text-strong); font-weight: 500; }
+.quote-saved-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-placeholder); }
+.quote-saved-meta > span + span { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--border-2); }
+.quote-saved-amount {
+  display: flex; flex-direction: column; align-items: flex-end;
+  font-size: var(--text-sm); font-weight: 600; color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.quote-saved-btns { display: flex; gap: var(--space-2); }
+
+/* --- Responsive ---------------------------------------------------------
+   El quiebre está en 1320 y no en 1080 por medición, no por gusto: a 1280 de
+   ancho de ventana la columna del resultado queda en ~600px y la tabla (7
+   columnas, 640px mínimos) arranca a scrollear horizontalmente. Un notebook
+   entra en ese rango, así que ahí el formulario pasa arriba y la tabla se
+   queda con todo el ancho. */
+@media (max-width: 1320px) {
+  .quote-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .quote-row-2 { grid-template-columns: 1fr; }
+  .quote-disk-row { grid-template-columns: minmax(0, 1fr) 72px auto; }
+  .quote-saved-amount { align-items: flex-start; }
+}

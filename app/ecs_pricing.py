@@ -50,8 +50,17 @@ def _catalog() -> dict[str, dict[str, dict[str, Any]]]:
             spec = it.get("resourceSpecCode")
             if not spec:
                 continue
-            # Si hay duplicado (ej. .linux y .byol), quedarse con el primero
-            bucket.setdefault(spec, it)
+            # El export parte un mismo spec en VARIAS entradas: una con
+            # ONDEMAND/MONTHLY_1/YEARLY_1 y otra con las claves RI-*. Quedarse
+            # con la primera (setdefault) tiraba la hermana en 7.033 specs y
+            # dejaba el precio RI inalcanzable. Se fusionan sin pisar lo ya
+            # cargado, así el orden del archivo no cambia el resultado.
+            prev = bucket.get(spec)
+            if prev is None:
+                bucket[spec] = dict(it)
+            else:
+                for k, v in it.items():
+                    prev.setdefault(k, v)
     logger.info("Catálogo ECS cargado: %d regiones desde %s", len(by_region), path)
     return by_region
 
@@ -108,7 +117,20 @@ def lookup_price(region: str | None, flavor: str | None) -> dict[str, Any] | Non
         "ondemand_hourly": num("ONDEMAND"),
         "monthly": num("MONTHLY_1"),
         "yearly": num("YEARLY_1", "YEARLY_2", "YEARLY_3"),
-        "ri_hourly": num("RI-1_3-NO_UPFRONT-price", "RI-3_3-NO_UPFRONT-price"),
+        # `RI-*-price` vale 0 en las 13.997 entradas RI del export: el precio
+        # efectivo por hora vive en `perEffectivePrice`. Se lee primero ese y
+        # se deja `-price` como último recurso por si otro export lo llena.
+        "ri_hourly": num(
+            "RI-1_3-NO_UPFRONT-perEffectivePrice",
+            "RI-3_3-NO_UPFRONT-perEffectivePrice",
+            "RI-1_3-NO_UPFRONT-price",
+            "RI-3_3-NO_UPFRONT-price",
+        ),
+        # Precio mensual del RI (perPrice), para contrastar contra MONTHLY_1.
+        "ri_monthly": num(
+            "RI-1_3-NO_UPFRONT-perPrice",
+            "RI-3_3-NO_UPFRONT-perPrice",
+        ),
         "resource_spec": e.get("resourceSpecCode"),
         "region": e.get("region") or region,
     }

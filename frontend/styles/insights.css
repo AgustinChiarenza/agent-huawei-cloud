@@ -1,6 +1,5 @@
 /* AI Insights — agente FinOps/SRE proactivo.
-   Contrato: .claude/skills/design-system/SKILL.md
-   Rojo: sólo foco transitorio. Severity → --semantic-*, no literales. */
+   Severity → --semantic-*, no literales. Brand (indigo) sólo en foco. */
 
 /* === Pulse strip — el copilot "vivo" bajo el topbar === */
 .pulse-strip {
@@ -16,14 +15,14 @@
 .pulse-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
   background: var(--semantic-success);
-  box-shadow: 0 0 0 0 color-mix(in oklch, var(--semantic-success) 60%, transparent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--semantic-success) 60%, transparent);
   animation: pulseBeat 2.4s var(--ease-out) infinite;
 }
 .pulse-dot.off { background: var(--text-placeholder); animation: none; box-shadow: none; }
 @keyframes pulseBeat {
-  0%   { box-shadow: 0 0 0 0 color-mix(in oklch, var(--semantic-success) 55%, transparent); }
-  70%  { box-shadow: 0 0 0 6px color-mix(in oklch, var(--semantic-success) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--semantic-success) 0%, transparent); }
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--semantic-success) 55%, transparent); }
+  70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--semantic-success) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--semantic-success) 0%, transparent); }
 }
 .pulse-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pulse-text strong { color: var(--text-strong); font-weight: 700; }
@@ -74,7 +73,7 @@
 .insights-view { padding: var(--space-6) var(--gutter) var(--space-8); overflow-y: auto; height: 100%; }
 
 .insights-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); margin-bottom: var(--space-5); }
-.insights-header h1 { margin: 0; font-size: var(--text-h1); line-height: var(--leading-tight); font-family: var(--font-serif); letter-spacing: var(--tracking-tight); text-wrap: balance; }
+.insights-header h1 { margin: 0; font-size: var(--text-h1); line-height: var(--leading-tight); font-family: var(--font-sans); letter-spacing: var(--tracking-tight); text-wrap: balance; }
 .insights-sub { margin: var(--space-1) 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
 .insights-controls { display: flex; align-items: center; gap: var(--space-3); }
 
@@ -92,12 +91,12 @@
 @media (max-width: 1200px) { .insights-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .insights-panel { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-5); min-height: 320px; box-shadow: var(--elev-2); }
-.insights-panel h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); font-family: var(--font-serif); display: flex; align-items: center; gap: var(--space-2); }
+.insights-panel h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); font-family: var(--font-sans); display: flex; align-items: center; gap: var(--space-2); }
 .insights-alert-count { font-size: var(--text-xs); color: var(--text-secondary); font-weight: 400; }
 
 /* --- Daily report — jerarquía editorial: serif h1/h2, pull-quote --- */
 .insights-report { line-height: 1.65; color: var(--text-strong); font-size: var(--text-base); }
-.insights-report h1, .insights-report h2 { font-family: var(--font-serif); color: var(--text-strong); margin: 1.1em 0 .45em; line-height: 1.2; letter-spacing: -0.01em; }
+.insights-report h1, .insights-report h2 { font-family: var(--font-sans); color: var(--text-strong); margin: 1.1em 0 .45em; line-height: 1.2; letter-spacing: -0.01em; }
 .insights-report h3 { font-family: var(--font-sans); color: var(--text-strong); margin: 1em 0 .35em; }
 .insights-report h1 { font-size: var(--text-xl); }
 .insights-report h2 { font-size: var(--text-lg); }
@@ -109,12 +108,12 @@
 .insights-report p { margin: .5em 0; }
 .insights-report .muted { color: var(--text-secondary); }
 /* pull-quote del daily report */
-.insights-report blockquote { margin: .6em 0; padding: var(--space-3) var(--space-5); border-left: 3px solid var(--border-3); font-family: var(--font-serif); font-size: var(--text-md); color: var(--text-secondary); font-style: italic; }
+.insights-report blockquote { margin: .6em 0; padding: var(--space-3) var(--space-5); border-left: 3px solid var(--border-3); font-family: var(--font-sans); font-size: var(--text-md); color: var(--text-secondary); font-style: italic; }
 
 /* --- Dashboard híbrido: KPIs reales + narrativa --- */
 .insights-partial {
   position: relative;
-  background: color-mix(in oklch, var(--semantic-warning) 12%, transparent);
+  background: color-mix(in srgb, var(--semantic-warning) 12%, transparent);
   border: 1px solid var(--semantic-warning); border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-7);
   font-size: var(--text-xs); color: var(--semantic-warning); margin-bottom: var(--space-3);
@@ -130,11 +129,7 @@
 .insights-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); grid-auto-flow: row dense; gap: var(--space-3); margin-bottom: var(--space-4); }
 .kpi-card { background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); box-shadow: var(--elev-1); }
 .kpi-label { font-size: var(--label-size); color: var(--text-secondary); letter-spacing: var(--tracking-normal); }
-/* Estaba en --font-serif. El contrato §3 reserva la serif para h1/h2 y
-   pull-quotes, y manda los números a la mono ("mono = datos: números, logs,
-   celdas"). Un "$3.921,44" en serif se lee como un titular de nota, no como un
-   dato: no alinea con el resto de las cifras del producto y las comas y los
-   puntos de miles bailan porque la serif no es tabular. */
+/* Números en mono tabular: "mono = datos: números, logs, celdas". */
 .kpi-value {
   font-size: clamp(21px, 17px + 0.9vw, 28px);
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
@@ -161,7 +156,7 @@
 .insights-trend-head { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 4px; }
 .insights-trend-head span:first-child { color: var(--text-strong); font-weight: 600; }
 .spark { width: 100%; height: 76px; display: block; }
-.spark-area { fill: color-mix(in oklch, var(--semantic-info) 16%, transparent); }
+.spark-area { fill: color-mix(in srgb, var(--semantic-info) 16%, transparent); }
 .spark-line { fill: none; stroke: var(--semantic-info); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .spark-dot { fill: var(--semantic-info); }
 .spark-label { font-size: 9px; fill: var(--text-placeholder); text-anchor: middle; font-family: var(--font-mono); }
@@ -231,7 +226,7 @@
   border-left: 3px solid var(--text-secondary); border-radius: var(--radius-md);
   padding: 8px 12px; cursor: pointer; transition: background .12s ease;
 }
-.insight-card:hover { background: color-mix(in oklch, var(--surface-3) 88%, var(--surface-1)); }
+.insight-card:hover { background: color-mix(in srgb, var(--surface-3) 88%, var(--surface-1)); }
 .insight-card.critical { border-left-color: var(--semantic-error); }
 .insight-card.warn { border-left-color: var(--semantic-warning); }
 .insight-card.info { border-left-color: var(--semantic-info); }
@@ -257,7 +252,7 @@
 .insight-sev { font-size: 10px; padding: 1px 6px; border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; font-family: var(--font-sans); flex: 0 0 auto; }
 .insight-sev.critical { background: var(--semantic-error-bg); color: var(--semantic-error); }
 .insight-sev.warn { background: var(--semantic-warning-bg); color: var(--semantic-warning); }
-.insight-sev.info { background: color-mix(in oklch, var(--semantic-info) 14%, transparent); color: var(--semantic-info); }
+.insight-sev.info { background: color-mix(in srgb, var(--semantic-info) 14%, transparent); color: var(--semantic-info); }
 .insight-time { font-size: var(--text-xs); color: var(--text-placeholder); font-family: var(--font-mono); flex: 0 0 auto; }
 .insight-chev { flex: 0 0 auto; color: var(--text-placeholder); transition: transform .15s ease; margin-inline-start: auto; }
 .insight-card.expanded .insight-chev { transform: rotate(90deg); }
@@ -268,32 +263,16 @@
 .insight-ack { font-size: var(--text-xs); background: transparent; border: 1px solid var(--border-3); color: var(--text-secondary); border-radius: var(--radius-xs); padding: 2px 10px; cursor: pointer; }
 .insight-ack:hover { color: var(--text-strong); border-color: var(--text-strong); }
 
-/* --- Ask --- */
-.insights-ask { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-5); box-shadow: var(--elev-2); }
-.insights-ask h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); font-family: var(--font-serif); }
-.insights-chat { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-4); min-height: 60px; }
-.insights-bubble { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); line-height: 1.55; font-size: var(--text-base); }
-.insights-bubble.user { background: var(--surface-3); border: 1px solid var(--border-2); align-self: flex-end; max-width: 80%; color: var(--text-strong); }
-.insights-bubble.assistant { background: var(--surface-1); border: 1px solid var(--border-2); align-self: flex-start; max-width: 90%; color: var(--text-strong); }
-.insights-bubble.assistant strong { color: var(--text-strong); font-weight: 700; }
-.insights-bubble.assistant code { background: var(--surface-2); padding: 1px 5px; border-radius: var(--radius-sm); font-size: var(--text-sm); font-family: var(--font-mono); }
-.insights-bubble.pending { color: var(--text-placeholder); font-style: italic; }
-
-/* Markdown renderizado dentro de chat y alertas: mismo reset que el daily report
+/* Markdown renderizado dentro de alertas: mismo reset que el daily report
    para que listas/párrafos no queden pegados ni con bullets default del browser. */
-.insights-bubble.assistant p, .insight-body p { margin: .35em 0; }
-.insights-bubble.assistant p:first-child, .insight-body p:first-child { margin-top: 0; }
-.insights-bubble.assistant p:last-child, .insight-body p:last-child { margin-bottom: 0; }
-.insights-bubble.assistant ul, .insights-bubble.assistant ol,
+.insight-body p { margin: .35em 0; }
+.insight-body p:first-child { margin-top: 0; }
+.insight-body p:last-child { margin-bottom: 0; }
 .insight-body ul, .insight-body ol { padding-left: 1.25em; margin: .35em 0; }
-.insights-bubble.assistant li, .insight-body li { margin: .2em 0; }
-.insights-bubble.assistant h1, .insights-bubble.assistant h2, .insights-bubble.assistant h3,
+.insight-body li { margin: .2em 0; }
 .insight-body h1, .insight-body h2, .insight-body h3 { margin: .5em 0 .25em; line-height: 1.25; }
-.insights-bubble.assistant h3, .insight-body h3 { font-size: var(--text-sm); font-weight: 700; }
-.insights-bubble.assistant blockquote, .insight-body blockquote { margin: .4em 0; padding-left: .6em; border-left: 2px solid var(--border-3); color: var(--text-secondary); }
-.insights-input-row { display: flex; gap: var(--space-3); }
-.insights-input { flex: 1; background: var(--surface-1); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); color: var(--text-strong); font-size: var(--text-base); }
-.insights-input:focus { outline: none; border-color: var(--border-3); }
+.insight-body h3 { font-size: var(--text-sm); font-weight: 700; }
+.insight-body blockquote { margin: .4em 0; padding-left: .6em; border-left: 2px solid var(--border-3); color: var(--text-secondary); }
 
 /* --- Shimmer de carga (reporte / alertas) --- */
 .insights-skeleton { background: var(--surface-3); border: 1px solid var(--border-1); border-radius: var(--radius-md); padding: var(--space-4); animation: insights-shimmer 1.4s var(--ease-out) infinite; }
@@ -306,7 +285,7 @@
 
 /* --- Acciones correctivas --- */
 .actions-panel { margin-top: var(--space-5); background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-5); box-shadow: var(--elev-2); }
-.actions-panel h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-family: var(--font-serif); display: flex; align-items: center; gap: var(--space-2); }
+.actions-panel h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-family: var(--font-sans); display: flex; align-items: center; gap: var(--space-2); }
 .actions-list { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
 .action-card { background: var(--surface-1); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-4); }
 .action-card.approved { border-color: var(--semantic-warning); }
@@ -332,7 +311,6 @@
 @media (max-width: 767px) {
   .insights-header { flex-direction: column; align-items: stretch; gap: var(--space-3); }
   .insights-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .insights-bubble.user, .insights-bubble.assistant { max-width: 92%; }
   /* La franja del pulse compite con el título en pantalla chica. */
   .pulse-sep, .pulse-strip .pulse-extra { display: none; }
 }

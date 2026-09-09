@@ -11,7 +11,6 @@ const MD_ALLOWED = {
 };
 
 let feedPoll = null;
-let askHistory = [];
 let lastReportDate = null;
 
 export function initInsights() {
@@ -21,14 +20,6 @@ export function initInsights() {
   if (gen) gen.addEventListener("click", () => generateReport());
   const budgetBtn = document.getElementById("insights-budget-btn");
   if (budgetBtn) budgetBtn.addEventListener("click", () => openBudgetDialog());
-  const send = document.getElementById("insights-send");
-  const input = document.getElementById("insights-input");
-  if (send && input) {
-    send.addEventListener("click", () => sendAsk());
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAsk(); }
-    });
-  }
   // Filtros del feed.
   const sevSel = document.getElementById("insights-filter-sev");
   const kindSel = document.getElementById("insights-filter-kind");
@@ -90,11 +81,11 @@ async function loadDailyReport() {
     box.innerHTML = renderReport(r);
   } catch (err) {
     if (String(err).includes("404")) {
-      box.innerHTML = '<p class="muted">Todavía no hay reporte de hoy.</p><button class="view-btn" id="insights-gen-empty">Generar ahora</button>';
+      box.innerHTML = '<p class="muted">No report available for today.</p><button class="view-btn" id="insights-gen-empty">Generate now</button>';
       const b = document.getElementById("insights-gen-empty");
       if (b) b.addEventListener("click", () => generateReport());
     } else {
-      box.innerHTML = '<p class="muted">No se pudo cargar el reporte (¿loguéate con AK/SK).</p>';
+      box.innerHTML = '<p class="muted">Could not load the report (log in with AK/SK).</p>';
     }
   }
 }
@@ -109,7 +100,7 @@ async function generateReport() {
     lastReportDate = r.date;
     if (box) box.innerHTML = renderReport(r);
   } catch (err) {
-    if (box) box.innerHTML = `<p class="muted">Falló la generación: ${esc(String(err)).slice(0, 200)}</p>`;
+    if (box) box.innerHTML = `<p class="muted">Generation failed: ${esc(String(err)).slice(0, 200)}</p>`;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "Generar reporte de hoy"; }
   }
@@ -188,7 +179,7 @@ function securityKpi(sec) {
   const total = (sec.sg_open_count || 0) + (sec.elb_5xx_count || 0)
     + (sec.rare_ip_count || 0) + (sec.incident_count || 0) + (sec.cost_anomaly || []).length;
   const sub = `${sec.sg_open_count || 0} SG · ${sec.elb_5xx_count || 0} 5xx · ${sec.incident_count || 0} CTS`;
-  return kpiCard("Seguridad", fmtNum(total), sub,
+  return kpiCard("Security", fmtNum(total), sub,
     total > 0 ? (sec.incident_count || sec.sg_open_count ? "critical" : "warn") : "ok");
 }
 
@@ -216,7 +207,7 @@ function securitySection(sec) {
     const lis = sec.cost_anomaly.map((x) => `<li><span class="anom-name">${esc(x.title)}</span><span class="anom-detail">${esc(x.severity)}</span></li>`).join("");
     parts.push(`<div class="anom-block anom-critical"><div class="anom-title">Anomalía de costo</div><ul>${lis}</ul></div>`);
   }
-  return `<div class="insights-anomalies"><h3>Seguridad & costo</h3>${parts.join("")}</div>`;
+  return `<div class="insights-anomalies"><h3>Security & cost</h3>${parts.join("")}</div>`;
 }
 
 function kpiCard(label, value, sub, tone = "neutral") {
@@ -290,7 +281,7 @@ function anomalySection(s) {
     parts.push(anomalyList("CPU elevado", s.spikes, "critical", (x) => `CPU ${x.cpu_avg}%`));
   }
   if ((s.no_metrics || []).length) {
-    parts.push(anomalyList("Sin métricas (gap monitoring)", s.no_metrics, "muted", () => ""));
+    parts.push(anomalyList("No metrics (monitoring gap)", s.no_metrics, "muted", () => ""));
   }
   if (!parts.length) return "";
   return `<div class="insights-anomalies"><h3>Anomalías</h3>${parts.join("")}</div>`;
@@ -343,7 +334,7 @@ async function loadAlerts() {
   const countEl = document.getElementById("insights-alert-count");
   if (countEl) countEl.textContent = items.length ? `(${items.length})` : "";
   if (!items.length) {
-    box.innerHTML = '<p class="muted">Sin alertas para este filtro. El agente monitorea cada pocos minutos.</p>';
+    box.innerHTML = '<p class="muted">No alerts for this filter. The agent monitors every few minutes.</p>';
     return;
   }
   box.innerHTML = items.map(alertCardHtml).join("");
@@ -433,36 +424,6 @@ function alertCardHtml(a) {
 
 // (Bell SSE + toast → pulse.js, la capa reactiva.)
 
-// --- Ask ---
-async function sendAsk() {
-  const input = document.getElementById("insights-input");
-  const box = document.getElementById("insights-chat");
-  if (!input || !box) return;
-  const q = input.value.trim();
-  if (!q) return;
-  input.value = "";
-  box.insertAdjacentHTML("beforeend", `<div class="insights-bubble user">${esc(q)}</div>`);
-  const pending = document.createElement("div");
-  pending.className = "insights-bubble assistant pending";
-  pending.textContent = "Pensando con datos live…";
-  box.appendChild(pending);
-  box.scrollTop = box.scrollHeight;
-  try {
-    const r = await api("/insights/ask", {
-      method: "POST", body: JSON.stringify({ question: q, history: askHistory }),
-    });
-    pending.classList.remove("pending");
-    pending.innerHTML = renderMarkdown(r.answer || "");
-    askHistory.push({ role: "user", content: q });
-    askHistory.push({ role: "assistant", content: r.answer || "" });
-    if (askHistory.length > 20) askHistory = askHistory.slice(-20);
-  } catch (err) {
-    pending.classList.remove("pending");
-    pending.innerHTML = `<p class="muted">Error: ${esc(String(err)).slice(0, 200)}</p>`;
-  }
-  box.scrollTop = box.scrollHeight;
-}
-
 // --- Skeletons de carga (shimmer sobre .insights-skeleton) ---
 function reportSkeleton() {
   // Párrafos + líneas de ancho variado para simular prosa del daily report.
@@ -532,7 +493,7 @@ async function loadActions() {
     const rows = r.actions || [];
     if (countEl) countEl.textContent = rows.length ? String(rows.length) : "";
     if (!rows.length) {
-      list.innerHTML = '<p class="muted">Sin acciones pendientes.</p>';
+      list.innerHTML = '<p class="muted">No pending actions.</p>';
       return;
     }
     list.innerHTML = rows.map(actionCardHtml).join("");

@@ -77,7 +77,7 @@ function buildGeom(points, W) {
 
 export function svgChart() {
   const id = `obsGrad${gradId++}`;
-  return `<svg class="obs-spark" viewBox="0 0 320 ${CHART.H}" role="img" aria-label="gráfico de métrica">
+  return `<svg class="obs-spark" viewBox="0 0 320 ${CHART.H}" role="img" aria-label="metric chart">
     <defs>
       <linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" class="obs-grad-top"/>

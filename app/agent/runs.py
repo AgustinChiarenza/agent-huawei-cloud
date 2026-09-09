@@ -40,6 +40,7 @@ def registrar_turno(
     pasos: list,
     tokens: int,
     resultado: str = "",
+    model: str = "",
 ) -> int | None:
     """Deja la traza de un turno de chat como una corrida más.
 
@@ -73,20 +74,20 @@ def registrar_turno(
             db.add(run)
             db.commit()
             db.refresh(run)
-            _metricas_de_run(run.status, pasos, tokens)
+            _metricas_de_run(run.status, pasos, tokens, model)
             return run.id
     except Exception as e:  # noqa: BLE001 — la traza no puede tumbar el turno
         logger.warning("no se pudo registrar la traza del turno: %s", e)
         return None
 
 
-def _metricas_de_run(status: str, pasos: list, tokens: int) -> None:
+def _metricas_de_run(status: str, pasos: list, tokens: int, model: str = "") -> None:
     """Series de Prometheus. Silencioso si las métricas no están disponibles."""
     try:
         from .. import metrics
 
         metrics.AGENT_RUNS.labels(status=status).inc()
-        metrics.AGENT_TOKENS.inc(tokens)
+        metrics.AGENT_TOKENS.labels(model=model or "unknown").inc(tokens)
         for p in pasos:
             metrics.AGENT_STEPS.labels(tool=p.tool, ok=str(bool(p.ok)).lower()).inc()
             metrics.AGENT_STEP_LATENCY.labels(tool=p.tool).observe(p.ms / 1000.0)
@@ -131,19 +132,26 @@ def _terminar(run_id: int, status: str, result: str = "", error: str = "", token
 
 async def _correr(run_id: int, goal: str, creds) -> None:
     from .. import mcp_client
+    from . import local_tools, subagents
     from . import loop as agent_loop
     from . import snapshot as agent_snapshot
-    from . import subagents
     from . import tools as agent_tools
 
     # Los ContextVars no cruzan a la task: sin esto el run corre sin cuenta.
     credentials.set_request_creds(creds)
     try:
-        catalogo = await agent_tools.tools_disponibles()
-        if not catalogo:
+        # El guard sigue mirando el catálogo del MCP, no el total: las tools
+        # locales nunca están vacías, así que sumarlas antes de chequear haría
+        # que un MCP caído pase desapercibido y el agente conteste cualquier
+        # cosa sobre una cuenta que no puede leer. Las locales son aditivas.
+        catalogo_mcp = await agent_tools.tools_disponibles()
+        if not catalogo_mcp:
             return _terminar(run_id, "failed", error="no hay herramientas disponibles (¿el MCP está arriba?)")
+        catalogo = catalogo_mcp + local_tools.definiciones()
 
         async def ejecutar_tool(nombre: str, args: dict) -> dict:
+            if local_tools.es_local(nombre):
+                return await local_tools.ejecutar(nombre, args)
             return await mcp_client.call_tool(mcp_client.MCP_HUAWEI_URL, nombre, args)
 
         herramientas, ejecutar = catalogo, ejecutar_tool
@@ -174,7 +182,7 @@ async def _correr(run_id: int, goal: str, creds) -> None:
             on_paso=lambda paso: _guardar_paso(run_id, paso),
         )
         _terminar(run_id, "done", result=res.texto, tokens=res.tokens)
-        _metricas_de_run("done", res.pasos, res.tokens)
+        _metricas_de_run("done", res.pasos, res.tokens, res.model)
         logger.info("run %d: listo en %d paso(s), %d tokens", run_id, len(res.pasos), res.tokens)
     except asyncio.CancelledError:
         _terminar(run_id, "cancelled")

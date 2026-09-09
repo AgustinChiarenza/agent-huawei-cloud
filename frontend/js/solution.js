@@ -33,43 +33,43 @@ function build() {
     <div class="solution-wrap">
       <header class="solution-hero">
         <span class="solution-mark">${tfMark(32)}</span>
-        <h1>Huawei Cloud Copilot</h1>
-        <p>Un copilot reactivo sobre tu cuenta de Huawei Cloud. No es un chat de Terraform: es un agente que mira tu infra, mide costos, genera código y te avisa antes de que duermas un ECS de pago. Cuatro lanes, una sola consola.</p>
+        <h1>Cloud Copilot</h1>
+        <p>A reactive copilot over your Huawei Cloud account. Not just a Terraform chat: an agent that watches your infrastructure, measures costs, generates code, and alerts you before you sleep on a billing ECS. Four lanes, one console.</p>
       </header>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${bolt(20)}</span><h2>Cuatro lanes, un solo agente</h2></div>
+        <div class="sol-head"><span class="sol-ico">${bolt(20)}</span><h2>Four lanes, one agent</h2></div>
         <div class="sol-lanes">
-          <div class="sol-lane"><span class="sol-lane-ico">${tfMark(20)}</span><h3>IaC</h3><p>Generá Terraform en lenguaje natural. El copilot escribe los <code>.tf</code> archivo por archivo y corre <span class="empty-pipe">init → validate → plan → apply</span> con auto-curación si algo falla.</p></div>
-          <div class="sol-lane"><span class="sol-lane-ico">${cloud(20)}</span><h3>FinOps</h3><p>Facturación BSS exacta por servicio y por recurso, historial multi-mes e instancias dadas de baja. No es una estimación: es lo que cobró Huawei.</p></div>
-          <div class="sol-lane"><span class="sol-lane-ico">${refresh(20)}</span><h3>Ops</h3><p>Inventario live de toda la cuenta (RMS) + métricas CloudEye en vivo + queries por MCP. Read-only por diseño: nunca muta por atrás.</p></div>
-          <div class="sol-lane"><span class="sol-lane-ico">${shield(20)}</span><h3>Insights</h3><p>Un loop proactivo corre detectores cada pocos minutos (ECS ocioso, CPU spike, costo proyectado &gt; budget) y redacta alertas con el LLM. Llegan al topbar, no tenés que ir a buscarlas.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${tfMark(20)}</span><h3>IaC</h3><p>Generate Terraform from natural language. The copilot writes <code>.tf</code> files one by one and runs <span class="empty-pipe">init → validate → plan → apply</span> with auto-remediation on failure.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${cloud(20)}</span><h3>FinOps</h3><p>Exact BSS billing per service and per resource, multi-month history and decommissioned instances. Not an estimate: what Huawei actually charged.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${refresh(20)}</span><h3>Ops</h3><p>Live inventory of the entire account (RMS) + real-time CloudEye metrics + MCP queries. Read-only by design: never mutates behind your back.</p></div>
+          <div class="sol-lane"><span class="sol-lane-ico">${shield(20)}</span><h3>Insights</h3><p>A proactive loop runs detectors every few minutes (idle ECS, CPU spike, projected cost &gt; budget) and drafts alerts with the LLM. They land in the topbar — you don't have to go looking.</p></div>
         </div>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${refresh(20)}</span><h2>Reactivo, no reactivo solo cuando preguntás</h2></div>
-        <p>El copilot vive en un loop del backend. Cada tick corre detectores puros sobre el snapshot de tu cuenta; los findings nuevos se deduplean por fingerprint en 24 h y solo esos disparan un insight redactado por el LLM. Mientras escribís en el chat, el agente ya detectó el ECS SHUTOFF que sigue cobrando y te lo toastó. Una vez por día arma un reporte FinOps/SRE automático.</p>
+        <div class="sol-head"><span class="sol-ico">${refresh(20)}</span><h2>Reactive, not just reactive when you ask</h2></div>
+        <p>The copilot runs in a backend loop. Each tick runs pure detectors over your account snapshot; new findings are deduped by fingerprint over 24 h and only those trigger an LLM-drafted insight. While you type in chat, the agent already detected the SHUTOFF ECS still billing and toasted you. Once a day it builds an automatic FinOps/SRE report.</p>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${shield(20)}</span><h2>Seguridad</h2></div>
-        <p>Las credenciales AK/SK se ingresan por el login y se inyectan al pipeline por entorno (<code>TF_VAR_*</code>). El copilot <strong>nunca</strong> las escribe en el código <code>.tf</code> ni se persisten a disco: viven solo en la sesión del backend. La mutación de recursos reales siempre pasa por Terraform plan/apply — el MCP es read-only por allowlist duro.</p>
+        <div class="sol-head"><span class="sol-ico">${shield(20)}</span><h2>Security</h2></div>
+        <p>AK/SK credentials are entered at login and injected into the pipeline via environment (<code>TF_VAR_*</code>). The copilot <strong>never</strong> writes them into <code>.tf</code> code or persists them to disk: they live only in the backend session. Real resource mutation always goes through Terraform plan/apply — the MCP is read-only by hard allowlist.</p>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${cloud(20)}</span><h2>Arquitectura</h2></div>
-        <p>Backend FastAPI que orquesta <strong>MaaS</strong> (glm-5.2) + <strong>MCP Terraform</strong> (registry) + <strong>MCP hwc-ops</strong> (live + BSS) + el SDK de Huawei Cloud (<strong>CloudEye/CES</strong> métricas, <strong>RMS</strong> inventario). El frontend es vanilla JS con gráficos SVG hand-rolled. Todo corre en un <code>docker compose</code> en la misma red.</p>
+        <div class="sol-head"><span class="sol-ico">${cloud(20)}</span><h2>Architecture</h2></div>
+        <p>FastAPI backend orchestrating <strong>MaaS</strong> (glm-5.2) + <strong>MCP Terraform</strong> (registry) + <strong>MCP hwc-ops</strong> (live + BSS) + Huawei Cloud SDK (<strong>CloudEye/CES</strong> metrics, <strong>RMS</strong> inventory). The frontend is vanilla JS with hand-rolled SVG charts. Everything runs in a single <code>docker compose</code> network.</p>
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><span class="sol-ico">${fileIcon(20)}</span><h2>Ejemplo de configuración IaC</h2></div>
-        <p>El lane IaC genera un archivo por recurso. Así se ve una salida típica para un ECS con security group — tres archivos, navegables por tabs:</p>
+        <div class="sol-head"><span class="sol-ico">${fileIcon(20)}</span><h2>IaC configuration example</h2></div>
+        <p>The IaC lane generates one file per resource. Here's a typical output for an ECS with a security group — three files, navigable by tabs:</p>
         ${codeTabsHtml()}
       </section>
 
       <section class="sol-block">
-        <div class="sol-head"><h2>Atajos</h2></div>
+        <div class="sol-head"><h2>Shortcuts</h2></div>
         <div class="example-grid">${examples}</div>
       </section>
     </div>

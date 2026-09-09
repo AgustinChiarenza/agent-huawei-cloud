@@ -1,0 +1,547 @@
+"""Precio de una línea de cotización: rating de BSS Intl, con fallback al catálogo.
+
+Por qué BSS y no el catálogo estático: `data/ecsExport.json` sólo tiene precios
+de **flavors de ECS**. No tiene discos (EVS) ni ancho de banda (EIP), que son
+parte del paquete que cotiza la calculadora pública de Huawei. El rating de BSS
+—`ListOnDemandResourceRatings` y `ListRateOnPeriodDetail`— es el mismo backend
+que usa esa calculadora: cotiza cualquier servicio, devuelve la moneda oficial y
+refleja el descuento de contrato de la cuenta. El catálogo queda como fallback
+para cuando no hay credenciales conectadas, y sólo puede resolver el compute.
+
+Cada línea cotizada declara con qué fuente se resolvió (`source`), igual que
+`obs_billing` distingue BSS de CES. Una línea que no se pudo cotizar vuelve con
+`amount=None` y un `error`: nunca vale 0 en silencio, porque un 0 se suma al
+total y miente.
+
+Los códigos de abajo (measure ids, period types, usage factors) NO son
+adivinados: salen de los docstrings del propio SDK (`DemandProductInfo`,
+`PeriodProductInfo`).
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import ecs_pricing
+
+logger = logging.getLogger(__name__)
+
+# --- Unidades de medida (SDK: DemandProductInfo.size_measure_id) ------------
+MEASURE_MBPS = 15
+MEASURE_GB = 17
+MEASURE_UNIT = 14
+MEASURE_HOUR = 4
+
+# --- Tipo de período (SDK: PeriodProductInfo.period_type) -------------------
+PERIOD_DAY = 0
+PERIOD_MONTH = 2
+PERIOD_YEAR = 3
+PERIOD_HOUR = 4
+
+# Horas/mes estándar de cloud (365*24/12). Mismo valor que usa cost_estimate.
+HOURS_PER_MONTH = 730
+
+# --- Tipos de disco de sistema/datos (EVS) ---------------------------------
+# El tipo de disco es una DIMENSIÓN DEL PRECIO, no un detalle: el mismo tamaño
+# en GB cuesta distinto según el tipo. Por eso no hay default: si el que cotiza
+# no elige, se le pregunta.
+VOLUME_TYPES: dict[str, str] = {
+    "SATA": "Common I/O (SATA)",
+    "SAS": "High I/O (SAS)",
+    "GPSSD": "General Purpose SSD",
+    "GPSSD2": "General Purpose SSD V2",
+    "SSD": "Ultra-high I/O (SSD)",
+    "ESSD": "Extreme SSD",
+    "ESSD2": "Extreme SSD V2",
+}
+
+# --- Mapa servicio → códigos de producto de BSS ----------------------------
+# cloud_service_type sale de la tabla que ya usa obs_billing para nombrar los
+# servicios en el breakdown de facturación.
+
+
+@dataclass(frozen=True)
+class ProductCodes:
+    cloud_service_type: str
+    resource_type: str
+    usage_factor: str = "Duration"
+    size_measure_id: int | None = None
+
+
+# Una EIP son DOS productos facturables, no uno. Verificado contra el rating de
+# BSS en la-south-2 (2026-09-09):
+#
+#   ip        hws.resource.type.ip        5_bgp    0.005/h  fija, no escala con
+#                                                           el tamano: es por IP
+#   bandwidth hws.resource.type.bandwidth 19_bgp   0.0167/Mbps/h, lineal
+#                                                  (1/5/10/100 Mbps -> 0.0167/
+#                                                   0.0835/0.167/1.67)
+#
+# Antes habia una sola entrada que cruzaba los dos: el resource_type del ancho
+# de banda con el resource_spec de la IP. BSS devolvia "Can not find product
+# 5_bgp" y —peor— el 400 tiraba abajo la cotizacion ENTERA, porque las lineas
+# se ratean todas juntas en un request.
+PRODUCTS: dict[str, ProductCodes] = {
+    "ecs": ProductCodes("hws.service.type.ec2", "hws.resource.type.vm"),
+    "evs": ProductCodes("hws.service.type.ebs", "hws.resource.type.volume",
+                        size_measure_id=MEASURE_GB),
+    "eip": ProductCodes("hws.service.type.vpc", "hws.resource.type.ip",
+                        size_measure_id=MEASURE_UNIT),
+    "eip_bw": ProductCodes("hws.service.type.vpc", "hws.resource.type.bandwidth",
+                           size_measure_id=MEASURE_MBPS),
+}
+
+
+@dataclass
+class QuoteLine:
+    """Una línea del paquete a cotizar.
+
+    `kind` es la clave de PRODUCTS. `spec` es el resource_spec de BSS: el flavor
+    para ECS (`s6.large.2.linux`), el tipo de disco para EVS (`GPSSD`), el tipo
+    de ancho de banda para EIP (`19_bgp`). `size` es el tamaño lineal — GB para
+    disco, Mbps para banda — y va en None para el compute, que no es lineal.
+    """
+    kind: str
+    spec: str
+    region: str
+    qty: int = 1
+    size: int | None = None
+    label: str = ""
+    availability_zone: str | None = None
+
+    # Resultado del rating (lo llena el pricer).
+    unit_price: float | None = None
+    amount: float | None = None
+    official_amount: float | None = None
+    currency: str | None = None
+    source: str | None = None
+    error: str | None = None
+
+    @property
+    def line_id(self) -> str:
+        return f"{self.kind}-{self.spec}-{self.size or 0}"
+
+
+@dataclass
+class QuoteResult:
+    """Paquete cotizado. Los totales van POR MONEDA: sumar USD con CNY da un
+    número que no significa nada, así que no se hace."""
+    lines: list[QuoteLine] = field(default_factory=list)
+    totals: dict[str, float] = field(default_factory=dict)
+    billing_mode: str = "on_demand"
+    period_type: int | None = None
+    period_num: int | None = None
+    source: str = "bss"
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def priced(self) -> list[QuoteLine]:
+        return [ln for ln in self.lines if ln.amount is not None]
+
+    @property
+    def unpriced(self) -> list[QuoteLine]:
+        return [ln for ln in self.lines if ln.amount is None]
+
+
+def period_label(billing_mode: str, period_type: int | None = None,
+                 period_num: int = 1) -> str:
+    """Como se llama el importe de una linea/total en ESTE modo.
+
+    El `amount` de una cotizacion prepaga es el total DEL PERIODO contratado,
+    no un mensual: en prepago anual BSS devuelve el precio del año. Rotularlo
+    "Monthly" —como se hacia— es un numero bien con una etiqueta que miente, y
+    en un documento que se le manda a un cliente eso es peor que no ponerlo.
+    """
+    if billing_mode != "prepaid" or period_type is None:
+        return "Monthly"
+    unidad = "year" if period_type == PERIOD_YEAR else "month"
+    if period_num == 1:
+        return f"Per {unidad}"
+    return f"Per {period_num} {unidad}s"
+
+
+def compute_totals(lines: list[QuoteLine]) -> dict[str, float]:
+    """Total por moneda. Una línea sin precio no entra: no vale 0."""
+    out: dict[str, float] = {}
+    for ln in lines:
+        if ln.amount is None:
+            continue
+        cur = ln.currency or "?"
+        out[cur] = round(out.get(cur, 0.0) + ln.amount, 2)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Rating vía BSS Intl — el backend de la calculadora pública.
+# Las llamadas del SDK son SÍNCRONAS: quien las use desde una ruta async las
+# despacha con `deps.run_sync`, igual que el resto de la capa de observabilidad.
+# ---------------------------------------------------------------------------
+
+
+def _demand_product_infos(lines: list[QuoteLine]) -> list[Any]:
+    """Arma los DemandProductInfo. El `id` es la clave de correlación: la
+    respuesta devuelve un rating por producto y se machea por ese id."""
+    from huaweicloudsdkbssintl.v2 import DemandProductInfo
+
+    out = []
+    for i, ln in enumerate(lines):
+        codes = PRODUCTS.get(ln.kind)
+        if not codes:
+            ln.error = f"unknown service: {ln.kind}"
+            continue
+        out.append(DemandProductInfo(
+            id=str(i),
+            cloud_service_type=codes.cloud_service_type,
+            resource_type=codes.resource_type,
+            resource_spec=ln.spec,
+            region=ln.region,
+            available_zone=ln.availability_zone,
+            resource_size=ln.size,
+            size_measure_id=codes.size_measure_id if ln.size is not None else None,
+            usage_factor=codes.usage_factor,
+            usage_value=1,           # 1 hora: el precio unitario horario
+            usage_measure_id=MEASURE_HOUR,
+            subscription_num=ln.qty,
+        ))
+    return out
+
+
+def _period_product_infos(lines: list[QuoteLine], period_type: int, period_num: int) -> list[Any]:
+    """Idem para prepago (mensual/anual)."""
+    from huaweicloudsdkbssintl.v2 import PeriodProductInfo
+
+    out = []
+    for i, ln in enumerate(lines):
+        codes = PRODUCTS.get(ln.kind)
+        if not codes:
+            ln.error = f"unknown service: {ln.kind}"
+            continue
+        out.append(PeriodProductInfo(
+            id=str(i),
+            cloud_service_type=codes.cloud_service_type,
+            resource_type=codes.resource_type,
+            resource_spec=ln.spec,
+            region=ln.region,
+            available_zone=ln.availability_zone,
+            resource_size=ln.size,
+            size_measure_id=codes.size_measure_id if ln.size is not None else None,
+            period_type=period_type,
+            period_num=period_num,
+            subscription_num=ln.qty,
+        ))
+    return out
+
+
+def _bss_error(e: Exception) -> str:
+    """Saca el motivo legible de un ClientRequestException de BSS.
+
+    El `str(e)` trae el JSON crudo con request_id y la URL interna del servicio.
+    Lo que le sirve a quien cotiza es "Can not find product 5_bgp", no eso.
+    """
+    m = re.search(r'"error_msg":"([^"]+)"', str(e))
+    if m:
+        return m.group(1)
+    m = re.search(r"error_msg:([^,}]+)", str(e))
+    return (m.group(1).strip() if m else f"{type(e).__name__}: {e}")[:200]
+
+
+def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[bool, str]:
+    """Ratea estas líneas en UN request. (ok, motivo del fallo)."""
+    from huaweicloudsdkbssintl.v2 import (
+        ListOnDemandResourceRatingsRequest,
+        RateOnDemandReq,
+    )
+
+    from . import obs_client
+
+    infos = _demand_product_infos(lines)
+    if not infos:
+        return False, "no rateable items"
+    try:
+        resp = c.list_on_demand_resource_ratings(ListOnDemandResourceRatingsRequest(
+            body=RateOnDemandReq(project_id=obs_client.project_id(region),
+                                 product_infos=infos)))
+    except Exception as e:  # noqa: BLE001 — el motivo se propaga al llamador
+        return False, _bss_error(e)
+
+    currency = getattr(resp, "currency", None)
+    results = getattr(resp, "product_rating_results", None) or []
+    by_id = {str(getattr(r, "id", "")): r for r in results}
+
+    for i, ln in enumerate(lines):
+        r = by_id.get(str(i))
+        if r is None:
+            ln.error = ln.error or "BSS returned no price for this item"
+            continue
+        hourly = _as_float(getattr(r, "amount", None))
+        ln.unit_price = hourly
+        ln.amount = round(hourly * HOURS_PER_MONTH, 2) if hourly is not None else None
+        official = _as_float(getattr(r, "official_website_amount", None))
+        ln.official_amount = round(official * HOURS_PER_MONTH, 2) if official is not None else None
+        ln.currency = currency
+        ln.source = "bss"
+        if ln.amount is None:
+            ln.error = "BSS returned an empty price"
+    return True, ""
+
+
+def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None) -> bool:
+    """Cotiza pay-per-use. Llena las líneas in-place. True si BSS respondió.
+
+    El `amount` que devuelve BSS es por la unidad de uso pedida (1 hora), así
+    que la línea guarda el precio horario y el mensual se deriva con
+    HOURS_PER_MONTH — el mismo criterio que ya usa `cost_estimate`.
+
+    BSS ratea todas las líneas en un request, y si UNA trae un producto que no
+    conoce responde 400 y no cotiza ninguna. Eso convertia un spec equivocado en
+    una cotización entera mal: contra la cuenta real, un `5_bgp` invalido hacia
+    que ECS y los discos —que BSS SI sabia cotizar— cayeran al catalogo offline,
+    que solo tiene precios de computo. Por eso, si el lote falla, se ratea linea
+    por linea: la mala queda marcada con el motivo de BSS y las demas conservan
+    su precio real. Son N requests en vez de 1, pero solo en el camino de error.
+    """
+    try:
+        from . import obs_client
+
+        c = client or obs_client.bss_client()
+    except Exception as e:  # noqa: BLE001 — sin cliente no hay BSS
+        logger.warning("quote: no se pudo crear el cliente de BSS: %s", e)
+        return False
+
+    ok, motivo = _rate_demand_batch(c, region, lines)
+    if ok:
+        return True
+    if len(lines) <= 1:
+        logger.warning("quote: rating on-demand de BSS falló: %s", motivo)
+        if lines:
+            lines[0].error = motivo
+            lines[0].source = "bss"
+        return False
+
+    logger.warning("quote: el lote de BSS falló (%s); se ratea línea por línea", motivo)
+    alguna = False
+    for ln in lines:
+        ok_ln, motivo_ln = _rate_demand_batch(c, region, [ln])
+        if ok_ln:
+            alguna = True
+        else:
+            ln.error = motivo_ln
+            ln.source = "bss"
+    return alguna
+
+
+def _rate_period_batch(c: Any, region: str, lines: list[QuoteLine],
+                       period_type: int, period_num: int) -> tuple[bool, str]:
+    """Ratea estas líneas en UN request de prepago. (ok, motivo del fallo)."""
+    from huaweicloudsdkbssintl.v2 import (
+        ListRateOnPeriodDetailRequest,
+        RateOnPeriodReq,
+    )
+
+    from . import obs_client
+
+    infos = _period_product_infos(lines, period_type, period_num)
+    if not infos:
+        return False, "no rateable items"
+    try:
+        resp = c.list_rate_on_period_detail(ListRateOnPeriodDetailRequest(
+            body=RateOnPeriodReq(project_id=obs_client.project_id(region),
+                                 product_infos=infos)))
+    except Exception as e:  # noqa: BLE001 — el motivo se propaga al llamador
+        return False, _bss_error(e)
+
+    currency = getattr(resp, "currency", None)
+    official = getattr(resp, "official_website_rating_result", None)
+    results = getattr(official, "product_rating_results", None) or []
+    by_id = {str(getattr(r, "id", "")): r for r in results}
+
+    for i, ln in enumerate(lines):
+        r = by_id.get(str(i))
+        if r is None:
+            ln.error = ln.error or "BSS returned no price for this item"
+            continue
+        amount = _as_float(getattr(r, "amount", None))
+        if amount is None:
+            amount = _as_float(getattr(r, "official_website_amount", None))
+        ln.amount = amount
+        ln.official_amount = _as_float(getattr(r, "official_website_amount", None))
+        ln.currency = currency
+        ln.source = "bss"
+        if ln.amount is None:
+            ln.error = "BSS returned an empty price"
+    return True, ""
+
+
+def rate_on_period(lines: list[QuoteLine], region: str, period_type: int,
+                   period_num: int, client: Any = None) -> bool:
+    """Cotiza prepago (mensual/anual). Llena las líneas in-place.
+
+    Mismo aislamiento que en on-demand: el rating por período también ratea todo
+    junto y también responde 400 entero si un producto no existe en la región.
+    """
+    try:
+        from . import obs_client
+
+        c = client or obs_client.bss_client()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("quote: no se pudo crear el cliente de BSS: %s", e)
+        return False
+
+    ok, motivo = _rate_period_batch(c, region, lines, period_type, period_num)
+    if ok:
+        return True
+    if len(lines) <= 1:
+        logger.warning("quote: rating por período de BSS falló: %s", motivo)
+        if lines:
+            lines[0].error = motivo
+            lines[0].source = "bss"
+        return False
+
+    logger.warning("quote: el lote de prepago falló (%s); se ratea línea por línea", motivo)
+    alguna = False
+    for ln in lines:
+        ok_ln, motivo_ln = _rate_period_batch(c, region, [ln], period_type, period_num)
+        if ok_ln:
+            alguna = True
+        else:
+            ln.error = motivo_ln
+            ln.source = "bss"
+    return alguna
+
+
+def _as_float(v: Any) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f >= 0 else None
+
+
+# ---------------------------------------------------------------------------
+# Fallback offline: catálogo estático.
+# Sólo resuelve COMPUTE. El export no tiene precios de disco ni de banda, así
+# que esas líneas vuelven sin precio y con el motivo escrito — no en 0, que se
+# sumaría al total y daría una cotización barata y falsa.
+# ---------------------------------------------------------------------------
+
+_CATALOG_ONLY_COMPUTE = (
+    "The offline catalog has no prices for this service (ECS flavors only) — "
+    "connect Huawei credentials to price it with BSS rating."
+)
+
+
+def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
+                      period_type: int | None = None) -> None:
+    """Cotiza con `ecs_pricing`. Llena in-place. Nunca falla: marca lo que no puede."""
+    for ln in lines:
+        if ln.kind != "ecs":
+            ln.error = _CATALOG_ONLY_COMPUTE
+            ln.source = "catalog"
+            continue
+        # El catálogo indexa por flavor pelado; el resource_spec de BSS trae
+        # sufijo de imagen (.linux/.windows/.byol) que hay que sacar.
+        flavor = ln.spec
+        for suf in (".linux", ".windows", ".byol"):
+            if flavor.endswith(suf):
+                flavor = flavor[: -len(suf)]
+                break
+        price = ecs_pricing.lookup_price(ln.region, flavor)
+        if not price:
+            ln.error = f"flavor {flavor} has no price in the catalog for {ln.region}"
+            ln.source = "catalog"
+            continue
+
+        if billing_mode == "reserved":
+            hourly = price.get("ri_hourly")
+            monthly = price.get("ri_monthly") or (
+                round(hourly * HOURS_PER_MONTH, 2) if hourly else None)
+        elif billing_mode == "prepaid":
+            hourly = None
+            monthly = price.get("yearly") / 12 if period_type == PERIOD_YEAR and price.get("yearly") \
+                else price.get("monthly")
+        else:
+            # Pay-per-use se factura por hora: el mes es ONDEMAND x 730 y nada
+            # mas. `monthly` en el catalogo es MONTHLY_1, que es el precio del
+            # PREPAGO — usarlo aca cotizaba on-demand con el descuento de la
+            # suscripcion (183.96 -> 132.45 en s6.large.2 x3, un 28% de menos)
+            # y ademas dejaba la fila sin poder reconciliarse: 0.084/h al lado
+            # de un subtotal que no era 0.084 x 730 x 3.
+            hourly = price.get("ondemand_hourly")
+            monthly = round(hourly * HOURS_PER_MONTH, 2) if hourly else None
+
+        ln.unit_price = hourly
+        ln.amount = round(monthly * ln.qty, 2) if monthly is not None else None
+        ln.official_amount = ln.amount
+        # El export no trae campo de moneda. Los valores son consistentes con
+        # USD en todas las regiones, pero es inferencia, no dato: se marca.
+        ln.currency = "USD?"
+        ln.source = "catalog"
+        if ln.amount is None:
+            ln.error = f"{flavor} has no price for billing mode {billing_mode}"
+
+
+# ---------------------------------------------------------------------------
+# Orquestador
+# ---------------------------------------------------------------------------
+
+
+def _hay_credenciales() -> bool:
+    """Si hay cuenta en el contexto. Se usa sólo para explicar un fallo, nunca
+    para decidir si se cotiza: eso lo decide si BSS responde o no."""
+    try:
+        from . import credentials
+
+        return credentials.resolve_creds() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_demand",
+                  period_type: int | None = None, period_num: int = 1,
+                  client: Any = None, allow_bss: bool = True) -> QuoteResult:
+    """Cotiza el paquete completo. BSS primero, catálogo si BSS no está.
+
+    `billing_mode`: "on_demand" | "prepaid" | "reserved".
+    Para "prepaid", `period_type` es PERIOD_MONTH o PERIOD_YEAR.
+    """
+    result = QuoteResult(lines=lines, billing_mode=billing_mode,
+                         period_type=period_type, period_num=period_num)
+
+    ok = False
+    if allow_bss:
+        if billing_mode == "prepaid" and period_type is not None:
+            ok = rate_on_period(lines, region, period_type, period_num, client=client)
+        else:
+            ok = rate_on_demand(lines, region, client=client)
+
+    if not ok:
+        result.source = "catalog"
+        # El aviso tiene que decir POR QUE se cayo al catalogo. Decia siempre
+        # "sin credenciales", y contra la cuenta real eso era falso: habia
+        # credenciales y BSS respondia 400 por un producto desconocido. Un aviso
+        # que culpa a la causa equivocada manda a revisar donde no es.
+        if _hay_credenciales():
+            result.warnings.append(
+                "Priced with the offline catalog: the BSS rating did not answer "
+                "for this request. Compute uses list price; disk and network are "
+                "left unpriced. See the note on each line for the reason."
+            )
+        else:
+            result.warnings.append(
+                "Priced with the offline catalog: without Huawei credentials the "
+                "BSS rating cannot be queried. Compute uses list price; disk and "
+                "network are left unpriced."
+            )
+        rate_from_catalog(lines, billing_mode=billing_mode, period_type=period_type)
+
+    result.totals = compute_totals(lines)
+    if len(result.totals) > 1:
+        result.warnings.append(
+            "Items come in different currencies: totals are reported per currency "
+            "and never summed across them."
+        )
+    for ln in result.unpriced:
+        result.warnings.append(f"{ln.label or ln.spec}: {ln.error or 'not priced'}")
+    return result

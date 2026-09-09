@@ -193,6 +193,20 @@ async def obs_billing_breakdown(cycle: str | None = None, _creds: credentials.Cr
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/api/obs/billing/daily")
+async def obs_billing_daily(
+    start: str | None = None,
+    end: str | None = None,
+    _creds: credentials.Credentials = Depends(require_cloud_creds),
+):
+    """Costo diario desglosado por servicio vía ListCosts (BSS Intl).
+    ?start=YYYY-MM-DD&end=YYYY-MM-DD (default: últimos 30 días hasta hoy)."""
+    try:
+        return await run_sync(observability_service.bss_daily_breakdown, start, end)
+    except (ObsError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/api/obs/ecs/billing/resource/history")
 async def obs_ecs_resource_history(req: dict, _creds: credentials.Credentials = Depends(require_cloud_creds)):
     """Serie mensual de costo de UNA ECS (BSS exacto por ciclo).

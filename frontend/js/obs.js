@@ -23,10 +23,17 @@ let billingCycle = ""; // ciclo YYYY-MM seleccionado ("" = mes corriente)
 let fleetHistory = null; // serie mensual de costo de la flota (BSS)
 let breakdownData = null; // breakdown por servicio del ciclo seleccionado (BSS)
 let breakdownSvc = null; // servicio seleccionado en el breakdown (string service_type)
+let dailyBreakdownData = null; // daily breakdown data (fee records)
+let dailyBreakdownSvc = null; // servicio seleccionado en el daily breakdown
+let costMap = {}; // {resourceId: amount} from BSS breakdown (all services)
 
 const TYPE_LABEL = {
   ecs: "ECS", rds: "RDS", elb: "ELB", vpc: "VPC", cce: "CCE",
   evs: "EVS", dcs: "DCS", nat: "NAT", obs: "OBS", dns: "DNS", iam: "IAM",
+  sg: "SG", subnet: "Subnet", eip: "EIP", volume: "Volume", disk: "Disk",
+  functiongraph: "FunctionGraph", fgs: "FunctionGraph", cse: "CSE",
+  css: "CSS", dds: "DDS", gaussdb: "GaussDB", dws: "DWS", mrs: "MRS",
+  smn: "SMN", dis: "DIS", dli: "DLI", dms: "DMS", modelarts: "ModelArts",
 };
 const STATUS_CLASS = {
   ACTIVE: "ok", RUNNING: "ok", IN_SERVICE: "ok", AVAILABLE: "ok", OK: "ok",
@@ -43,7 +50,6 @@ export function initObs() {
   document.getElementById("obs-live").addEventListener("change", (e) => {
     if (e.target.checked) startLive(); else stopLive();
   });
-  document.getElementById("obs-mode-rms").addEventListener("change", () => refreshAll());
   document.getElementById("obs-filter-service").addEventListener("change", () => refreshAll());
   document.getElementById("obs-filter-tag").addEventListener("change", () => refreshAll());
   document.getElementById("obs-filter-region").addEventListener("change", () => refreshAll());
@@ -58,6 +64,17 @@ export function initObs() {
     breakdownSvc = null;
     refreshAll();
   });
+  // Daily billing controls.
+  const dailyStart = document.getElementById("obs-daily-start");
+  const dailyEnd = document.getElementById("obs-daily-end");
+  if (dailyStart && dailyEnd) {
+    const today = new Date();
+    const ago30 = new Date(today.getTime() - 29 * 86400000);
+    dailyEnd.value = today.toISOString().slice(0, 10);
+    dailyStart.value = ago30.toISOString().slice(0, 10);
+  }
+  const dailyRefresh = document.getElementById("obs-daily-refresh");
+  if (dailyRefresh) dailyRefresh.addEventListener("click", () => loadDailyBreakdown());
 }
 
 /** Dropdown de los últimos 12 meses (YYYY-MM) + "Mes corriente". */
@@ -159,7 +176,33 @@ function tickMetrics() {
   loadMetrics(selected.type, selected.id, selected.name);
 }
 
-function isRmsMode() { return document.getElementById("obs-mode-rms").checked; }
+function isRmsMode() { return true; }
+
+/** Build a {resourceId: amount} map from BSS breakdown data (all services). */
+function buildCostMap(bd) {
+  costMap = {};
+  if (!bd || !bd.available || !bd.by_service) return;
+  for (const svc of bd.by_service) {
+    for (const res of (svc.resources || [])) {
+      if (res.id) costMap[res.id] = (costMap[res.id] || 0) + (res.amount || 0);
+    }
+  }
+}
+
+/** Dynamically populate the service filter from the overview's by_type. */
+function populateServiceFilter(byType) {
+  const sel = document.getElementById("obs-filter-service");
+  if (!sel) return;
+  const current = sel.value;
+  const types = Object.keys(byType).sort();
+  const opts = ['<option value="">All services</option>'];
+  for (const t of types) {
+    const label = TYPE_LABEL[t] || t;
+    opts.push(`<option value="${esc(t)}">${esc(label)} (${byType[t]})</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  if (current && types.includes(current)) sel.value = current;
+}
 
 async function loadTags() {
   try {
@@ -216,7 +259,8 @@ async function refreshAll() {
     ]);
     if (ov.status === "fulfilled" && ov.value) {
       if (bill.status === "fulfilled" && bill.value) billingOverview = bill.value;
-      if (bd.status === "fulfilled" && bd.value) { breakdownData = bd.value; renderBreakdown(bd.value); }
+      if (bd.status === "fulfilled" && bd.value) { breakdownData = bd.value; buildCostMap(bd.value); renderBreakdown(bd.value); }
+      populateServiceFilter(ov.value.by_type || {});
       renderCards(ov.value, billingOverview);
       const regs = ov.value.regiones || [ov.value.region];
       document.getElementById("obs-region").textContent = regs.length > 1
@@ -235,7 +279,7 @@ async function refreshAll() {
     renderResources(items);
     if (selected && !metricTimer) loadMetrics(selected.type, selected.id, selected.name);
   } catch (err) {
-    if (String(err.message).includes("400")) { showNoCreds(); return; }
+    if (String(err.message).includes("400") && String(err.message).toLowerCase().includes("cred")) { showNoCreds(); return; }
     document.getElementById("obs-resources").innerHTML =
       `<p class="muted">Error: ${esc(err.message)}</p>`;
   }
@@ -245,21 +289,23 @@ async function fetchResources() {
   const svc = document.getElementById("obs-filter-service").value;
   const tag = document.getElementById("obs-filter-tag").value;
   const region = document.getElementById("obs-filter-region").value.trim();
-  if (isRmsMode()) {
+  // Try RMS first (all resources across the account), fall back to direct listing.
+  try {
     const params = new URLSearchParams();
     if (region) params.set("region", region);
     if (svc) params.set("type", svc);
     if (tag) params.set("tags", tag);
     const res = await api("/obs/resources/all?" + params.toString());
     return res.items || [];
+  } catch (rmsErr) {
+    // RMS failed (permissions, service not enabled, etc.) → fall back to direct listing.
+    const params = new URLSearchParams();
+    if (svc) params.set("types", svc);
+    if (tag) params.set("tag", tag);
+    if (region) params.set("regiones", region);
+    const res = await api("/obs/resources?" + params.toString());
+    return res.items || [];
   }
-  const params = new URLSearchParams();
-  if (svc) params.set("types", svc);
-  if (tag) params.set("tag", tag);
-  // Sin región = todas las de la cuenta (el backend hace fan-out).
-  if (region) params.set("regiones", region);
-  const res = await api("/obs/resources?" + params.toString());
-  return res.items || [];
 }
 
 function applyClientFilters() {
@@ -421,9 +467,13 @@ function rowHtml(r) {
     .map(([k, v]) => `<span class="obs-tag-chip" data-tag-filter="${esc(k)}=${esc(v)}">${esc(k)}=${esc(v)}</span>`).join("");
   const mt = r.metric_type || (METRIC_TYPES.includes(r.type) ? r.type : null);
   const isEcs = r.type === "ecs";
-  const IMPORTABLE = ["ecs", "vpc", "subnet", "evs", "eip", "elb", "rds", "nat"];
+  const IMPORTABLE = ["ecs", "vpc", "subnet", "evs", "eip", "elb", "rds", "nat", "obs", "cce", "dcs", "dns", "sg"];
   const canImport = IMPORTABLE.includes(r.type);
-  const costo = isEcs && billingOverview?.by_id?.[r.id] != null ? money(billingOverview.by_id[r.id]) : '<span class="muted">—</span>';
+  // Cost: prefer BSS breakdown (all services), fall back to ECS billing overview.
+  const bssCost = costMap[r.id] != null ? costMap[r.id] : null;
+  const ecsCost = isEcs && billingOverview?.by_id?.[r.id] != null ? billingOverview.by_id[r.id] : null;
+  const costVal = bssCost != null ? bssCost : ecsCost;
+  const costo = costVal != null ? money(costVal) : '<span class="muted">—</span>';
   const modeChip = isEcs ? `<span class="obs-mode-chip obs-mode-${(MODE_LABEL[r.charging_mode] || "pay_per_use")}">${esc(MODE_SHORT[r.charging_mode] || "ppu")}</span>` : "";
   return `<tr data-row-id="${esc(String(r.id))}">
     <td><span class="obs-type">${esc(label)}</span></td>
@@ -435,7 +485,7 @@ function rowHtml(r) {
     <td class="muted obs-detail-cell">${esc(detail)}</td>
     <td class="obs-actions-cell">
       ${mt ? `<button class="view-btn" data-obs-select data-type="${mt}" data-id="${r.id}" data-name="${esc(r.name || r.id)}">Métricas</button>` : ""}
-      ${isEcs ? `<button class="view-btn view-btn-ghost" data-obs-billing data-id="${r.id}">Facturación</button>` : ""}
+      ${isEcs ? `<button class="view-btn view-btn-ghost" data-obs-billing data-id="${r.id}">Billing</button>` : ""}
       ${canImport ? `<button class="view-btn view-btn-ghost" data-obs-import data-type="${r.type}" data-id="${r.id}" data-name="${esc(r.name || r.id)}" data-region="${esc(r.region || "")}" title="Traer a Terraform state">⬇ Import</button>` : ""}
     </td>
   </tr>`;
@@ -457,7 +507,7 @@ async function loadMetrics(type, id, name) {
     renderMetrics(res.metrics || []);
   } catch (err) {
     if (!box.querySelector(".obs-metric-card")) {
-      box.innerHTML = `<p class="muted">Sin métricas: ${esc(err.message)}</p>`;
+      box.innerHTML = `<p class="muted">No metrics: ${esc(err.message)}</p>`;
     }
   }
 }
@@ -537,7 +587,7 @@ function money(n) {
 async function loadBilling(row) {
   const box = document.getElementById("obs-metrics");
   const title = document.getElementById("obs-metrics-title");
-  title.innerHTML = `Facturación — ${esc(row.name || row.id)} <span class="obs-mode-chip obs-mode-${MODE_LABEL[row.charging_mode] || "pay_per_use"}">${esc(MODE_SHORT[row.charging_mode] || "ppu")}</span>`;
+  title.innerHTML = `Billing — ${esc(row.name || row.id)} <span class="obs-mode-chip obs-mode-${MODE_LABEL[row.charging_mode] || "pay_per_use"}">${esc(MODE_SHORT[row.charging_mode] || "ppu")}</span>`;
   box.innerHTML = skeletonCards(2);
   try {
     const [res, hist] = await Promise.allSettled([
@@ -557,16 +607,16 @@ async function loadBilling(row) {
     renderBilling(res.status === "fulfilled" ? res.value : null,
                   hist.status === "fulfilled" ? hist.value : null, row);
   } catch (err) {
-    box.innerHTML = `<p class="muted">Sin datos de facturación: ${esc(err.message)}</p>`;
+    box.innerHTML = `<p class="muted">No billing data: ${esc(err.message)}</p>`;
   }
 }
 
 function renderBilling(b, hist, row) {
   const box = document.getElementById("obs-metrics");
-  if (!b) { box.innerHTML = `<p class="muted">Sin datos de facturación.</p>`; return; }
+  if (!b) { box.innerHTML = `<p class="muted">No billing data.</p>`; return; }
   const mode = MODE_LONG[b.mode] || b.mode;
   const inferred = b.mode_inferred ? '<span class="obs-billing-flag">modo inferido</span>' : "";
-  const noPrice = !b.prices_found ? '<span class="obs-billing-flag obs-billing-flag-warn">flavor sin precio en el catálogo</span>' : "";
+  const noPrice = !b.prices_found ? '<span class="obs-billing-flag obs-billing-flag-warn">flavor without price in catalog</span>' : "";
   const r = (k, v, sub) => `<div class="obs-bill-row"><span class="obs-bill-k">${k}</span><span class="obs-bill-v">${v}${sub ? `<span class="muted obs-bill-sub"> ${sub}</span>` : ""}</span></div>`;
   const hoursOn = b.hours_on_month != null ? `${b.hours_on_month} h` : "—";
   const cycLbl = b.cycle ? `${b.cycle}${b.is_current_month ? " (abierto)" : " (cerrado)"}` : "este mes";
@@ -629,13 +679,13 @@ function renderResourceHistoryBars(hist) {
 async function loadFleetHistory() {
   const box = document.getElementById("obs-finops-history");
   if (!box) return;
-  box.innerHTML = `<p class="muted">Cargando historial…</p>`;
+  box.innerHTML = `<p class="muted">Loading history…</p>`;
   try {
     const h = await api("/obs/ecs/billing/history?months=12");
     fleetHistory = h;
     renderFleetHistory(h);
   } catch (err) {
-    box.innerHTML = `<p class="muted">Sin historial: ${esc(err.message)}</p>`;
+    box.innerHTML = `<p class="muted">No history: ${esc(err.message)}</p>`;
   }
 }
 
@@ -643,7 +693,7 @@ function renderFleetHistory(h) {
   const box = document.getElementById("obs-finops-history");
   if (!box) return;
   const series = h.series || [];
-  if (!series.length) { box.innerHTML = `<p class="muted">Sin datos.</p>`; return; }
+  if (!series.length) { box.innerHTML = `<p class="muted">No data.</p>`; return; }
   const max = Math.max(...series.map((s) => s.total || 0), 0.01);
   const bars = series.map((s) => {
     const tot = s.total || 0;
@@ -670,6 +720,114 @@ function renderFleetHistory(h) {
 
 // --- Breakdown por servicio del ciclo seleccionado (BSS, todos los servicios) ---
 
+// --- Daily cost breakdown (ListCosts API, all services) ---
+
+async function loadDailyBreakdown() {
+  const box = document.getElementById("obs-finops-daily");
+  if (!box) return;
+  const start = document.getElementById("obs-daily-start")?.value || "";
+  const end = document.getElementById("obs-daily-end")?.value || "";
+  if (!start || !end) { box.innerHTML = '<p class="muted">Pick a date range.</p>'; return; }
+  box.innerHTML = `<p class="muted">Loading daily costs…</p>`;
+  try {
+    const d = await api(`/obs/billing/daily?start=${start}&end=${end}`);
+    dailyBreakdownData = d;
+    dailyBreakdownSvc = null;
+    renderDailyBreakdown(d);
+  } catch (err) {
+    box.innerHTML = `<p class="muted">Error: ${esc(err.message)}</p>`;
+  }
+}
+
+function renderDailyBreakdown(d) {
+  const box = document.getElementById("obs-finops-daily");
+  if (!box) return;
+  if (!d || !d.available) {
+    box.innerHTML = `<p class="muted">Daily breakdown not available. ${esc(d?.error || "")}</p>`;
+    return;
+  }
+
+  const svcs = (d.by_service || []).filter((s) => s.amount > 0);
+  if (!svcs.length) { box.innerHTML = `<p class="muted">No costs in this period.</p>`; return; }
+
+  // --- Bar chart por día ---
+  const days = d.days || [];
+  let chartHtml = "";
+  if (days.length) {
+    const max = Math.max(...days.map((x) => x.total || 0), 0.01);
+    const bars = days.map((x) => {
+      const tot = x.total || 0;
+      const hh = Math.max(2, (tot / max) * 100);
+      const dateLbl = x.date.slice(5); // MM-DD
+      const svcsTip = Object.entries(x.by_service || {}).sort((a, b) => b[1] - a[1]);
+      const tip = `${x.date}: $${money(tot)}${svcsTip.length ? " · " + svcsTip.slice(0, 3).map(([k, v]) => `${k} $${money(v)}`).join(", ") : ""}`;
+      return `<div class="obs-bar-col" title="${esc(tip)}">
+        <div class="obs-bar-val">$${money(tot)}</div>
+        <div class="obs-bar" style="height:${hh}%"></div>
+        <div class="obs-bar-lbl">${dateLbl}</div>
+      </div>`;
+    }).join("");
+    chartHtml = `<div class="obs-bars obs-bars-daily">${bars}</div>`;
+  }
+
+  // --- Service pills clickeables (igual que renderBreakdown) ---
+  if (!dailyBreakdownSvc || !svcs.some((s) => s.service_type === dailyBreakdownSvc)) {
+    dailyBreakdownSvc = svcs[0].service_type;
+  }
+  const sel = svcs.find((s) => s.service_type === dailyBreakdownSvc) || svcs[0];
+
+  const pills = svcs.map((s) => {
+    const active = s.service_type === dailyBreakdownSvc ? " obs-svc-pill-active" : "";
+    const c = svcColor(s.service_type);
+    return `<button class="obs-svc-pill${active}" data-svc="${esc(s.service_type)}"
+      style="--svc:${c}; border-color:${active ? c : "var(--border-2)"}">
+      <span class="obs-svc-dot" style="background:${c}"></span>
+      <span class="obs-svc-name">${esc(s.label)}</span>
+      <span class="obs-svc-amt">$${money(s.amount)}</span>
+      <span class="obs-svc-n">${s.resource_count || 0}</span>
+    </button>`;
+  }).join("");
+
+  // --- Tabla de recursos del servicio seleccionado ---
+  const res = sel.resources || [];
+  const rows = res.map((r) => {
+    const del = r.deleted ? '<span class="obs-del-badge">dado de baja</span>' : "";
+    const hrs = r.hours != null ? `${r.hours}h` : "—";
+    const up = r.unit_price != null ? `$${money(r.unit_price)}` : "—";
+    return `<tr>
+      <td class="obs-res-name">${esc(r.name || r.id)}${del}</td>
+      <td class="obs-res-amt">$${money(r.amount)}</td>
+      <td>${hrs}</td>
+      <td>${up}</td>
+      <td class="muted">${esc(r.region || "—")}</td>
+    </tr>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="obs-finops-daily-summary">
+      <span class="obs-chip obs-chip-ok">Total ${esc(d.start_date)} → ${esc(d.end_date)}: $${money(d.total)}</span>
+      <span class="muted">${days.length} days · ${svcs.length} services · ${d.resource_count || 0} resources</span>
+    </div>
+    ${chartHtml}
+    <div class="obs-svc-pills">${pills}</div>
+    <div class="obs-svc-detail">
+      <div class="obs-svc-detail-head">
+        <span style="color:${svcColor(sel.service_type)};font-weight:700">● ${esc(sel.label)}</span>
+        <span class="muted">${sel.resource_count || 0} recursos · $${money(sel.amount)}</span>
+      </div>
+      <table class="obs-table obs-breakdown-table"><thead><tr>
+        <th>Recurso</th><th>Monto</th><th>Horas</th><th>Precio unit.</th><th>Región</th>
+      </tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">No resources.</td></tr>`}</tbody></table>
+    </div>
+  `;
+  box.querySelectorAll(".obs-svc-pill").forEach((b) => {
+    b.addEventListener("click", () => {
+      dailyBreakdownSvc = b.dataset.svc;
+      renderDailyBreakdown(dailyBreakdownData);
+    });
+  });
+}
+
 // Color estable por service_type (hash → HSL).
 const _SVC_COLORS = {};
 function svcColor(type) {
@@ -689,7 +847,7 @@ function renderBreakdown(d) {
     return;
   }
   const svcs = d.by_service || [];
-  if (!svcs.length) { box.innerHTML = `<p class="muted">Sin consumo en ${esc(d.cycle)}.</p>`; return; }
+  if (!svcs.length) { box.innerHTML = `<p class="muted">No usage in ${esc(d.cycle)}.</p>`; return; }
 
   // Servicio seleccionado (default: el top spender).
   if (!breakdownSvc || !svcs.some((s) => s.service_type === breakdownSvc)) {
@@ -738,7 +896,7 @@ function renderBreakdown(d) {
       </div>
       <table class="obs-table obs-breakdown-table"><thead><tr>
         <th>Recurso</th><th>Monto</th><th>Horas</th><th>Precio unit.</th><th>Región</th>
-      </tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">Sin recursos.</td></tr>`}</tbody></table>
+      </tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">No resources.</td></tr>`}</tbody></table>
     </div>
   `;
   box.querySelectorAll(".obs-svc-pill").forEach((b) => {

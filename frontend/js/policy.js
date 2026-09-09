@@ -62,7 +62,7 @@ async function loadPolicyConversations() {
     return;
   }
   if (!convs.length) {
-    sel.innerHTML = `<option value="">Sin conversaciones — creá una en el chat primero</option>`;
+    sel.innerHTML = `<option value="">No conversations — create one in chat first</option>`;
     return;
   }
   // Ordenar por updated_at desc (ya vienen así, pero por las dudas).
@@ -89,8 +89,8 @@ async function checkPolicyPrereqs() {
   } catch { /* ignore */ }
   const cid = convId();
   const missing = [];
-  if (!creds) missing.push("Conectá tu AK/SK de Huawei Cloud (login → Conectar Huawei).");
-  if (!cid) missing.push("Elegí o creá una conversación de Terraform con un plan antes de evaluar.");
+  if (!creds) missing.push("Connect your AK/SK for Huawei Cloud (login → Connect Huawei).");
+  if (!cid) missing.push("Select or create a Terraform conversation with a plan before evaluating.");
   if (missing.length) {
     banner.style.display = "";
     banner.innerHTML = `<strong>Faltan prerequisitos:</strong><ul>${missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>`;
@@ -116,7 +116,7 @@ function convId() {
 async function loadGuardrails() {
   const list = document.getElementById("guardrails-list");
   if (!list) return;
-  list.innerHTML = '<div class="policy-loading">Cargando políticas…</div>';
+  list.innerHTML = '<div class="policy-loading">Loading policies…</div>';
   try {
     const data = await api("/tf/guardrails");
     guardrailsPolicies = data;
@@ -131,7 +131,7 @@ function renderGuardrails(data) {
   const status = document.getElementById("guardrails-status");
   if (status) status.textContent = data.enabled ? "habilitadas" : "deshabilitadas";
   if (!data.policies || !data.policies.length) {
-    list.innerHTML = '<div class="policy-empty">Sin políticas.</div>';
+    list.innerHTML = '<div class="policy-empty">No policies.</div>';
     return;
   }
   list.innerHTML = data.policies.map((p) => `
@@ -149,7 +149,7 @@ function renderGuardrails(data) {
 async function evaluateGuardrails() {
   const out = document.getElementById("guardrails-result");
   const cid = convId();
-  if (!cid) { if (out) out.innerHTML = '<div class="policy-error">Elegí una conversación con plan.</div>'; return; }
+  if (!cid) { if (out) out.innerHTML = '<div class="policy-error">Select a conversation with a plan.</div>'; return; }
   if (out) out.innerHTML = '<div class="policy-loading">Evaluando…</div>';
   try {
     const res = await api("/tf/guardrails/evaluate", { method: "POST", body: JSON.stringify({ conversation_id: cid }) });
@@ -175,7 +175,7 @@ function renderGuardrailsResult(res) {
     if (!verb) return;
     if (violationsByPolicy[id]) {
       const vs = violationsByPolicy[id];
-      verb.innerHTML = `<span class="verb-fail">✗ ${vs.length} violación(es)</span>`;
+      verb.innerHTML = `<span class="verb-fail">✗ ${vs.length} violation(s)</span>`;
       card.classList.add("fail");
       card.classList.remove("pass");
     } else if (passed.has(id)) {
@@ -190,7 +190,7 @@ function renderGuardrailsResult(res) {
   out.innerHTML = `
     <div class="guardrails-summary ${blocked ? "blocked" : "ok"}">
       ${blocked ? "⛔ <strong>Apply bloqueado</strong> por violaciones de guardrails." : "✅ Apply permitido (sin violaciones block)."}
-      <span class="guardrails-counts">${(res.violations || []).length} violación(es), ${(res.passed || []).length} pass.</span>
+      <span class="guardrails-counts">${(res.violations || []).length} violation(s), ${(res.passed || []).length} pass.</span>
     </div>
     ${(res.violations || []).map((v) => `
       <div class="violation-row">
@@ -208,7 +208,7 @@ function renderGuardrailsResult(res) {
 async function runDrift(mode) {
   const out = document.getElementById("drift-result");
   const cid = convId();
-  if (!cid) { if (out) out.innerHTML = '<div class="policy-error">Elegí una conversación.</div>'; return; }
+  if (!cid) { if (out) out.innerHTML = '<div class="policy-error">Select a conversation.</div>'; return; }
   if (out) out.innerHTML = '<div class="policy-loading">Corriendo…</div>';
   try {
     const path = mode === "detect" ? "/tf/drift" : mode === "plan" ? "/tf/drift/plan" : "/tf/reconcile";
@@ -225,7 +225,7 @@ function renderDrift(mode, res) {
   if (mode === "plan") {
     out.innerHTML = `
       <div class="drift-summary ${res.drift ? "drifted" : "ok"}">
-        ${res.drift ? "⚠️ <strong>Drift detectado</strong> (exit 2)." : "✅ Sin cambios (exit 0)."}
+        ${res.drift ? "⚠️ <strong>Drift detected</strong> (exit 2)." : "✅ No changes (exit 0)."}
       </div>
       <div class="drift-changes">add ${res.changes?.add ?? 0} · change ${res.changes?.change ?? 0} · destroy ${res.changes?.destroy ?? 0}</div>
       <pre class="drift-plan">${esc((res.stdout || "").slice(-800))}</pre>
@@ -235,7 +235,7 @@ function renderDrift(mode, res) {
   if (mode === "reconcile") {
     out.innerHTML = `
       <div class="drift-recommend ${esc(res.recommendation)}">
-        <strong>Recomendación:</strong> ${esc(res.recommendation)}<br>
+        <strong>Recommendation:</strong> ${esc(res.recommendation)}<br>
         <span class="drift-reason">${esc(res.reason)}</span>
       </div>
     `;
@@ -246,7 +246,7 @@ function renderDrift(mode, res) {
   const s = res.summary || {};
   out.innerHTML = `
     <div class="drift-summary ${s.drifted ? "drifted" : "ok"}">
-      ${s.empty_state ? "State vacío." : `total ${s.total ?? 0} · <span class="drift-in-sync">sync ${s.in_sync ?? 0}</span> · <span class="drift-drifted">drift ${s.drifted ?? 0}</span> · <span class="drift-missing">missing ${s.missing_live ?? 0}</span> · <span class="drift-unknown">unknown ${s.unknown ?? 0}</span>`}
+      ${s.empty_state ? "Empty state." : `total ${s.total ?? 0} · <span class="drift-in-sync">sync ${s.in_sync ?? 0}</span> · <span class="drift-drifted">drift ${s.drifted ?? 0}</span> · <span class="drift-missing">missing ${s.missing_live ?? 0}</span> · <span class="drift-unknown">unknown ${s.unknown ?? 0}</span>`}
     </div>
     ${(res.resources || []).map((r) => `
       <div class="drift-row drift-${esc(r.status)}">

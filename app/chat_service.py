@@ -153,6 +153,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
                 user_id, conv.id, req.message,
                 call_result["_pasos"], call_result.get("_tokens", 0),
                 str(call_result.get("result", ""))[:20000],
+                model=call_result.get("_model", ""),
             )
 
         tool_used = call_result["status"] == "success"
@@ -656,6 +657,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
                     user_id, conv.id, req.message,
                     call_result["_pasos"], call_result.get("_tokens", 0),
                     str(call_result.get("result", ""))[:20000],
+                    model=call_result.get("_model", ""),
                 )
         except Exception as e:
             logger.error("MCP stream call failed: %r", e)

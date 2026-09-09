@@ -74,7 +74,7 @@ export function setConnectionStatus(status) {
   const map = {
     ok: { text: "", cls: "conn-ok" },
     degraded: { text: "Reconectando...", cls: "conn-degraded" },
-    down: { text: "Sin conexion", cls: "conn-down" },
+    down: { text: "Offline", cls: "conn-down" },
   };
   const info = map[status] || map.ok;
   el.textContent = info.text;

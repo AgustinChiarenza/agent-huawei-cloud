@@ -1,12 +1,5 @@
 /* === Messages — el asistente es documento, el usuario es burbuja ===
-   Contrato: .claude/skills/design-system/SKILL.md
-   Rojo: ninguno (la burbuja del usuario es superficie, no brand).
-
-   Decisión de fondo: la respuesta del asistente deja de vivir en una burbuja.
-   Acá el asistente devuelve planes de Terraform, tablas de costos y listados
-   de recursos; encerrar eso en un globo del 78% lo estrangula y lo hace leer
-   como chat de soporte. El usuario sí queda en burbuja: es corto y hace de
-   ancla visual para saber dónde empieza cada turno.
+   Cloud Copilot: indigo accent for links, semantic colors for errors.
    ========================================================================= */
 .messages { display: flex; flex-direction: column; }
 
@@ -30,11 +23,8 @@
   background: var(--surface-3);
   border: 1px solid var(--border-2);
   color: var(--text-strong);
-  /* La burbuja con una esquina "mordida" (14px + 3px abajo a la derecha) es
-     literalmente la forma de iMessage/WhatsApp. Este producto devuelve planes
-     de Terraform y tablas de costo, no mensajitos. Rectángulo con canto vivo
-     y un filete de marca del lado del usuario: se sigue leyendo de quién es
-     el turno, sin disfrazar la consola de app de mensajería. */
+  /* Rectángulo con canto vivo: se lee de quién es el turno sin disfrazar
+     la consola de app de mensajería. */
   border-radius: var(--radius-md);
   border-inline-end: 2px solid var(--border-3);
   box-shadow: var(--elev-1);
@@ -96,7 +86,7 @@
   margin-inline: 0;
   padding: var(--space-3) var(--space-4) var(--space-3) var(--space-7);
   background: var(--semantic-error-bg);
-  border: 1px solid color-mix(in oklch, var(--semantic-error) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--semantic-error) 45%, transparent);
   border-inline-start: 3px solid var(--semantic-error);
   font-size: 13px; color: var(--semantic-error);
   border-radius: var(--radius-md);

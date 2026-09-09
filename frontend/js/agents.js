@@ -8,7 +8,7 @@ import { tfMark } from "./icons.js";
 
 /**
  * Metadatos visuales del único agente (Cloud Copilot).
- * Se muestra como "Cloud Copilot" bajo la marca Huawei Cloud Copilot.
+ * Se muestra como "Cloud Copilot" — Powered by Huawei Cloud.
  */
 export function agentMeta(a) {
   return { icon: tfMark(18), label: a.name, accent: "terrabot" };
@@ -71,12 +71,12 @@ export function selectAgent(id) {
 
 /** Catálogo de ejemplos de ejecución (compartido con la página Solución). */
 export const EXAMPLES = [
-  { icon: "billing", title: "Gasto del mes", prompt: "¿Cuánto gasté en 2025-12?" },
-  { icon: "list", title: "Listar ECS", prompt: "Listar las ECS de la-south-2" },
-  { icon: "registry", title: "Versión del provider", prompt: "Última versión del provider huaweicloud" },
-  { icon: "ecs", title: "ECS con VPC", prompt: "Creá una ECS c5.large con VPC y security group en la-south-2" },
-  { icon: "obs", title: "OBS bucket privado", prompt: "Diseñá un OBS bucket privado con versionado" },
-  { icon: "rds", title: "RDS PostgreSQL", prompt: "Creá una RDS PostgreSQL con HA y backup automático" },
+  { icon: "billing", title: "Monthly spend", prompt: "How much did I spend in 2025-12?" },
+  { icon: "list", title: "List ECS instances", prompt: "List all ECS instances in la-south-2" },
+  { icon: "registry", title: "Provider version", prompt: "Latest version of the huaweicloud provider" },
+  { icon: "ecs", title: "ECS with VPC", prompt: "Create an ECS c5.large with VPC and security group in la-south-2" },
+  { icon: "obs", title: "Private OBS bucket", prompt: "Design a private OBS bucket with versioning" },
+  { icon: "rds", title: "RDS PostgreSQL", prompt: "Create an RDS PostgreSQL with HA and automated backup" },
 ];
 
 /** Carga un ejemplo en el input del composer. */
@@ -94,13 +94,13 @@ function renderWelcome(agent, meta) {
   wrap.innerHTML = `
     <div class="empty-hero">
       <span class="empty-mark">${tfMark(28)}</span>
-      <h1>Conversá con tu cuenta de Huawei Cloud.</h1>
-      <p class="empty-sub">El copilot ya está mirando tu cuenta: genera infra
-        (<span class="empty-pipe">init → validate → plan → apply</span> con auto-curación), consulta facturación BSS,
-        lista recursos live y te alerta antes de que pierdas plata. Escribí abajo o tocá un atajo.</p>
+      <h1>Chat with your Huawei Cloud account.</h1>
+      <p class="empty-sub">Cloud Copilot is already watching your account: it generates infrastructure
+        (<span class="empty-pipe">init → validate → plan → apply</span> with auto-remediation), queries BSS billing,
+        lists live resources, and alerts you before you waste money. Type below or pick a shortcut.</p>
     </div>
     <div class="example-section">
-      <div class="example-label">Probá un comando</div>
+      <div class="example-label">Try a command</div>
       <div class="example-grid"></div>
     </div>
   `;

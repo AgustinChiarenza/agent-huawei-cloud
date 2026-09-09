@@ -1,0 +1,187 @@
+"""Arma el paquete de una ECS y lo cotiza.
+
+Una cotización de ECS no es un flavor con un precio: es lo mismo que arma la
+calculadora pública de Huawei — compute + disco de sistema + discos de datos +
+(opcionalmente) una IP elástica con su ancho de banda.
+
+Dos reglas del dominio que este módulo hace explícitas porque son las que se
+prestan a error:
+
+1. **La EIP es opcional de verdad.** Una ECS sin IP pública es un caso normal
+   —backend detrás de un balanceador, worker en subred privada—, no un olvido.
+   `eip_mbps=None` significa que la línea NO existe. No hay default: agregarle
+   una EIP a quien no la pidió infla la cotización.
+
+2. **El disco de sistema tiene tipos y cada uno cuesta distinto.** El mismo
+   tamaño en GB vale distinto en SATA, SAS, GPSSD o SSD. Por eso
+   `system_disk_type` no tiene default: si el que cotiza no eligió, se le
+   pregunta en vez de asumir el más barato (que subcotiza) o el más caro (que
+   espanta).
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from .quote_pricing import (
+    PERIOD_MONTH,
+    PERIOD_YEAR,
+    VOLUME_TYPES,
+    QuoteLine,
+    QuoteResult,
+    price_package,
+)
+
+logger = logging.getLogger(__name__)
+
+# Sufijo de imagen del resource_spec de ECS en BSS.
+OS_SUFFIX = {"linux": ".linux", "windows": ".windows", "byol": ".byol"}
+
+# Tipos de EIP. La clave es el resource_spec de la IP; el ancho de banda tiene
+# su propio spec, que no es el mismo (ver EIP_BANDWIDTH_SPEC).
+#
+# No todas las regiones ofrecen los dos: en la-south-2 el rating de BSS conoce
+# `5_bgp` y no conoce `5_sbgp` ("Can not find product"). La opcion se deja igual
+# —otras regiones si la tienen— porque desde que el rateo cae linea por linea un
+# spec que la region no vende ya no arruina el resto de la cotizacion: queda esa
+# linea sin precio y con el motivo que dio BSS.
+EIP_TYPES = {
+    "5_bgp": "Dynamic BGP",
+    "5_sbgp": "Static BGP",
+}
+
+# Spec del ancho de banda que corresponde a cada tipo de IP.
+EIP_BANDWIDTH_SPEC = {
+    "5_bgp": "19_bgp",
+    "5_sbgp": "19_sbgp",
+}
+
+DEFAULT_SYSTEM_DISK_GB = 40
+
+
+class QuoteError(ValueError):
+    """Pedido de cotización inválido — se responde 400, no 500."""
+
+
+@dataclass
+class Disk:
+    """Un disco. `type_` es la clave de VOLUME_TYPES; no tiene default a propósito."""
+    type_: str
+    size_gb: int
+
+    def validate(self, what: str) -> None:
+        if self.type_ not in VOLUME_TYPES:
+            raise QuoteError(
+                f"{what}: unknown disk type '{self.type_}'. "
+                f"Options: {', '.join(sorted(VOLUME_TYPES))}"
+            )
+        if self.size_gb <= 0:
+            raise QuoteError(f"{what}: size in GB must be greater than 0")
+
+
+@dataclass
+class EcsQuoteRequest:
+    """Lo que se quiere cotizar."""
+    region: str
+    flavor: str
+    system_disk: Disk
+    qty: int = 1
+    os_type: str = "linux"
+    data_disks: list[Disk] = field(default_factory=list)
+    # None = sin IP pública. Es el caso por defecto, y es deliberado.
+    eip_mbps: int | None = None
+    eip_type: str = "5_bgp"
+    billing_mode: str = "on_demand"   # on_demand | prepaid | reserved
+    period_type: int | None = None     # PERIOD_MONTH | PERIOD_YEAR si prepaid
+    period_num: int = 1
+    availability_zone: str | None = None
+
+    def validate(self) -> None:
+        if not self.region:
+            raise QuoteError("region is required")
+        if not self.flavor:
+            raise QuoteError("ECS flavor is required")
+        if self.qty <= 0:
+            raise QuoteError("instance count must be greater than 0")
+        if self.os_type not in OS_SUFFIX:
+            raise QuoteError(
+                f"unknown image type '{self.os_type}'. "
+                f"Options: {', '.join(OS_SUFFIX)}"
+            )
+        self.system_disk.validate("System disk")
+        for i, d in enumerate(self.data_disks, 1):
+            d.validate(f"Data disk {i}")
+        if self.eip_mbps is not None:
+            if self.eip_mbps <= 0:
+                raise QuoteError(
+                    "EIP bandwidth must be greater than 0. If the instance does "
+                    "not need a public IP, leave it off entirely."
+                )
+            if self.eip_type not in EIP_TYPES:
+                raise QuoteError(
+                    f"unknown EIP type '{self.eip_type}'. "
+                    f"Options: {', '.join(EIP_TYPES)}"
+                )
+        if self.billing_mode == "prepaid" and self.period_type not in (PERIOD_MONTH, PERIOD_YEAR):
+            raise QuoteError("prepaid requires a monthly or yearly period")
+
+    @property
+    def resource_spec(self) -> str:
+        return f"{self.flavor}{OS_SUFFIX[self.os_type]}"
+
+
+def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
+    """Descompone el pedido en las líneas del paquete.
+
+    Los discos se multiplican por la cantidad de ECS: N máquinas llevan N discos
+    de sistema. La EIP también, cuando se pidió.
+    """
+    az = req.availability_zone
+    lines: list[QuoteLine] = [
+        QuoteLine(kind="ecs", spec=req.resource_spec, region=req.region,
+                  qty=req.qty, label=f"ECS {req.flavor} ({req.os_type})",
+                  availability_zone=az),
+        QuoteLine(kind="evs", spec=req.system_disk.type_, region=req.region,
+                  qty=req.qty, size=req.system_disk.size_gb,
+                  label=f"System disk — {VOLUME_TYPES[req.system_disk.type_]} "
+                        f"{req.system_disk.size_gb} GB",
+                  availability_zone=az),
+    ]
+    for i, d in enumerate(req.data_disks, 1):
+        lines.append(QuoteLine(
+            kind="evs", spec=d.type_, region=req.region, qty=req.qty, size=d.size_gb,
+            label=f"Data disk {i} — {VOLUME_TYPES[d.type_]} {d.size_gb} GB",
+            availability_zone=az,
+        ))
+    # Sin EIP no se agrega la línea. No es un 0: es una línea que no existe.
+    #
+    # Con EIP se agregan DOS: Huawei factura la IP publica y su ancho de banda
+    # como productos separados, y asi los muestra tambien su calculadora. La IP
+    # tiene precio fijo por unidad; el ancho de banda escala con los Mbps.
+    # Verificado contra el rating de BSS, no deducido del SDK.
+    if req.eip_mbps is not None:
+        tipo = EIP_TYPES[req.eip_type]
+        lines.append(QuoteLine(
+            kind="eip", spec=req.eip_type, region=req.region, qty=req.qty,
+            size=None,
+            label=f"Public IP — {tipo}",
+            availability_zone=az,
+        ))
+        lines.append(QuoteLine(
+            kind="eip_bw", spec=EIP_BANDWIDTH_SPEC[req.eip_type],
+            region=req.region, qty=req.qty, size=req.eip_mbps,
+            label=f"EIP bandwidth — {tipo} {req.eip_mbps} Mbps",
+            availability_zone=az,
+        ))
+    return lines
+
+
+def quote_ecs(req: EcsQuoteRequest, client=None, allow_bss: bool = True) -> QuoteResult:
+    """Valida, arma y cotiza. Lanza QuoteError si el pedido está mal."""
+    req.validate()
+    lines = build_lines(req)
+    return price_package(
+        lines, region=req.region, billing_mode=req.billing_mode,
+        period_type=req.period_type, period_num=req.period_num,
+        client=client, allow_bss=allow_bss,
+    )

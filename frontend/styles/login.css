@@ -1,24 +1,14 @@
 /* =========================================================================
-   Login — pantalla full-bleed. Panel izquierdo de marca (identidad, excepción
-   brand), panel derecho con el form. Rojo: login-submit (CTA primario).
-   Contrato: .claude/skills/design-system/SKILL.md
+   Login — pantalla full-bleed. Panel izquierdo de marca (identidad),
+   panel derecho con el form. Indigo: login-submit (CTA primario).
    ========================================================================= */
 .login-overlay { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: 1.15fr 1fr; background: var(--surface-1); overflow: hidden; animation: loginIn 0.4s var(--ease-out); }
 @keyframes loginIn { from { opacity: 0; } to { opacity: 1; } }
 
 /* =========================================================================
-   Panel de marca (izquierdo) — identidad, NO acento.
-
-   Antes: --brand-gradient-deep (medio viewport de rojo a C=0.22) + dos blobs
-   desenfocados. Tres problemas concretos:
-     1. el rojo pasaba a ser campo y no señal (contrato §1.1),
-     2. el CTA rojo del form competía contra 700px de rojo — el ojo no sabía
-        dónde ir, que es justo lo contrario de lo que hace un CTA,
-     3. los blobs blureados son decoración pura (§6).
-   Ahora: canvas casi negro con la temperatura de la marca + una retícula
-   técnica + UN foco cálido abajo a la izquierda, detrás de la marca. El rojo
-   saturado sobrevive sólo en el botón. Se sigue leyendo Huawei, deja de
-   leerse landing page.
+   Panel de marca (izquierdo) — identidad sobre canvas oscuro slate.
+   Canvas casi negro con retícula técnica. El indigo sobrevive sólo en el
+   botón y el logo.
    ========================================================================= */
 .login-brand-panel {
   position: relative;
@@ -44,7 +34,7 @@
    hace el mismo trabajo de cerrar el panel y no es decoración. */
 .login-brand-panel::after {
   content: ""; position: absolute; inset-block: 0; inset-inline-end: 0;
-  width: 1px; background: oklch(0.98 0.01 60 / 0.12);
+  width: 1px; background: rgb(255 255 255 / 0.12);
 }
 
 .login-brand-mark { position: relative; display: flex; align-items: center; gap: var(--space-3); }
@@ -53,22 +43,19 @@
   width: 42px; height: 42px; flex: 0 0 auto;
   display: inline-grid; place-items: center;
   border-radius: var(--radius-sm);
-  background: oklch(0.98 0 0 / 0.06);
-  border: 1px solid oklch(0.98 0 0 / 0.18);
-  /* El trazo de la marca en rojo, no en blanco: sobre el canvas de grafito el
-     rojo es lo único saturado del panel y ancla la identidad sin pintar nada
-     de fondo. El CTA del form vive en la otra columna, así que no compiten. */
-  color: oklch(0.72 0.20 30);
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.18);
+  color: var(--brand-primary);
   backdrop-filter: blur(6px);
 }
 .login-brand-mark .login-logo svg { width: 23px; height: 23px; }
 .login-brand-mark .login-brand-name { font-size: var(--text-lg); font-weight: 700; color: var(--text-on-brand); letter-spacing: var(--tracking-tight); }
 /* Era ALL CAPS con tracking (eyebrow prohibido, §6). Sentence case. */
-.login-brand-mark .login-brand-tag { font-size: var(--text-sm); color: oklch(0.98 0 0 / 0.58); letter-spacing: var(--tracking-normal); margin-top: 1px; }
+.login-brand-mark .login-brand-tag { font-size: var(--text-sm); color: rgb(255 255 255 / 0.58); letter-spacing: var(--tracking-normal); margin-top: 1px; }
 
 .login-brand-hero { position: relative; }
-.login-brand-hero h1 { color: var(--text-on-brand); font-family: var(--font-serif); font-size: var(--text-display); font-weight: 600; line-height: 1.06; letter-spacing: var(--tracking-tight); max-width: 15ch; text-wrap: balance; }
-.login-brand-hero p { color: oklch(0.98 0 0 / 0.62); font-size: var(--text-md); margin-top: var(--space-5); max-width: 38ch; line-height: var(--leading-body); }
+.login-brand-hero h1 { color: var(--text-on-brand); font-family: var(--font-sans); font-size: var(--text-display); font-weight: 600; line-height: 1.06; letter-spacing: var(--tracking-tight); max-width: 15ch; text-wrap: balance; }
+.login-brand-hero p { color: rgb(255 255 255 / 0.62); font-size: var(--text-md); margin-top: var(--space-5); max-width: 38ch; line-height: var(--leading-body); }
 
 /* Los cuatro pilares. Los puntos eran blancos con glow (decoración); ahora
    cada pilar toma su color de la categórica --cat-*, que es la escala que ya
@@ -77,9 +64,9 @@
 .login-brand-feats { position: relative; display: flex; flex-direction: column; gap: 0; }
 .login-brand-feats .feat {
   display: flex; align-items: baseline; gap: var(--space-3);
-  color: oklch(0.98 0 0 / 0.74); font-size: var(--text-sm);
+  color: rgb(255 255 255 / 0.74); font-size: var(--text-sm);
   line-height: 1.45; padding-block: var(--space-2);
-  border-top: 1px solid oklch(0.98 0 0 / 0.08);
+  border-top: 1px solid rgb(255 255 255 / 0.08);
 }
 .login-brand-feats .feat:first-child { border-top: none; }
 .login-brand-feats .feat .dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; transform: translateY(-2px); }
@@ -102,7 +89,7 @@
 .login-field label { display: block; font-size: var(--label-size); font-weight: var(--label-weight); letter-spacing: var(--label-tracking); color: var(--text-secondary); margin-bottom: var(--space-2); }
 .login-field input { width: 100%; background: var(--surface-1); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-3); font-size: var(--text-base); font-family: var(--font-mono); color: var(--text-strong); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .login-field input::placeholder { color: var(--text-placeholder); font-family: var(--font-sans); }
-.login-field input:hover { border-color: color-mix(in oklch, var(--brand-primary) 25%, var(--border-3)); }
+.login-field input:hover { border-color: color-mix(in srgb, var(--brand-primary) 25%, var(--border-3)); }
 .login-field input:focus {
   outline: none;
   border-color: var(--brand-primary);
@@ -113,18 +100,18 @@
 .login-row { display: flex; gap: var(--space-3); }
 .login-row .login-field { flex: 1; margin-bottom: 0; }
 
-/* CTA primario del login (rojo de marca) */
+/* CTA primario del login (indigo de marca) */
 .login-submit {
   width: 100%; margin-top: var(--space-2);
   background: var(--brand-primary); color: var(--text-on-brand);
-  border: 1px solid color-mix(in oklch, black 22%, var(--brand-primary));
+  border: 1px solid color-mix(in srgb, black 22%, var(--brand-primary));
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4); font-size: var(--text-base); font-weight: 650;
   cursor: pointer; display: flex; align-items: center; justify-content: center; gap: var(--space-2);
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast);
   box-shadow: none;
 }
-.login-submit:hover { background: var(--brand-primary-hover); border-color: color-mix(in oklch, black 12%, var(--brand-primary)); }
+.login-submit:hover { background: var(--brand-primary-hover); border-color: color-mix(in srgb, black 12%, var(--brand-primary)); }
 .login-submit:active { background: var(--brand-primary-active); }
 .login-submit:disabled { opacity: 0.6; cursor: wait; }
 

@@ -43,7 +43,7 @@ function renderPulse(status, unread) {
   const dotClass = status.running ? "" : "off";
   const parts = [
     `<span class="pulse-dot ${dotClass}"></span>`,
-    `<span class="pulse-text">Monitoreando<span class="pulse-sep">·</span>revisión ${ago}<span class="pulse-sep">·</span><strong>${unread}</strong> alerta${unread === 1 ? "" : "s"}</span>`,
+    `<span class="pulse-text">Monitoring<span class="pulse-sep">·</span>last check ${ago}<span class="pulse-sep">·</span><strong>${unread}</strong> alert${unread === 1 ? "" : "s"}</span>`,
   ];
   el.innerHTML = parts.join("");
 }

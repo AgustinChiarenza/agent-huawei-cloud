@@ -49,19 +49,19 @@ function filaCambios(cambios) {
 function filaCosto(costo) {
   if (!costo || costo.error) return "";
   const delta = Number(costo.monthly_delta ?? costo.delta ?? 0);
-  if (!delta) return `<div class="aprob-costo">Sin cambio de costo estimado.</div>`;
+  if (!delta) return `<div class="aprob-costo">No estimated cost change.</div>`;
   const signo = delta > 0 ? "+" : "";
   const clase = delta > 0 ? "aprob-costo-sube" : "aprob-costo-baja";
-  return `<div class="aprob-costo ${clase}">Costo mensual estimado: <b>${signo}${delta.toFixed(2)} USD</b></div>`;
+  return `<div class="aprob-costo ${clase}">Estimated monthly cost: <b>${signo}${delta.toFixed(2)} USD</b></div>`;
 }
 
 function filaGuardrails(gr) {
   if (!gr) return "";
-  if (gr.error) return `<div class="aprob-gr aprob-gr-warn">No se pudieron evaluar los guardrails: ${esc(gr.error)}</div>`;
+  if (gr.error) return `<div class="aprob-gr aprob-gr-warn">Could not evaluate guardrails: ${esc(gr.error)}</div>`;
   const violaciones = gr.violations || [];
-  if (gr.allowed && !violaciones.length) return `<div class="aprob-gr aprob-gr-ok">Guardrails: sin violaciones.</div>`;
+  if (gr.allowed && !violaciones.length) return `<div class="aprob-gr aprob-gr-ok">Guardrails: no violations.</div>`;
   return `<div class="aprob-gr aprob-gr-bad">
-      <div>Guardrails: ${violaciones.length} violación(es)</div>
+      <div>Guardrails: ${violaciones.length} violation(s)</div>
       <ul>${violaciones.slice(0, 5).map((v) => `<li>${esc(v.message || v.rule || String(v))}</li>`).join("")}</ul>
     </div>`;
 }
@@ -73,17 +73,17 @@ export function mostrarPanelAprobacion(contenedor, propuesta, detalle) {
   const panel = document.createElement("div");
   panel.className = "aprob-panel";
   panel.innerHTML = `
-    <div class="aprob-head">Requiere tu aprobación</div>
+    <div class="aprob-head">Requires your approval</div>
     <p class="aprob-sub">
-      <code>terraform ${esc(comando)}</code> muta infraestructura real y esta
-      conversación está en modo <b>plan</b>.
+      <code>terraform ${esc(comando)}</code> mutates real infrastructure and this
+      conversation is in <b>plan</b> mode.
     </p>
     ${filaCambios(params.cambios)}
     ${filaCosto(params.costo)}
     ${filaGuardrails(params.guardrails)}
     <div class="aprob-acciones">
-      <button class="tf-btn tf-btn-apply" data-aprob="si">Aprobar y aplicar</button>
-      <button class="tf-btn" data-aprob="no">Rechazar</button>
+      <button class="tf-btn tf-btn-apply" data-aprob="si">Approve and apply</button>
+      <button class="tf-btn" data-aprob="no">Reject</button>
     </div>
     <div class="aprob-estado" aria-live="polite"></div>
   `;
@@ -101,12 +101,12 @@ export function mostrarPanelAprobacion(contenedor, propuesta, detalle) {
         try {
           if (!aprueba) {
             await fetch(`/api/actions/${id}/reject`, { method: "POST", headers: authHeaders() });
-            estado.textContent = "Rechazado. No se tocó nada.";
+            estado.textContent = "Rejected. Nothing was changed.";
             return resolve({ aplicado: false });
           }
-          estado.textContent = "Aprobando…";
+          estado.textContent = "Approving…";
           await fetch(`/api/actions/${id}/approve`, { method: "POST", headers: authHeaders() });
-          estado.textContent = "Aplicando… (puede tardar varios minutos)";
+          estado.textContent = "Applying… (may take several minutes)";
           const res = await fetch(`/api/actions/${id}/apply`, { method: "POST", headers: authHeaders() });
           const data = await res.json().catch(() => null);
           if (!res.ok) {
@@ -115,12 +115,12 @@ export function mostrarPanelAprobacion(contenedor, propuesta, detalle) {
             const motivo = typeof data?.detail === "string"
               ? data.detail
               : data?.detail?.message || `HTTP ${res.status}`;
-            estado.textContent = `No se aplicó: ${motivo}`;
+            estado.textContent = `Not applied: ${motivo}`;
             return resolve({ aplicado: false, motivo });
           }
           const ok = data?.result?.ok;
           const motivo = data?.result?.error || (data?.result?.stderr || "").slice(-300);
-          estado.textContent = ok ? "Aplicado." : `No se aplicó: ${motivo || "el plan falló"}`;
+          estado.textContent = ok ? "Applied." : `Not applied: ${motivo || "plan failed"}`;
           resolve({ aplicado: !!ok, resultado: data?.result });
         } catch (err) {
           estado.textContent = `Error: ${esc(err.message)}`;
@@ -138,7 +138,7 @@ export async function ejecutarConAprobacion(contenedor, conversationId, command)
   if (r.tipo === "denegado") {
     const aviso = document.createElement("div");
     aviso.className = "aprob-denegado";
-    aviso.textContent = r.detalle.message || "La conversación no permite esta operación.";
+    aviso.textContent = r.detalle.message || "This conversation does not allow this operation.";
     contenedor.appendChild(aviso);
     return null;
   }

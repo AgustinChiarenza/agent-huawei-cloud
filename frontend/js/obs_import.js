@@ -37,7 +37,7 @@ export async function importResource(type, id, name, region) {
       });
       document.getElementById("import-to-chat").addEventListener("click", () => {
         const input = document.getElementById("user-input");
-        input.value = `Importé ${type} ${id} a Terraform. HCL generado:\n\n\`\`\`hcl\n${hcl}\n\`\`\``;
+        input.value = `Imported ${type} ${id} to Terraform. Generated HCL:\n\n\`\`\`hcl\n${hcl}\n\`\`\``;
         modal.classList.remove("open");
         input.focus();
       });

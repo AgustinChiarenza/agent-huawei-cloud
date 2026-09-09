@@ -68,7 +68,7 @@ AGENT_STEPS = Counter(
 )
 AGENT_TOKENS = Counter(
     "agent_tokens_total", "Tokens consumidos por el agente",
-    registry=REGISTRY,
+    ["model"], registry=REGISTRY,
 )
 AGENT_STEP_LATENCY = Histogram(
     "agent_step_duration_seconds", "Duración de cada herramienta del agente",

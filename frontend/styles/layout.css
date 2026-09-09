@@ -25,7 +25,7 @@
 .scrim {
   position: fixed; inset: 0;
   z-index: var(--z-scrim);
-  background: oklch(0.10 0.01 250 / 0.55);
+  background: rgb(15 23 42 / 0.55);
   backdrop-filter: blur(2px);
   opacity: 0; visibility: hidden;
   transition: opacity var(--duration-normal) var(--ease-out), visibility var(--duration-normal);
@@ -35,14 +35,9 @@
 /* === Sidebar === */
 .sidebar {
   grid-column: 1;
-  /* El sidebar era surface-2, MÁS claro que el área de contenido: el menú
-     pesaba visualmente más que el trabajo. Ahora se hunde por debajo del
-     contenido con un degradé mínimo hacia el borde, y lo que separa es la
-     hairline, no un salto de gris. */
-  background: linear-gradient(to right,
-                color-mix(in oklch, var(--surface-1) 82%, black) 0%,
-                var(--surface-1) 100%);
-  border-right: 1px solid var(--border-1);
+  /* Sidebar se hunde por debajo del contenido: surface-sunken con hairline. */
+  background: var(--surface-sunken);
+  border-right: 1px solid var(--border-2);
   display: flex; flex-direction: column; overflow: hidden; position: relative;
 }
 .sidebar-scroll { flex: 1 1 auto; overflow-y: auto; padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; gap: var(--space-5); }
@@ -91,6 +86,38 @@
 }
 .cmd-chip .cmd-chip-val { color: var(--text-secondary); }
 
+/* Runs dropdown (topbar) — compact recent-runs selector */
+.runs-dropdown { position: relative; }
+.runs-dropdown-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-1); border: 1px solid var(--border-2);
+  color: var(--text-secondary); cursor: pointer; white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast);
+}
+.runs-dropdown-btn:hover { background: var(--surface-hover); border-color: var(--border-3); }
+.runs-dropdown-btn.open { background: var(--surface); border-color: var(--border-3); color: var(--text-strong); }
+.runs-dropdown-btn svg { flex-shrink: 0; }
+.runs-dropdown-label { font-weight: 500; }
+.runs-dropdown-panel {
+  position: absolute; top: calc(100% + 6px); left: 0;
+  min-width: 420px; max-width: 540px; max-height: 480px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg); box-shadow: var(--elev-3);
+  z-index: var(--z-popover); padding: var(--space-2);
+}
+.runs-dropdown-panel .run-row {
+  background: transparent; border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+.runs-dropdown-panel .run-row:hover { background: var(--surface-hover); }
+.runs-dropdown-panel .run-steps { margin-top: var(--space-2); }
+.runs-dropdown-empty {
+  padding: var(--space-4); text-align: center;
+  color: var(--text-placeholder); font-size: var(--text-sm);
+}
+
 /* Cluster de acciones a la derecha: una hairline lo separa del contexto.
    Sin ella los ocho iconos de la topbar se leen como una sola fila indistinta. */
 .topbar #insights-bell { position: relative; margin-inline-start: var(--space-3); }
@@ -126,11 +153,9 @@
 }
 .input-row {
   display: flex; gap: var(--space-2); align-items: flex-end;
-  background: var(--surface-2); border: 1px solid var(--border-3);
-  /* 14px de radio hacía del composer una burbuja de chat de soporte. A 7px es
-     un campo de entrada de consola, que es lo que esto realmente es. */
+  background: var(--surface); border: 1px solid var(--border-2);
   border-radius: var(--radius-lg); padding: var(--space-2);
-  box-shadow: var(--elev-2);
+  box-shadow: var(--elev-1);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast);
 }
 .input-row:focus-within {

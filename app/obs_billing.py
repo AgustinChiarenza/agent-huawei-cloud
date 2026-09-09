@@ -756,6 +756,11 @@ def bss_cycle_breakdown(cycle: str | None = None) -> dict[str, Any]:
         if amt == 0.0 and not r["usage"]:
             # skip records sin consumo ni usage (ruido de free tier)
             continue
+        # ModelArts internamente factur EVS volumes bajo su service type;
+        # esos recursos ya aparecen bajo EVS — los filtramos de ModelArts.
+        rt = (r["resource_type"] or "").lower()
+        if svc == "hws.service.type.modelarts" and ("ebs" in rt or "evs" in rt or "volume" in rt or "disk" in rt):
+            continue
         s = by_svc.setdefault(svc, {
             "service_type": svc,
             "label": _SVC_LABEL.get(svc, r["cloud_service_type_name"] or svc),
@@ -768,12 +773,17 @@ def bss_cycle_breakdown(cycle: str | None = None) -> dict[str, Any]:
             s["resource_count"] += 1
             # usage_measure_id=6 → segundos (ECS/EVS/ModelArts volume)
             hours = round(r["usage"] / 3600.0, 1) if r["usage_measure_id"] == 6 and r["usage"] else None
+            # Fallback de unit_price: si BSS no lo trae pero hay usage y amount,
+            # calcularlo (amount / hours). Típico de ModelArts.
+            unit_price = r["unit_price"] or None
+            if not unit_price and hours and hours > 0:
+                unit_price = round(amt / hours, 6)
             s["resources"].append({
                 "id": rid,
                 "name": r["resource_name"] or rid,
                 "amount": 0.0,
                 "hours": hours,
-                "unit_price": r["unit_price"] or None,
+                "unit_price": unit_price,
                 "unit": r["unit"],
                 "region": translate_region(r["region_name"], r["region"]),
                 "resource_type": r["resource_type_name"] or r["resource_type"],
@@ -836,3 +846,200 @@ def prewarm_bss_cache(months: int = 12) -> None:
             logger.debug("prewarm %s falló: %s", cyc, e)
             continue
     logger.info("prewarm BSS cache: %d ciclos", len(cycles))
+
+
+# --- Daily cost breakdown via fee records (resource-level detail) ------------
+
+
+def _bss_records_for_range(start_date: str, end_date: str) -> list[dict] | None:
+    """Fee records para un rango de fechas (YYYY-MM-DD). Maneja rangos que
+    spanean múltiples meses: la API exige que bill_date_begin/end estén en el
+    mismo cycle, así que se llama una vez por mes. None si BSS no disponible."""
+    try:
+        from huaweicloudsdkbssintl.v2 import ListCustomerselfResourceRecordsRequest
+    except ImportError:
+        return None
+
+    try:
+        c = obs_client.bss_client()
+    except ObsError:
+        return None
+
+    sd = _dt.date.fromisoformat(start_date)
+    ed = _dt.date.fromisoformat(end_date)
+
+    # Ciclos (YYYY-MM) involucrados en el rango.
+    cycles: list[tuple[str, str, str]] = []  # (cycle, bill_begin, bill_end)
+    cur = _dt.date(sd.year, sd.month, 1)
+    while cur <= ed:
+        cyc = cur.strftime("%Y-%m")
+        b_begin = max(sd, cur).isoformat()
+        last_day = (cur.replace(month=cur.month % 12 + 1, day=1) - _dt.timedelta(days=1)
+                     if cur.month < 12 else
+                     _dt.date(cur.year + 1, 1, 1) - _dt.timedelta(days=1))
+        b_end = min(ed, last_day).isoformat()
+        cycles.append((cyc, b_begin, b_end))
+        cur = (cur.replace(month=cur.month % 12 + 1, day=1)
+               if cur.month < 12 else _dt.date(cur.year + 1, 1, 1))
+
+    out: list[dict] = []
+    for cyc, b_begin, b_end in cycles:
+        try:
+            def _pagina(off: int):
+                req = ListCustomerselfResourceRecordsRequest(
+                    cycle=cyc, bill_date_begin=b_begin, bill_date_end=b_end,
+                    method="oneself", limit=_BSS_PAGE, offset=off,
+                )
+                return c.list_customerself_resource_records(req)
+
+            resp0 = _pagina(0)
+            out.extend(_fee_record(r) for r in (getattr(resp0, "fee_records", None) or []))
+            total = int(getattr(resp0, "total_count", 0) or 0)
+            offsets = list(range(_BSS_PAGE, min(total, _BSS_MAX_RECORDS), _BSS_PAGE))
+            if offsets:
+                pedir = credentials.bind_creds(_pagina)
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=min(_BSS_PARALELO, len(offsets))) as ex:
+                    for resp in ex.map(pedir, offsets):
+                        out.extend(_fee_record(r) for r in (getattr(resp, "fee_records", None) or []))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("BSS records for range %s-%s falló: %s", b_begin, b_end, e)
+            continue
+
+    return out
+
+
+def bss_daily_breakdown(
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict[str, Any]:
+    """Costo diario desglosado por servicio y por recurso vía fee records (BSS).
+
+    Devuelve una serie por día (chart) + breakdown por servicio con listado de
+    recursos (igual que bss_cycle_breakdown pero para un rango de días).
+    Fechas en formato YYYY-MM-DD. Default: últimos 30 días hasta hoy.
+    """
+    today = _dt.date.today()
+    if not start_date:
+        start_date = (today - _dt.timedelta(days=29)).isoformat()
+    if not end_date:
+        end_date = today.isoformat()
+
+    records = _bss_records_for_range(start_date, end_date)
+    if records is None:
+        return {"available": False, "error": "BSS no disponible o SDK no instalado",
+                "start_date": start_date, "end_date": end_date,
+                "fetched_at": int(time.time() * 1000)}
+
+    # Agregar por día (chart), por servicio y por recurso (tabla).
+    by_day: dict[str, dict[str, Any]] = {}
+    by_svc: dict[str, dict[str, Any]] = {}
+    grand_total = 0.0
+
+    for r in records:
+        svc = r["cloud_service_type"] or "unknown"
+        amt = r["amount"]
+        if amt == 0.0 and not r["usage"]:
+            continue
+        # Mismo filtro de ModelArts/EVS que en bss_cycle_breakdown.
+        rt = (r["resource_type"] or "").lower()
+        if svc == "hws.service.type.modelarts" and ("ebs" in rt or "evs" in rt or "volume" in rt or "disk" in rt):
+            continue
+
+        svc_label = _SVC_LABEL.get(svc, r["cloud_service_type_name"] or svc)
+        grand_total += amt
+
+        # --- Por día para el chart ---
+        # fee_record no trae el día directo; lo inferimos del cycle + bill_date.
+        # Con statistic_type=3 (default) cada record es un detalle individual.
+        # El campo "bill_date" no existe en fee_records; usamos "cycle" como fallback.
+        # Para el chart agrupamos por servicio a nivel del rango completo.
+        # (El chart por día se arma abajo con ListCosts si está disponible.)
+
+        # --- Por servicio + recurso (igual que bss_cycle_breakdown) ---
+        s = by_svc.setdefault(svc, {
+            "service_type": svc,
+            "label": svc_label,
+            "amount": 0.0, "resource_count": 0, "_rids": set(), "resources": [],
+        })
+        s["amount"] += amt
+        rid = r["resource_id"]
+        if rid and rid not in s["_rids"]:
+            s["_rids"].add(rid)
+            s["resource_count"] += 1
+            hours = round(r["usage"] / 3600.0, 1) if r["usage_measure_id"] == 6 and r["usage"] else None
+            unit_price = r["unit_price"] or None
+            if not unit_price and hours and hours > 0:
+                unit_price = round(amt / hours, 6)
+            s["resources"].append({
+                "id": rid,
+                "name": r["resource_name"] or rid,
+                "amount": 0.0,
+                "hours": hours,
+                "unit_price": unit_price,
+                "unit": r["unit"],
+                "region": translate_region(r["region_name"], r["region"]),
+                "resource_type": r["resource_type_name"] or r["resource_type"],
+                "deleted": None,
+            })
+        if rid:
+            for res in s["resources"]:
+                if res["id"] == rid:
+                    res["amount"] = round(res["amount"] + amt, 2)
+                    break
+
+    # --- Chart por día vía ListCosts (fallback si fee_records no trae días) ---
+    days: list[dict[str, Any]] = []
+    try:
+        from huaweicloudsdkbssintl.v2 import (
+            ListCostsRequest, ListCostsReq, TimeCondition, GroupBy,
+        )
+        c2 = obs_client.bss_client()
+        tc = TimeCondition(time_measure_id=1, begin_time=start_date, end_time=end_date)
+        gb_svc = GroupBy(type="dimension", key="CLOUD_SERVICE_TYPE")
+        body = ListCostsReq(
+            time_condition=tc, groupby=[gb_svc],
+            cost_type="ORIGINAL_COST", amount_type="PAYMENT_AMOUNT", limit=1000,
+        )
+        resp = c2.list_costs(ListCostsRequest(body=body))
+        for entry in (getattr(resp, "cost_data", None) or []):
+            dims = getattr(entry, "dimensions", None) or []
+            svc_type = ""
+            for dim in dims:
+                if (getattr(dim, "key", "") or "").upper() == "CLOUD_SERVICE_TYPE":
+                    svc_type = str(getattr(dim, "value", "") or "")
+            sl = _SVC_LABEL.get(svc_type, svc_type or "unknown")
+            for cost_obj in (getattr(entry, "costs", None) or []):
+                day = getattr(cost_obj, "time_dimension_value", None) or ""
+                amount = float(getattr(cost_obj, "amount", 0) or 0)
+                if not day or amount == 0:
+                    continue
+                d = by_day.setdefault(day, {"date": day, "total": 0.0, "by_service": {}})
+                d["total"] = round(d["total"] + amount, 2)
+                d["by_service"][sl] = round(d["by_service"].get(sl, 0) + amount, 2)
+        days = sorted(by_day.values(), key=lambda x: x["date"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ListCosts daily chart falló: %s", e)
+
+    # --- Finalizar servicios ---
+    total = 0.0
+    services = []
+    for s in by_svc.values():
+        s["amount"] = round(s["amount"], 2)
+        total += s["amount"]
+        s["resources"].sort(key=lambda x: x["amount"], reverse=True)
+        del s["_rids"]
+        services.append(s)
+    services.sort(key=lambda x: x["amount"], reverse=True)
+
+    return {
+        "available": True,
+        "start_date": start_date,
+        "end_date": end_date,
+        "currency": "USD",
+        "total": round(total, 2),
+        "resource_count": sum(s["resource_count"] for s in services),
+        "days": days,
+        "by_service": services,
+        "fetched_at": int(time.time() * 1000),
+    }

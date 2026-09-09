@@ -1,39 +1,9 @@
 /* =========================================================================
-   Base / Reset — Huawei Cloud Copilot
-   Contrato: .claude/skills/design-system/SKILL.md
+   Base / Reset — Cloud Copilot
    ========================================================================= */
 @layer reset, tokens, base, components, utilities;
 
 /* --- Fuentes self-hosted (zero-build, /vendor/fonts/) -------------------- */
-/* Variable woff2, font-display: swap, size-adjust para no comer layout shift */
-@font-face {
-  font-family: "Huawei Sans";
-  src: url("../vendor/fonts/harmonyos-sans-regular.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Huawei Sans";
-  src: url("../vendor/fonts/harmonyos-sans-medium.ttf") format("truetype");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Huawei Sans";
-  src: url("../vendor/fonts/harmonyos-sans-bold.ttf") format("truetype");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Huawei Sans";
-  src: url("../vendor/fonts/harmonyos-sans-light.ttf") format("truetype");
-  font-weight: 300;
-  font-style: normal;
-  font-display: swap;
-}
 @font-face {
   font-family: "Inter";
   src: url("../vendor/fonts/inter.woff2") format("woff2-variations");
@@ -50,14 +20,6 @@
   font-display: swap;
   size-adjust: 100%;
 }
-@font-face {
-  font-family: "Source Serif 4";
-  src: url("../vendor/fonts/source-serif-4.woff2") format("woff2-variations");
-  font-weight: 200 900;
-  font-style: normal;
-  font-display: swap;
-  size-adjust: 100%;
-}
 
 @layer reset {
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -66,13 +28,10 @@
 @layer base {
   html {
     height: 100%;
-    /* iOS infla el texto al rotar si no se fija. Con layout fluido, molesta. */
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
   body {
-    /* dvh y no 100%: en móvil la barra de URL se come el viewport y el
-       composer terminaba debajo del borde. `dvh` sigue al viewport real. */
     height: 100dvh;
     overflow: hidden;
     font-family: var(--font-sans);
@@ -82,35 +41,24 @@
     line-height: var(--leading-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    /* Las ligaduras contextuales y el kerning son gratis y se notan. */
     font-kerning: normal;
     font-variant-numeric: tabular-nums;
   }
 
-  /* Atmósfera: retícula técnica + una sola brasa arriba a la derecha.
-     Antes eran dos radiales fríos que no se veían y no decían nada — el fondo
-     de la app era gris plano mientras el login tenía retícula e identidad
-     propia: dos productos distintos pegados con cinta.
-     Ahora la app entera comparte la trama del panel de marca. Alfa 0.022: no
-     se lee como cuadrícula, se lee como que la superficie tiene material.
-     Capa fija con pointer-events none → no cuesta repaint al scrollear. */
+  /* Atmósfera: retícula técnica sutil. En light es casi imperceptible;
+     en dark agrega material al fondo. */
   body::before {
     content: "";
     position: fixed; inset: 0;
     background-image:
       repeating-linear-gradient(to right,  var(--app-grid-line) 0 1px, transparent 1px var(--app-grid-size)),
       repeating-linear-gradient(to bottom, var(--app-grid-line) 0 1px, transparent 1px var(--app-grid-size));
-    /* Enmascarada hacia el centro-izquierda: sin máscara la trama cubre el
-       ancho de lectura y compite con el texto de los mensajes, que es
-       exactamente el error de convertir material en patrón. Fuerte arriba a la
-       derecha (donde está la brasa, así las dos capas son un solo gesto) y
-       apagada donde se lee. */
     -webkit-mask-image: radial-gradient(120% 105% at 100% 0%, #000 0%, transparent 72%);
             mask-image: radial-gradient(120% 105% at 100% 0%, #000 0%, transparent 72%);
     pointer-events: none;
     z-index: 0;
   }
-  /* La brasa va en su propia capa: la retícula se enmascara, el halo no. */
+  /* Ember (halo de marca) — sólo visible en dark */
   body::after {
     content: "";
     position: fixed; inset: 0;
@@ -120,14 +68,10 @@
   }
 
   /* --- Scrollbar --- */
-  /* Barra fina y sin track: en una consola densa el scrollbar grueso roba
-     ancho a los datos y es lo primero que delata una UI sin terminar. */
   ::-webkit-scrollbar        { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track  { background: transparent; }
   ::-webkit-scrollbar-thumb  {
-    background: color-mix(in oklch, var(--border-3) 70%, transparent);
-    /* Recto, no pastilla: el pulgar redondeado es el mismo tell que el radio
-       uniforme. Con canto vivo el scrollbar se lee como parte del chasis. */
+    background: color-mix(in srgb, var(--border-3) 60%, transparent);
     border-radius: var(--radius-xs);
     border: 3px solid transparent;
     background-clip: padding-box;
@@ -136,13 +80,11 @@
   ::-webkit-scrollbar-corner  { background: transparent; }
   .sidebar, .messages, .mcp-panel, .obs-view, .conversation-list {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklch, var(--border-3) 70%, transparent) transparent;
+    scrollbar-color: color-mix(in srgb, var(--border-3) 60%, transparent) transparent;
   }
 
-  /* --- Tipografía: serif SOLO h1/h2, sans el resto --- */
-  /* Source Serif a 700 en tamaño display se empasta y pierde el ductus que la
-     hace valer la pena. 600 con el tracking apretado tiene más presencia. */
-  h1, h2 { font-family: var(--font-serif); color: var(--text-strong); font-weight: 600; letter-spacing: var(--tracking-tight); text-wrap: balance; }
+  /* --- Tipografía: Inter en todo, peso para jerarquía --- */
+  h1, h2 { font-family: var(--font-sans); color: var(--text-strong); font-weight: 700; letter-spacing: var(--tracking-tight); text-wrap: balance; }
   h1 { font-size: var(--text-h1); line-height: var(--leading-tight); }
   h2 { font-size: var(--text-h2); line-height: var(--leading-snug); }
   h3 { font-family: var(--font-sans); font-size: var(--text-h3); font-weight: 600; color: var(--text-strong); letter-spacing: var(--tracking-tight); line-height: var(--leading-snug); margin-bottom: var(--space-2); }
@@ -151,34 +93,25 @@
   code { font-family: var(--font-mono); }
   .muted { color: var(--text-secondary); }
 
-  /* --- Foco visible global, con contraste sobre cualquier superficie --- */
+  /* --- Foco visible global --- */
   :focus-visible {
-    outline: 2px solid var(--border-3);
+    outline: 2px solid var(--brand-primary);
     outline-offset: 2px;
     border-radius: var(--radius-xs);
   }
-  /* Foco sobre brand/CTA usa el rojo (acento de marca permitido) */
   button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
     outline: 2px solid var(--brand-primary);
     outline-offset: 2px;
   }
-  /* El mouse no deja rastro; sólo el teclado. */
   :focus:not(:focus-visible) { outline: none; }
 
-  ::selection { background: var(--brand-primary-subtle); color: var(--text-strong); }
+  ::selection { background: color-mix(in srgb, var(--brand-primary) 20%, transparent); color: var(--text-strong); }
 
-  /* Sin esto los checkboxes salen con el azul del sistema operativo, que es
-     el detalle que más rápido delata que una UI no está terminada. cat-1 y
-     no el rojo: un check no es un CTA ni un estado crítico (contrato §1.1). */
-  input[type="checkbox"], input[type="radio"], progress { accent-color: var(--cat-1); }
+  input[type="checkbox"], input[type="radio"], progress { accent-color: var(--brand-primary); }
   input, textarea, select, button { font-family: inherit; }
 
-  /* Punteros gruesos: nada interactivo por debajo del mínimo táctil.
-     Sólo en `coarse` — en desktop achicaría el chrome sin motivo. */
+  /* Punteros gruesos: mínimo táctil */
   @media (pointer: coarse) {
-    /* Lista curada, no `button` a secas: estirar TODO botón a 44px deforma
-       los chips y los botoncitos inline (un "+ Nuevo" de 44px de alto se ve
-       roto, no accesible). Los controles chicos crecen por padding. */
     .nav-btn, .icon-btn, .side-link, .view-btn, select, summary,
     #send-btn, #attach-btn, #mic-btn, .login-submit {
       min-block-size: var(--tap-min);
@@ -187,7 +120,6 @@
     .new-btn { padding-block: 6px; padding-inline: var(--space-3); }
   }
 
-  /* El scroll de un panel no arrastra la página detrás. */
   .messages, .sidebar-scroll, .obs-view, .conversation-list, .mcp-panel {
     overscroll-behavior: contain;
   }

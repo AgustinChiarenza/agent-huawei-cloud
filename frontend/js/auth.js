@@ -111,7 +111,7 @@ async function handleAppLogin(e) {
       showHwConnectForm();
     }
   } catch (err) {
-    showAppLoginError(err.message || "No se pudo iniciar sesión.");
+    showAppLoginError(err.message || "Could not start session.");
   } finally {
     btn.disabled = false;
     btn.innerHTML = original;
@@ -124,7 +124,7 @@ async function handleRegister() {
   const errEl = document.getElementById("app-login-error");
   errEl.classList.remove("show");
   if (!email || !password || password.length < 8) {
-    showAppLoginError("Email válido y password ≥ 8 chars.");
+    showAppLoginError("Valid email and password ≥ 8 chars.");
     return;
   }
   try {
@@ -192,7 +192,7 @@ async function enterApp(creds) {
   import("./render.js").then(({ appendMessage }) => {
     const region = state.cloud?.region || creds.region || "?";
     const pid = state.cloud?.projectId ? ` · project ${state.cloud.projectId}` : "";
-    appendMessage("tool-info", `✅ Conectado a Huawei Cloud · región ${region}${pid}. Terraform y observabilidad listos.`);
+    appendMessage("tool-info", `✅ Connected to Huawei Cloud · region ${region}${pid}. Terraform and observability ready.`);
   });
 }
 
@@ -284,7 +284,7 @@ export function wireDisconnectButton() {
   if (!btn || btn.dataset.wired) return;
   btn.dataset.wired = "1";
   btn.addEventListener("click", async () => {
-    if (!window.confirm("Esto borra TODAS las cuentas Huawei guardadas. ¿Seguro?")) return;
+    if (!window.confirm("This deletes ALL saved Huawei accounts. Are you sure?")) return;
     btn.disabled = true;
     try {
       await disconnectHuawei();

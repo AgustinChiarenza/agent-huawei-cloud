@@ -31,7 +31,7 @@ export function hideModulesView() {
 async function loadModules() {
   const box = document.getElementById("modules-list");
   if (!box) return;
-  box.innerHTML = `<p class="muted">Cargando módulos…</p>`;
+  box.innerHTML = `<p class="muted">Loading modules…</p>`;
   try {
     const res = await api("/tf/modules");
     modulesData = res.modules || [];
@@ -45,7 +45,7 @@ async function loadModules() {
 function renderModules(mods) {
   const box = document.getElementById("modules-list");
   if (!mods.length) {
-    box.innerHTML = `<p class="muted">Sin módulos en el registry.</p>`;
+    box.innerHTML = `<p class="muted">No modules in registry.</p>`;
     return;
   }
   box.innerHTML = `<div class="modules-grid">${mods.map(moduleCardHtml).join("")}</div>`;
@@ -105,10 +105,10 @@ async function instantiateFromForm() {
       timeoutMs: Infinity,
     });
     if (res.ok) {
-      out.innerHTML = `<div class="module-ok">✅ Módulo <b>${esc(modName)}</b> instanciado.</div>
+      out.innerHTML = `<div class="module-ok">✅ Module <b>${esc(modName)}</b> instantiated.</div>
         <pre class="module-plan">${esc(res.plan?.stdout || "(plan sin output)")}</pre>`;
     } else {
-      out.innerHTML = `<div class="module-error">❌ Falló la instanciación.</div>
+      out.innerHTML = `<div class="module-error">❌ Instantiation failed.</div>
         <pre class="module-plan">${esc(res.plan?.stderr || res.validate?.stderr || res.init?.stderr || res.error || "desconocido")}</pre>`;
     }
   } catch (err) {

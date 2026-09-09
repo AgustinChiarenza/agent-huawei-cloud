@@ -61,7 +61,7 @@
 .tf-bar-info { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-strong); }
 .tf-bar-info strong { color: var(--text-strong); font-size: 14px; }
 .tf-bar-files { color: var(--text-secondary); }
-.tf-bar-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cat-1); background: color-mix(in oklch, var(--cat-1) 14%, transparent); border: 1px solid color-mix(in oklch, var(--cat-1) 40%, transparent); border-radius: var(--radius-xs); padding: 2px 8px; }
+.tf-bar-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cat-1); background: color-mix(in srgb, var(--cat-1) 14%, transparent); border: 1px solid color-mix(in srgb, var(--cat-1) 40%, transparent); border-radius: var(--radius-xs); padding: 2px 8px; }
 
 .tf-bar-icon { font-size: var(--text-lg); }
 .tf-bar-collapse { margin-left: auto; background: none !important; color: var(--text-secondary) !important; border: none !important; font-size: var(--text-base) !important; cursor: pointer !important; padding: 2px var(--space-2) !important; }
@@ -75,7 +75,7 @@
 .tf-rail-step:last-child::after { display: none; }
 .tf-rail-node { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--surface-1); border: 1px solid var(--border-3); font-size: 11px; font-weight: 700; color: var(--text-secondary); transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast), color var(--duration-fast); }
 .tf-rail-label { font-size: 11px; color: var(--text-secondary); font-weight: 600; }
-.tf-rail-step.rail-active .tf-rail-node { border-color: var(--cat-1); color: var(--cat-1); background: color-mix(in oklch, var(--cat-1) 14%, transparent); animation: railPulse 1.1s ease-in-out infinite; }
+.tf-rail-step.rail-active .tf-rail-node { border-color: var(--cat-1); color: var(--cat-1); background: color-mix(in srgb, var(--cat-1) 14%, transparent); animation: railPulse 1.1s ease-in-out infinite; }
 .tf-rail-step.rail-active .tf-rail-label { color: var(--cat-1); }
 .tf-rail-step.rail-done .tf-rail-node { background: var(--semantic-success); border-color: var(--semantic-success); color: var(--text-on-brand); }
 .tf-rail-step.rail-done .tf-rail-label { color: var(--semantic-success); }
@@ -94,9 +94,9 @@
 .tf-btn-secondary:hover { background: var(--surface-3); }
 
 .tf-btn-apply  { background: var(--semantic-success); color: var(--text-on-brand); border-color: var(--semantic-success); }
-.tf-btn-apply:hover { background: color-mix(in oklch, var(--semantic-success) 85%, black); }
+.tf-btn-apply:hover { background: color-mix(in srgb, var(--semantic-success) 85%, black); }
 .tf-btn-destroy { background: var(--semantic-error); color: var(--text-on-brand); border-color: var(--semantic-error); }
-.tf-btn-destroy:hover { background: color-mix(in oklch, var(--semantic-error) 85%, black); }
+.tf-btn-destroy:hover { background: color-mix(in srgb, var(--semantic-error) 85%, black); }
 
 /* === Terraform Pipeline Output === */
 .tf-output { max-height: 300px; overflow-y: auto; font-size: var(--text-sm); }
@@ -115,10 +115,9 @@
 .tf-stream-stage::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--cat-1); animation: railPulse 1s ease-in-out infinite; }
 
 /* ===== Panel de aprobación (arnés de permisos) ==============================
-   Elevación por superficie + borde, no por sombra. El rojo de marca aparece
-   sólo en lo que destruye y en los guardrails en rojo — que son estado crítico,
-   el único uso permitido además del CTA. Los conteos de crear/modificar usan
-   --data-* y --cat-*, no el brand. */
+   Elevación por superficie + borde, no por sombra. Semantic-error en lo que
+   destruye y en los guardrails en rojo — estado crítico. Los conteos de
+   crear/modificar usan --data-* y --cat-*, no el brand. */
 .aprob-panel {
   margin-top: var(--space-3);
   padding: var(--space-4);
@@ -137,7 +136,7 @@
 .aprob-cambios b { font-variant-numeric: tabular-nums; }
 .aprob-crea     { color: var(--data-positive); }
 .aprob-modifica { color: var(--data-warning); }
-.aprob-destruye { color: var(--brand-primary); }   /* destruir es crítico */
+.aprob-destruye { color: var(--semantic-error); }   /* destruir es crítico */
 .aprob-vacio    { color: var(--text-placeholder); }
 
 .aprob-costo { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-secondary); }
@@ -148,7 +147,7 @@
 .aprob-gr ul { margin: var(--space-1) 0 0; padding-left: 1.1rem; }
 .aprob-gr-ok   { color: var(--data-positive); }
 .aprob-gr-warn { color: var(--data-warning); }
-.aprob-gr-bad  { color: var(--brand-primary); }    /* violación = estado crítico */
+.aprob-gr-bad  { color: var(--semantic-error); }    /* violación = estado crítico */
 
 .aprob-acciones { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
 .aprob-estado { font-size: var(--text-sm); color: var(--text-secondary); min-height: 1.2em; }
