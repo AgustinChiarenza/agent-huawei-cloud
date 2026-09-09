@@ -433,7 +433,7 @@ _CATALOG_ONLY_COMPUTE = (
 
 
 def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
-                      period_type: int | None = None) -> None:
+                      period_type: int | None = None, period_num: int = 1) -> None:
     """Cotiza con `ecs_pricing`. Llena in-place. Nunca falla: marca lo que no puede."""
     for ln in lines:
         if ln.kind != "ecs":
@@ -458,9 +458,17 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
             monthly = price.get("ri_monthly") or (
                 round(hourly * HOURS_PER_MONTH, 2) if hourly else None)
         elif billing_mode == "prepaid":
+            # El importe de una linea prepaga es el total DEL PERIODO, igual que
+            # lo devuelve BSS. Antes el catalogo prorrateaba el anual a mes
+            # (yearly/12): el mismo campo significaba una cosa via BSS y otra
+            # via catalogo, y con el rotulo de periodo eso quedaba como "Per
+            # year total: 23.65" para una maquina que al año sale ~284.
             hourly = None
-            monthly = price.get("yearly") / 12 if period_type == PERIOD_YEAR and price.get("yearly") \
-                else price.get("monthly")
+            if period_type == PERIOD_YEAR:
+                base = price.get("yearly")
+            else:
+                base = price.get("monthly")
+            monthly = base * period_num if base else None
         else:
             # Pay-per-use se factura por hora: el mes es ONDEMAND x 730 y nada
             # mas. `monthly` en el catalogo es MONTHLY_1, que es el precio del
@@ -534,7 +542,8 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
                 "BSS rating cannot be queried. Compute uses list price; disk and "
                 "network are left unpriced."
             )
-        rate_from_catalog(lines, billing_mode=billing_mode, period_type=period_type)
+        rate_from_catalog(lines, billing_mode=billing_mode, period_type=period_type,
+                          period_num=period_num)
 
     result.totals = compute_totals(lines)
     if len(result.totals) > 1:

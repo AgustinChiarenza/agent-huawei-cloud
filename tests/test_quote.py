@@ -181,9 +181,29 @@ def test_el_prepago_es_mas_barato_que_pagar_el_mes_por_hora():
     assert od and pre and pre < od
 
 
-def test_prepaid_anual_usa_el_precio_anual_prorrateado():
-    r = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_YEAR), allow_bss=False)
-    assert r.lines[0].amount is not None
+def test_el_importe_prepago_es_el_del_periodo_no_un_mensual():
+    """El anual tiene que ser ~12x el mensual, no el mensual con otro rotulo.
+
+    El catalogo prorrateaba el anual a mes (yearly/12), asi que el mismo campo
+    significaba una cosa via BSS —que devuelve el total del periodo— y otra via
+    catalogo. Con el rotulo de periodo eso salia como "Per year total: 23.65"
+    para una maquina que al año cuesta un orden de magnitud mas.
+    """
+    mes = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_MONTH),
+                    allow_bss=False).lines[0].amount
+    anio = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_YEAR),
+                     allow_bss=False).lines[0].amount
+    assert mes and anio
+    assert anio > mes * 8          # descuento anual sí, pero sigue siendo un año
+
+
+def test_el_prepago_multiplica_por_la_cantidad_de_periodos():
+    uno = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_MONTH, period_num=1),
+                    allow_bss=False).lines[0].amount
+    tres = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_MONTH, period_num=3),
+                     allow_bss=False).lines[0].amount
+    assert uno and tres
+    assert tres == pytest.approx(uno * 3, rel=1e-6)
 
 
 def test_el_prepago_anual_no_se_rotula_como_mensual():
