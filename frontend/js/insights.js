@@ -90,7 +90,7 @@ async function loadDailyReport() {
     box.innerHTML = renderReport(r);
   } catch (err) {
     if (String(err).includes("404")) {
-      box.innerHTML = '<p class="muted">Todavía no hay reporte de hoy. </p><button class="view-btn" id="insights-gen-empty">✦ Generar ahora</button>';
+      box.innerHTML = '<p class="muted">Todavía no hay reporte de hoy.</p><button class="view-btn" id="insights-gen-empty">Generar ahora</button>';
       const b = document.getElementById("insights-gen-empty");
       if (b) b.addEventListener("click", () => generateReport());
     } else {
@@ -111,7 +111,7 @@ async function generateReport() {
   } catch (err) {
     if (box) box.innerHTML = `<p class="muted">Falló la generación: ${esc(String(err)).slice(0, 200)}</p>`;
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "✦ Generar reporte de hoy"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Generar reporte de hoy"; }
   }
 }
 
@@ -139,7 +139,7 @@ function renderDashboard(s, trend) {
   const cost = s.cost || {};
   const fleet = s.fleet || {};
   const partial = s.partial
-    ? `<div class="insights-partial">⚠ Snapshot parcial: alguna fuente (BSS/CES/inventario) no respondió. Los KPIs disponibles se muestran igual.</div>`
+    ? `<div class="insights-partial">Snapshot parcial: alguna fuente (BSS/CES/inventario) no respondió. Los KPIs disponibles se muestran igual.</div>`
     : "";
   return `${partial}
     <div class="insights-kpis">
@@ -570,7 +570,7 @@ function actionCardHtml(a) {
       </div>
       <div class="action-reason">${esc(a.reason)}${savings}</div>
       ${buttons ? `<div class="action-buttons">${buttons}</div>` : ""}
-      ${a.result && a.result.error ? `<div class="action-error">⚠ ${esc(a.result.error)}</div>` : ""}
+      ${a.result && a.result.error ? `<div class="action-error">${esc(a.result.error)}</div>` : ""}
     </div>`;
 }
 
@@ -595,7 +595,7 @@ async function applyAction(id) {
   try {
     const r = await api(`/actions/${id}/apply`, { method: "POST" });
     if (r.status === "applied") toast("✓ Acción aplicada");
-    else toast("⚠ La acción falló — ver detalle");
+    else toast("La acción falló — ver detalle");
     loadActions();
   } catch (e) { toast("Error al aplicar"); }
 }

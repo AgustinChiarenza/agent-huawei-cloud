@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Huawei Cloud Copilot</title>
-  <link rel="stylesheet" href="/static/style.css?v=67">
+  <link rel="stylesheet" href="/static/style.css?v=77">
   <script nonce="{{CSP_NONCE}}">
     // Theme anti-FOUC: aplicar antes del primer paint.
     (function () {
@@ -245,7 +245,7 @@
             <input type="checkbox" id="obs-mode-rms" checked> Toda la cuenta (RMS)
           </label>
           <label class="obs-cycle-toggle" for="obs-billing-cycle">
-            <span class="obs-cycle-label">📅 Facturación mes:</span>
+            <span class="obs-cycle-label">Facturación mes</span>
             <select id="obs-billing-cycle" class="obs-billing-cycle" title="Ciclo de facturación (mes)"></select>
           </label>
           <input id="obs-search" class="obs-filter" type="search" placeholder="Buscar por nombre…">
@@ -284,7 +284,7 @@
         </div>
 
         <div class="obs-panel obs-finops-panel">
-          <h2>💰 FinOps · historial mensual y facturación</h2>
+          <h2>FinOps — historial mensual y facturación</h2>
           <div id="obs-finops-history" class="obs-finops-history"></div>
           <div id="obs-finops-breakdown" class="obs-finops-breakdown"></div>
         </div>
@@ -305,8 +305,8 @@
           </div>
           <div class="insights-controls">
             <span id="insights-loop-status" class="insights-loop-badge"></span>
-            <button id="insights-budget-btn" class="view-btn" title="Configurar budget mensual">💲 Budget</button>
-            <button id="insights-gen-report" class="view-btn">✦ Generar reporte de hoy</button>
+            <button id="insights-budget-btn" class="view-btn" title="Configurar budget mensual">Budget</button>
+            <button id="insights-gen-report" class="view-btn">Generar reporte de hoy</button>
           </div>
         </header>
 
@@ -330,7 +330,7 @@
                 <option value="">Todos tipos</option>
               </select>
               <label class="insights-filter-unread"><input type="checkbox" id="insights-filter-unread"> Sólo no leídas</label>
-              <button id="insights-ack-all" class="view-btn" title="Marcar todas como leídas">✓ Marcar todas</button>
+              <button id="insights-ack-all" class="view-btn" title="Marcar todas como leídas">Marcar todas</button>
             </div>
             <div id="insights-alerts" class="insights-alerts">
               <p class="muted">Sin alertas todavía.</p>
@@ -339,7 +339,7 @@
         </div>
 
         <div class="actions-panel">
-          <h2>⚡ Acciones correctivas <span id="actions-count" class="insights-alert-count"></span></h2>
+          <h2>Acciones correctivas <span id="actions-count" class="insights-alert-count"></span></h2>
           <p class="muted">El agente propone acciones FinOps a partir de hallazgos (ECS ocioso, volumen sin uso, ELB sin backends). Aprobá y aplicá con gate de 2 pasos.</p>
           <div id="actions-list" class="actions-list">
             <p class="muted">Sin acciones pendientes.</p>
@@ -396,7 +396,7 @@
 
         <div class="policy-cols">
           <div class="policy-col">
-            <h2>🛡 Guardrails</h2>
+            <h2>Guardrails</h2>
             <div class="policy-actions">
               <button id="guardrails-eval" class="view-btn">Evaluar plan</button>
               <span id="guardrails-status" class="policy-status"></span>
@@ -406,7 +406,7 @@
           </div>
 
           <div class="policy-col">
-            <h2>🔄 Drift</h2>
+            <h2>Drift</h2>
             <div class="policy-actions">
               <button id="drift-detect" class="view-btn">Detectar drift</button>
               <button id="drift-plan" class="view-btn">Plan (señal rápida)</button>
@@ -473,7 +473,7 @@
   <div id="import-modal" class="import-modal">
     <div class="import-modal-card">
       <div class="import-modal-head">
-        <h2>⬇ Import a Terraform</h2>
+        <h2>Import a Terraform</h2>
         <button class="import-modal-x" id="import-modal-x">✕</button>
       </div>
       <div id="import-modal-body" class="import-modal-body"></div>

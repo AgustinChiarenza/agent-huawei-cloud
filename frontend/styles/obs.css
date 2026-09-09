@@ -50,6 +50,11 @@
   border-radius: var(--radius-md); min-width: 140px;
   transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast);
 }
+/* La búsqueda crece pero con techo: sin techo se comía todo el sobrante y
+   empujaba tags/regiones/Limpiar a una segunda fila igual. */
+#obs-search { flex: 1 1 180px; min-width: 150px; max-width: 280px; }
+.obs-filterbar > .obs-filter { flex: 0 1 auto; min-width: 128px; }
+#obs-clear-filters { margin-inline-start: auto; }
 .obs-filter:hover { border-color: var(--border-3); }
 .obs-filter:focus { outline: none; border-color: color-mix(in oklch, var(--cat-1) 55%, var(--border-3)); background: var(--surface-hover); }
 .obs-mode-toggle { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); cursor: pointer; color: var(--text-strong); font-weight: 600; }
@@ -61,19 +66,33 @@
   border: 1px solid var(--border-2); transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 .obs-tag-chip:hover { background: var(--surface-hover); color: var(--text-strong); border-color: var(--border-3); }
-.obs-tags-cell { max-width: 220px; }
+.obs-tags-cell { max-width: none; }  /* el ancho lo fija la columna, no la celda */
 .obs-region-col { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
 .obs-detail-cell { max-width: 280px; font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Cards de overview */
-.obs-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: var(--space-3); }
+/* Grilla de 12 columnas, NO auto-fill.
+   Con `auto-fit`/`auto-fill` el número de columnas lo decidía el ancho de la
+   ventana, y como acá conviven cards de 1 y de 2 columnas el resultado era
+   siempre una fila rota: "Estado" quedaba sola con media fila muerta al lado.
+   Con 12 columnas los anchos son múltiplos que cierran: 10 cards normales (2) +
+   la héroe (4) + 3 cards de chips (4) = 36 = tres filas exactas.
+   `dense` cubre el caso en que el backend no devuelva breakdown y falten cards. */
+.obs-cards {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-flow: row dense;
+  gap: var(--space-3);
+  align-items: stretch;
+}
+.obs-card { grid-column: span 2; }
 .obs-card {
   background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-xl);
   padding: var(--space-4); box-shadow: var(--elev-2);
   transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 .obs-card:hover { border-color: var(--border-3); }
-.obs-card-wide { grid-column: span 2; }
+.obs-card-wide { grid-column: span 4; }
 .obs-card { min-width: 0; }
 /* KPI value = dato común (count) → neutral, tabular. Costo (finops) → cat-1 abajo. */
 /* nowrap: "USD 412,80" partido en dos líneas estiraba toda la fila de KPIs
@@ -106,7 +125,19 @@
 @keyframes obs-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 
 /* Grid recursos + métricas */
-.obs-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--space-4); }
+/* La tabla de recursos y el panel de métricas NO son pares.
+   Estaban lado a lado a 1.4fr / 1fr: la tabla tiene ocho columnas y el panel
+   de métricas, hasta que no seleccionás una fila, tiene una frase. En un
+   portátil eso dejaba la tabla en ~640px, y ocho columnas en 640px no se
+   aprietan: se cortan. "ACTIVE" salía "ACTI…" y "ap-southeast-1" cortado.
+   Apretar columnas no era la solución; el reparto del espacio era el error.
+   Por defecto la tabla se lleva el ancho completo y las métricas van abajo.
+   Recién con 1360px de viewport —donde la tabla queda por encima de 760px—
+   vuelven a convivir en dos columnas. */
+.obs-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+@media (min-width: 1360px) {
+  .obs-grid { grid-template-columns: minmax(0, 2.4fr) minmax(260px, 1fr); }
+}
 .obs-panel { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-xl); padding: var(--space-4); box-shadow: var(--elev-2); min-width: 0; }
 .obs-panel h2 { margin: 0 0 var(--space-3); font-size: var(--text-h3); color: var(--text-strong); letter-spacing: var(--tracking-tight); font-weight: 600; font-family: var(--font-sans); }
 
@@ -117,6 +148,35 @@
   border-bottom: 1px solid var(--border-2); font-size: var(--text-sm); letter-spacing: var(--tracking-normal);
   position: sticky; top: 0; background: var(--surface-2); z-index: 2;
 }
+/* `table-layout: auto` repartía el ancho por contenido y "Región" (texto largo
+   y sin cortes) se quedaba con todo mientras "ecs-prod-web-01" se partía en
+   tres líneas. Con layout fijo manda la importancia de la columna.
+   En PORCENTAJES y no en rem: con anchos absolutos la suma se pasaba del ancho
+   del panel y la columna que quedaba en `auto` —justo la de nombre— colapsaba
+   a 40px. El nombre es el identificador del recurso: se lleva el tercio. */
+.obs-table { table-layout: fixed; }
+/* Son OCHO columnas, no siete: la última lleva el botón de importar. Repartir
+   100% entre las siete primeras dejaba la octava en 0 y su contenido empujaba
+   la tabla más allá del panel — por eso "Costo/mes" quedaba cortado. */
+/* La octava columna lleva los botones "Métricas"/"Importar": con 6% quedaban
+   cortados contra el borde del panel. El reparto sale de lo que cada columna
+   tiene que dejar leer entero, no de repartir parejo. */
+.obs-table th:nth-child(1), .obs-table td:nth-child(1) { width:  6%; }  /* Tipo     */
+.obs-table th:nth-child(2), .obs-table td:nth-child(2) { width: 26%; }  /* Nombre   */
+.obs-table th:nth-child(3), .obs-table td:nth-child(3) { width: 10%; }  /* Estado   */
+.obs-table th:nth-child(4), .obs-table td:nth-child(4) { width: 14%; }  /* Región   */
+.obs-table th:nth-child(5), .obs-table td:nth-child(5) { width: 13%; }  /* Tags     */
+.obs-table th:nth-child(6), .obs-table td:nth-child(6) { width: 10%; text-align: right; }  /* Costo */
+.obs-table th:nth-child(7), .obs-table td:nth-child(7) { width:  8%; }  /* Detalle  */
+.obs-table th:nth-child(8), .obs-table td:nth-child(8) { width: 14%; }  /* acciones */
+/* Guarda general: en `table-layout: fixed` el contenido que no entra NO ensancha
+   la celda, se derrama encima de la de al lado. Sin esto "ap-southeast-1" se
+   montaba sobre los chips de tags. */
+.obs-table td, .obs-table th { overflow: hidden; text-overflow: ellipsis; }
+.obs-table td:nth-child(5) { overflow: hidden; }
+/* El nombre es el identificador: una línea, y si no entra, elipsis. */
+.obs-table td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: var(--text-xs); }
+.obs-table th:nth-child(6) { text-align: right; }
 .obs-table td { padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border-1); color: var(--text-strong); vertical-align: middle; }
 .obs-table tr:last-child td { border-bottom: none; }
 .obs-table tr.selected td { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--border-3); }
@@ -160,14 +220,31 @@
 }
 
 /* Facturación ECS (FinOps) — costos → cat-1, no brand */
-.obs-card-finops .obs-card-val { color: var(--cat-1); }
+/* Los valores eran cuatro colores distintos —blanco, cat-1, cat-2, blanco— sin
+   ninguna regla que dijera por qué. Un dashboard con once números en cuatro
+   colores no tiene jerarquía: tiene ruido. Ahora TODOS los valores son
+   --text-strong y la jerarquía la da el tamaño (una sola card héroe) más el
+   label. El color vuelve a estar disponible para lo que sí es semántico:
+   estados, severidades y series de chart. */
 .obs-card-finops { border-color: var(--border-2); }
 .obs-mode-chip { display: inline-block; font-size: 9px; font-weight: 700; font-family: var(--font-mono); padding: 1px 5px; border-radius: var(--radius-xs); margin-left: 4px; vertical-align: middle; background: var(--surface-hover); color: var(--text-secondary); }
 .obs-mode-pay_per_use { background: var(--surface-hover); color: var(--text-secondary); }
 .obs-mode-yearly_monthly { background: var(--semantic-success-bg); color: var(--semantic-success); }
 .obs-mode-ri { background: var(--semantic-warning-bg); color: var(--semantic-warning); }
 .obs-cost-cell { white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-strong); font-variant-numeric: tabular-nums; text-align: right; }
-.obs-actions-cell { white-space: nowrap; display: flex; gap: 6px; }
+/* `display: flex` en un <td> lo saca del algoritmo de tabla: la celda deja de
+   respetar el ancho de su columna y colapsa al contenido mínimo (16px), con los
+   botones desbordando fuera del panel. Se ve como si los botones estuvieran
+   cortados contra el borde derecho — y eso es exactamente lo que pasaba.
+   La celda vuelve a ser celda; el aire entre botones lo da el margen. */
+.obs-actions-cell { display: table-cell; white-space: nowrap; text-align: right; }
+.obs-actions-cell .view-btn { display: inline-flex; vertical-align: middle; }
+.obs-actions-cell .view-btn + .view-btn { margin-inline-start: 6px; }
+/* Botones de fila: compactos. Un botón de tamaño normal dentro de una tabla
+   densa engorda la fila y obliga a robarle ancho a las columnas de datos. */
+.obs-actions-cell .view-btn {
+  font-size: var(--text-xs); padding: 3px var(--space-2); border-radius: var(--radius-xs);
+}
 .view-btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid var(--border-2); }
 .view-btn-ghost:hover { color: var(--text-strong); border-color: var(--border-3); }
 
@@ -198,16 +275,18 @@
 .obs-cycle-toggle {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 10px; background: var(--surface-3);
-  border: 1px solid var(--cat-1); border-radius: var(--radius-md);
-  box-shadow: var(--elev-1); cursor: pointer;
+  border: 1px solid var(--border-2); border-radius: var(--radius-md);
+  box-shadow: none; cursor: pointer;
 }
-.obs-cycle-label { font-size: var(--text-sm); font-weight: 700; color: var(--cat-1); white-space: nowrap; }
+/* Era 700 en cat-1: un filtro más de la barra, pintado como si fuera el título
+   de la vista. Mismo rol de label que todo lo demás. */
+.obs-cycle-label { font-size: var(--label-size); font-weight: var(--label-weight); letter-spacing: var(--label-tracking); color: var(--text-placeholder); white-space: nowrap; }
 .obs-cycle-toggle select {
   font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600;
   padding: 4px 8px; background: var(--surface-2); color: var(--text-strong);
   border: 1px solid var(--border-3); border-radius: var(--radius-sm); min-width: 140px; cursor: pointer;
 }
-.obs-cycle-toggle select:focus { outline: 2px solid var(--cat-1); outline-offset: 1px; }
+.obs-cycle-toggle select:focus { outline: none; border-color: var(--border-3); box-shadow: var(--focus-ring); }
 
 .obs-finops-panel {
   margin-top: var(--space-3); padding: var(--space-4);
@@ -271,8 +350,12 @@
 .obs-del-badge { display: inline-block; font-size: 9px; padding: 1px 6px; margin-left: 6px; border-radius: var(--radius-xs); background: var(--semantic-warning-bg); color: var(--semantic-warning); font-family: var(--font-mono); vertical-align: middle; }
 
 /* Cards destacadas (total todos los svc + ModelArts) */
-.obs-card-allsvc .obs-card-val { color: var(--text-strong); }
-.obs-card-maas .obs-card-val { color: var(--cat-2); }
+/* Card héroe: el total del ciclo es EL número de la vista. Ocupa dos columnas
+   y sube a escala display. Sin esto los once KPIs pesaban lo mismo y el ojo no
+   tenía dónde entrar. */
+.obs-card-allsvc { grid-column: span 4; background: var(--surface-3); }
+.obs-card-allsvc .obs-card-val { font-size: clamp(30px, 22px + 1.5vw, 44px); color: var(--text-strong); }
+.obs-card-allsvc .obs-card-lbl { color: var(--text-secondary); }
 
 /* Mejora bar chart: gridline sutil */
 .obs-bars { position: relative; background-image: linear-gradient(to top, transparent 0, transparent 49%, var(--border-1) 49%, var(--border-1) 50%, transparent 50%); background-size: 100% 50%; }
@@ -457,13 +540,17 @@
     radial-gradient(farthest-side at 0 50%, oklch(0.02 0 0 / 0.30), transparent) left / 13px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, oklch(0.02 0 0 / 0.30), transparent) right / 13px 100% no-repeat scroll;
 }
-/* Sin ancho mínimo las columnas se comprimen hasta que "sa-argentina-1" sale
-   partido en tres líneas. Preferimos scroll horizontal a texto ilegible. */
-.obs-table { min-width: 720px; }
+/* El mínimo era 720px, de cuando la tabla era `table-layout: auto` y sin él las
+   columnas se comprimían hasta partir "sa-argentina-1" en tres líneas. Con
+   layout fijo y elipsis en el nombre eso ya no pasa, y 720 en un panel de 620
+   escondía "Costo/mes" detrás de un scroll horizontal: la columna que más se
+   mira, fuera de pantalla. 560 sigue cubriendo el caso móvil real. */
+.obs-table { min-width: 560px; }
 .obs-table th { top: 0; box-shadow: 0 1px 0 var(--border-2); }
 
 /* Panel de métricas: se pega arriba mientras la tabla scrollea al lado. */
-@media (min-width: 1024px) {
+/* Sólo se pega cuando está al costado; abajo, pegarlo no significa nada. */
+@media (min-width: 1360px) {
   .obs-metrics-panel { position: sticky; top: calc(var(--space-6) + 52px); align-self: start; }
 }
 
@@ -488,6 +575,7 @@
     border-radius: var(--radius-lg);
   }
   .obs-mode-toggle, .obs-cycle-toggle, #obs-search { grid-column: 1 / -1; }
+
   .obs-filter { min-width: 0; width: 100%; }
   #obs-clear-filters { grid-column: 1 / -1; }
 
@@ -500,4 +588,26 @@
   .obs-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   .obs-card { padding: var(--space-3); }
   .obs-spark { height: 120px; }
+}
+
+
+/* =========================================================================
+   Responsive de la grilla de KPIs.
+   Los tramos son múltiplos de la grilla base: 6 cards por fila en desktop,
+   4 en laptop chico, 2 en móvil. La card héroe y las de chips siempre valen
+   el doble que una normal, así el ritmo se mantiene en los tres tramos.
+   ========================================================================= */
+@media (max-width: 1240px) {
+  .obs-cards { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .obs-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .obs-card-allsvc, .obs-card-wide { grid-column: span 4; }
+}
+@media (max-width: 560px) {
+  .obs-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Sin esto las cards normales seguían con `span 2` de la regla base y
+     quedaba UNA por fila ocupando toda la pantalla. */
+  .obs-card { grid-column: span 1; }
+  .obs-card-allsvc, .obs-card-wide { grid-column: span 2; }
 }

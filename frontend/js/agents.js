@@ -11,7 +11,7 @@ import { tfMark } from "./icons.js";
  * Se muestra como "Cloud Copilot" bajo la marca Huawei Cloud Copilot.
  */
 export function agentMeta(a) {
-  return { icon: tfMark(18), label: a.name, accent: "terrabot", tag: "IaC · FinOps · Ops · Insights" };
+  return { icon: tfMark(18), label: a.name, accent: "terrabot" };
 }
 
 export async function loadAgents() {
@@ -33,7 +33,6 @@ export async function loadAgents() {
         <span class="agent-icon">${meta.icon}</span>
         <span class="name">${esc(meta.label)}</span>
       </div>
-      <div class="agent-tag">${esc(meta.tag)}</div>
       <div class="desc">${esc(a.description || "")}</div>
     `;
     card.onclick = () => selectAgent(a.id);

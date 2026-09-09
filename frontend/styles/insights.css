@@ -82,8 +82,14 @@
 .insights-loop-badge.ok { color: var(--semantic-success); border-color: var(--semantic-success); }
 .insights-loop-badge.warn { color: var(--semantic-warning); border-color: var(--semantic-warning); }
 
-.insights-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--space-5); margin-bottom: var(--space-5); }
-@media (max-width: 1023px) { .insights-grid { grid-template-columns: 1fr; } }
+/* 1.4/1 dejaba el Daily report en ~300px de ancho útil: adentro entran seis
+   KPIs, una tabla de top spenders con cinco columnas, tres bloques de anomalías
+   y la narrativa. Todo eso en 300px es lo que hacía que la vista se viera
+   apretada y rota — los KPIs caían de a dos y las columnas de la tabla se
+   partían. La lista de alertas, en cambio, es una columna de tarjetas: con
+   340px le sobra. */
+.insights-grid { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(300px, 1fr); gap: var(--space-5); margin-bottom: var(--space-5); }
+@media (max-width: 1200px) { .insights-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .insights-panel { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: var(--space-5); min-height: 320px; box-shadow: var(--elev-2); }
 .insights-panel h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); font-family: var(--font-serif); display: flex; align-items: center; gap: var(--space-2); }
@@ -106,12 +112,35 @@
 .insights-report blockquote { margin: .6em 0; padding: var(--space-3) var(--space-5); border-left: 3px solid var(--border-3); font-family: var(--font-serif); font-size: var(--text-md); color: var(--text-secondary); font-style: italic; }
 
 /* --- Dashboard híbrido: KPIs reales + narrativa --- */
-.insights-partial { background: color-mix(in oklch, var(--semantic-warning) 12%, transparent); border: 1px solid var(--semantic-warning); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--semantic-warning); margin-bottom: var(--space-3); }
+.insights-partial {
+  position: relative;
+  background: color-mix(in oklch, var(--semantic-warning) 12%, transparent);
+  border: 1px solid var(--semantic-warning); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-7);
+  font-size: var(--text-xs); color: var(--semantic-warning); margin-bottom: var(--space-3);
+}
+.insights-partial::before {
+  content: "!";
+  position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--semantic-warning); color: var(--surface-1);
+  font-size: 10px; font-weight: 800; line-height: 1;
+}
 
-.insights-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.insights-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); grid-auto-flow: row dense; gap: var(--space-3); margin-bottom: var(--space-4); }
 .kpi-card { background: var(--surface-3); border: 1px solid var(--border-2); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); box-shadow: var(--elev-1); }
 .kpi-label { font-size: var(--label-size); color: var(--text-secondary); letter-spacing: var(--tracking-normal); }
-.kpi-value { font-size: var(--text-2xl); font-family: var(--font-serif); color: var(--text-strong); line-height: 1.15; margin: 2px 0; letter-spacing: -0.01em; }
+/* Estaba en --font-serif. El contrato §3 reserva la serif para h1/h2 y
+   pull-quotes, y manda los números a la mono ("mono = datos: números, logs,
+   celdas"). Un "$3.921,44" en serif se lee como un titular de nota, no como un
+   dato: no alinea con el resto de las cifras del producto y las comas y los
+   puntos de miles bailan porque la serif no es tabular. */
+.kpi-value {
+  font-size: clamp(21px, 17px + 0.9vw, 28px);
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  color: var(--text-strong); line-height: 1.15; margin: 2px 0;
+  letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .kpi-sub { font-size: var(--text-xs); color: var(--text-placeholder); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi-card.kpi-warn { border-color: var(--semantic-warning); }
 .kpi-card.kpi-warn .kpi-value { color: var(--semantic-warning); }
@@ -141,8 +170,19 @@
 .insights-spenders { margin-bottom: var(--space-4); }
 .insights-spenders h3, .insights-anomalies h3, .insights-narrative h3 { font-family: var(--font-sans); font-size: var(--text-md); color: var(--text-strong); margin: 0 0 var(--space-2); }
 .insights-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.insights-table { table-layout: fixed; }
+.insights-table th:nth-child(1), .insights-table td:nth-child(1) { width: 32%; }
+.insights-table th:nth-child(n+2), .insights-table td:nth-child(n+2) { width: 17%; }
+/* El nombre del recurso es el identificador: una línea con elipsis, no tres
+   líneas partidas mientras el resto de la fila sobra de espacio. */
+.insights-table td:nth-child(1) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: var(--text-xs); }
+.insights-table td, .insights-table th { overflow: hidden; text-overflow: ellipsis; }
 .insights-table th, .insights-table td { padding: 6px var(--space-3); border-bottom: 1px solid var(--border-2); text-align: left; }
-.insights-table th { color: var(--text-secondary); font-weight: 600; font-size: var(--text-sm); letter-spacing: var(--tracking-normal); }
+.insights-table th { color: var(--text-secondary); font-weight: 600; font-size: var(--text-xs); letter-spacing: var(--tracking-normal); white-space: normal; overflow-wrap: normal; vertical-align: bottom; }
+/* Después de la regla genérica `text-align: left` de arriba, si no, la pisa.
+   Las columnas de importe van a la derecha: los números se comparan por la
+   coma decimal, no por la primera cifra. */
+.insights-table th:nth-child(n+2), .insights-table td:nth-child(n+2) { text-align: right; }
 .insights-table td.num, .insights-table th.num { text-align: right; font-family: var(--font-mono); }
 .insights-table tbody tr:hover { background: var(--surface-hover); }
 .insights-table td.num { color: var(--text-strong); }
@@ -196,17 +236,30 @@
 .insight-card.warn { border-left-color: var(--semantic-warning); }
 .insight-card.info { border-left-color: var(--semantic-info); }
 .insight-card.acked { opacity: .5; }
-.insight-card-head { display: flex; align-items: center; gap: var(--space-2); }
-.insight-sev-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 auto; color: var(--text-secondary); }
+/* El título competía en una sola fila contra el ícono, el badge de severidad,
+   la hora y el chevron. En una columna de 300px le quedaban ~130px y se cortaba
+   en "ModelArts su…": el título de una alerta ES la alerta, si no se lee la
+   tarjeta no sirve para nada.
+   Ahora la cabecera envuelve: ícono + título ocupan la primera línea (hasta dos
+   renglones) y severidad/hora/chevron bajan a una línea de meta. */
+.insight-card-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; row-gap: 4px; }
+.insight-sev-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 auto; color: var(--text-secondary); align-self: flex-start; margin-top: 2px; }
 .insight-card.critical .insight-sev-icon { color: var(--semantic-error); }
 .insight-card.warn .insight-sev-icon { color: var(--semantic-warning); }
-.insight-title { font-weight: 600; color: var(--text-strong); font-size: var(--text-sm); flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insight-title {
+  font-weight: 600; color: var(--text-strong); font-size: var(--text-sm);
+  /* 100% menos el ancho del ícono y su gap: comparten la primera línea y todo
+     lo demás envuelve. */
+  flex: 1 1 calc(100% - 30px); min-width: 0;
+  white-space: normal; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .insight-sev { font-size: 10px; padding: 1px 6px; border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.09em; font-family: var(--font-sans); flex: 0 0 auto; }
 .insight-sev.critical { background: var(--semantic-error-bg); color: var(--semantic-error); }
 .insight-sev.warn { background: var(--semantic-warning-bg); color: var(--semantic-warning); }
 .insight-sev.info { background: color-mix(in oklch, var(--semantic-info) 14%, transparent); color: var(--semantic-info); }
 .insight-time { font-size: var(--text-xs); color: var(--text-placeholder); font-family: var(--font-mono); flex: 0 0 auto; }
-.insight-chev { flex: 0 0 auto; color: var(--text-placeholder); transition: transform .15s ease; }
+.insight-chev { flex: 0 0 auto; color: var(--text-placeholder); transition: transform .15s ease; margin-inline-start: auto; }
 .insight-card.expanded .insight-chev { transform: rotate(90deg); }
 .insight-body { color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; margin-top: 6px; display: none; }
 .insight-card.expanded .insight-body { display: block; }
@@ -267,7 +320,14 @@
 .action-status.approved { background: var(--semantic-warning); color: var(--text-on-brand); }
 .action-reason { color: var(--text-muted); font-size: 13px; margin-bottom: var(--space-3); }
 .action-buttons { display: flex; gap: var(--space-2); }
-.action-error { color: var(--semantic-error); font-size: 13px; margin-top: var(--space-2); }
+.action-error { position: relative; color: var(--semantic-error); font-size: 13px; margin-top: var(--space-2); padding-left: var(--space-5); }
+.action-error::before {
+  content: "!";
+  position: absolute; left: 0; top: 2px;
+  display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--semantic-error); color: var(--surface-1);
+  font-size: 10px; font-weight: 800; line-height: 1;
+}
 
 @media (max-width: 767px) {
   .insights-header { flex-direction: column; align-items: stretch; gap: var(--space-3); }
