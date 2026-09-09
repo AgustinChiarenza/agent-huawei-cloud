@@ -84,6 +84,32 @@
   color: var(--text-placeholder);
 }
 
+/* --- Cómo se elige la máquina ------------------------------------------
+   Un segmented control de dos, no un <select>: son dos modos de trabajo, no
+   dos valores, y el que está activo tiene que leerse sin abrir nada. El
+   activo se marca con superficie + borde, no con el rojo: el rojo de esta
+   vista ya está tomado por el CTA. */
+.quote-mode {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-2); border-radius: var(--radius-md);
+}
+.quote-mode-btn {
+  font-family: inherit; font-size: var(--text-xs); font-weight: 500;
+  color: var(--text-secondary); background: transparent;
+  border: 1px solid transparent; border-radius: var(--radius-xs);
+  padding: 5px var(--space-3); cursor: pointer; white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-out),
+              background var(--duration-fast) var(--ease-out);
+}
+.quote-mode-btn:hover { color: var(--text-strong); }
+.quote-mode-btn.is-on {
+  color: var(--text-strong);
+  background: var(--surface-3);
+  border-color: var(--border-2);
+}
+.quote-mode-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
 .quote-check {
   display: flex; align-items: center; gap: var(--space-2);
   font-size: var(--text-sm); color: var(--text-strong); cursor: pointer;
@@ -280,6 +306,51 @@
 }
 .quote-saved-btns { display: flex; gap: var(--space-2); }
 
+/* --- Qué flavor eligió el backend --------------------------------------
+   Va arriba de los totales porque explica el número que sigue. Lo descartado
+   se muestra con su salvedad al lado: una burstable puede salir cinco veces
+   menos y quien cotiza tiene que poder ver que existía, no descubrirlo
+   después contra la calculadora de Huawei. */
+.quote-pick {
+  background: var(--surface-1);
+  border: 1px solid var(--border-2); border-radius: var(--radius-md);
+  padding: var(--space-3); margin-bottom: var(--space-4);
+  display: flex; flex-direction: column; gap: var(--space-3);
+}
+.quote-pick-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }
+.quote-pick-label {
+  font-size: var(--text-xs); color: var(--text-placeholder);
+}
+.quote-pick-name {
+  font-size: var(--text-base); font-weight: 600; color: var(--text-strong);
+}
+.quote-pick-specs { font-size: var(--text-xs); color: var(--text-secondary); }
+.quote-pick-tag {
+  font-size: var(--text-xs); color: var(--data-warning);
+  border: 1px solid color-mix(in srgb, var(--data-warning) 40%, transparent);
+  border-radius: var(--radius-xs); padding: 1px var(--space-2);
+}
+.quote-pick-note {
+  margin: 0; font-size: var(--text-xs); line-height: var(--leading-snug);
+  color: var(--text-secondary);
+}
+.quote-pick-list-head {
+  font-size: var(--text-xs); color: var(--text-placeholder);
+  margin-bottom: var(--space-2);
+}
+.quote-pick-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.quote-pick-list li {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2);
+  font-size: var(--text-xs); color: var(--text-secondary);
+}
+/* El precio se va al canto derecho: es la columna que se compara de un vistazo. */
+.quote-pick-price {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums; color: var(--data-neutral);
+}
+/* La salvedad ocupa su propia línea: es una frase, no un dato de la fila. */
+.quote-pick-why { flex: 1 0 100%; color: var(--text-placeholder); line-height: var(--leading-snug); }
+
 /* --- Responsive ---------------------------------------------------------
    El quiebre está en 1320 y no en 1080 por medición, no por gusto: a 1280 de
    ancho de ventana la columna del resultado queda en ~600px y la tabla (7
@@ -291,6 +362,8 @@
 }
 @media (max-width: 560px) {
   .quote-row-2 { grid-template-columns: 1fr; }
+  .quote-mode { display: flex; }
+  .quote-mode-btn { flex: 1 1 0; }
   .quote-disk-row { grid-template-columns: minmax(0, 1fr) 72px auto; }
   .quote-saved-amount { align-items: flex-start; }
 }

@@ -18,7 +18,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import credential_store, credentials, quote_export, quote_service
+from .. import credential_store, credentials, flavor_resolver, quote_export, quote_service
 from ..auth import current_user
 from ..database import get_db
 from ..deps import run_sync
@@ -31,7 +31,14 @@ from ..quote_pricing import (
     QuoteResult,
     period_label,
 )
-from ..quote_service import EIP_TYPES, OS_SUFFIX, Disk, EcsQuoteRequest, QuoteError
+from ..quote_service import (
+    DEFAULT_SYSTEM_DISK_GB,
+    EIP_TYPES,
+    OS_SUFFIX,
+    Disk,
+    EcsQuoteRequest,
+    QuoteError,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -41,7 +48,10 @@ router = APIRouter()
 
 
 class DiskIn(BaseModel):
-    type: str = Field(..., description="Tipo de disco EVS: SSD, GPSSD, SAS…")
+    # El tipo acepta el codigo o un alias hablado ("general purpose"); vacio
+    # toma el default. `Disk` lo normaliza.
+    type: str = Field("", description="Tipo de disco EVS: GPSSD, SAS, SATA… "
+                                      "Vacío = propósito general.")
     size_gb: int = Field(..., gt=0)
 
 
@@ -52,8 +62,12 @@ class QuoteIn(BaseModel):
     válido y frecuente, no un campo que falta.
     """
     region: str
-    flavor: str
-    system_disk: DiskIn
+    # O el flavor, o los specs. Si vienen los dos gana el flavor: quien lo
+    # nombro sabe cual quiere.
+    flavor: str = ""
+    vcpus: int | None = Field(None, gt=0)
+    ram_gb: float | None = Field(None, gt=0)
+    system_disk: DiskIn | None = None
     qty: int = Field(1, gt=0)
     os_type: str = "linux"
     data_disks: list[DiskIn] = Field(default_factory=list)
@@ -66,11 +80,38 @@ class QuoteIn(BaseModel):
     name: str = "Cotización ECS"
 
 
-def _to_request(body: QuoteIn) -> EcsQuoteRequest:
+def _resolver_flavor(body: QuoteIn) -> tuple[str, dict | None]:
+    """Devuelve (flavor, cómo se eligió). Sin specs, el flavor tal cual vino."""
+    if body.flavor:
+        return body.flavor, None
+    if not body.vcpus or not body.ram_gb:
+        raise QuoteError("give a flavor, or vcpus and ram_gb to pick one")
+    r = flavor_resolver.resolve(region=body.region, vcpus=body.vcpus,
+                                ram_gb=body.ram_gb, os_type=body.os_type)
+    if r.elegido is None or r.elegido.flavor is None:
+        raise QuoteError("; ".join(r.notas) or "no flavor matches those specs")
+
+    def breve(c) -> dict:
+        return {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
+                "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly,
+                "currency": c.currency, "caveat": c.flavor.salvedad}
+
+    return r.elegido.flavor.name, {
+        "chosen": breve(r.elegido),
+        "alternatives": [breve(c) for c in r.alternativas],
+        "rejected": [breve(c) for c in r.descartados],
+        "exact": r.exacto,
+        "notes": r.notas,
+    }
+
+
+def _to_request(body: QuoteIn, flavor: str | None = None) -> EcsQuoteRequest:
+    sd = body.system_disk
     return EcsQuoteRequest(
         region=body.region,
-        flavor=body.flavor,
-        system_disk=Disk(body.system_disk.type, body.system_disk.size_gb),
+        flavor=flavor or body.flavor,
+        system_disk=Disk(sd.type if sd else "",
+                         sd.size_gb if sd else DEFAULT_SYSTEM_DISK_GB),
         qty=body.qty,
         os_type=body.os_type,
         data_disks=[Disk(d.type, d.size_gb) for d in body.data_disks],
@@ -156,12 +197,19 @@ async def create_quote(
     """Cotiza el paquete. Con `?save=true` además lo guarda y devuelve el id."""
     has_creds = _bind_creds_if_any(user, db)
     try:
-        req = _to_request(body)
+        # Resolver el flavor tambien puede fallar por pedido invalido (specs que
+        # no existen), y eso es un 400 igual que un tipo de disco desconocido.
+        flavor, eleccion = await run_sync(_resolver_flavor, body)
+        req = _to_request(body, flavor)
         result = await run_sync(quote_service.quote_ecs, req, None, has_creds)
-    except QuoteError as e:
+    except (QuoteError, flavor_resolver.FlavorError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     out = _result_dict(result)
+    if eleccion:
+        # Como se eligio el flavor: la UI lo muestra para que "el mas barato"
+        # se pueda ver contra que compitio.
+        out["flavor_choice"] = eleccion
     if save:
         out["id"] = _persist(db, user, body, result)
     return out
@@ -289,8 +337,10 @@ async def export_adhoc(body: QuoteIn, user: User = Depends(current_user),
     """Excel de una cotización sin guardar — para bajar el archivo y listo."""
     has_creds = _bind_creds_if_any(user, db)
     try:
-        result = await run_sync(quote_service.quote_ecs, _to_request(body), None, has_creds)
-    except QuoteError as e:
+        flavor, _ = await run_sync(_resolver_flavor, body)
+        result = await run_sync(quote_service.quote_ecs, _to_request(body, flavor),
+                                None, has_creds)
+    except (QuoteError, flavor_resolver.FlavorError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     data = await run_sync(quote_export.to_bytes, result, body.name, body.region, None)
     fname = f"{_safe_filename(body.name)}.xlsx"

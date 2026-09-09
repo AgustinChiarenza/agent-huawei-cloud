@@ -15,7 +15,7 @@ import { initObs, showObsView, hideObsView, showFinopsView, hideFinopsView } fro
 import { initModules, showModulesView, hideModulesView } from "./js/modules.js";
 import { initPolicy, showPolicyView, hidePolicyView } from "./js/policy.js";
 import { initProm, showPromView, hidePromView } from "./js/prom.js";
-import { initQuote, showQuoteView, hideQuoteView } from "./js/quote.js?v=2";
+import { initQuote, showQuoteView, hideQuoteView } from "./js/quote.js?v=3";
 import { initRunsDropdown } from "./js/runs.js";
 import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.js";
 import { initPulse } from "./js/pulse.js";

@@ -92,6 +92,53 @@ def test_con_eip_devuelve_las_dos_lineas(client, auth):
     assert len(bw) == 1 and bw[0]["size"] == 10
 
 
+def test_se_puede_pedir_por_vcpu_y_ram_en_vez_de_flavor(client, auth, monkeypatch):
+    """El que cotiza piensa en "2 vCPU y 4 GB", no en "s6.large.2"."""
+    from app import flavor_resolver as fr
+
+    def falso_resolve(region, vcpus, ram_gb, os_type="linux", **kw):
+        elegido = fr.Candidato(fr.FlavorSpec("s6.large.2", 2, 4.0, "normal"), 0.054, "USD")
+        burst = fr.Candidato(fr.FlavorSpec("t7.large.2", 2, 4.0, "entry"), 0.0096, "USD")
+        return fr.Resolucion(elegido=elegido, alternativas=[], descartados=[burst])
+
+    monkeypatch.setattr("app.routes.quote.flavor_resolver.resolve", falso_resolve)
+    r = client.post("/api/quote", json=_body(flavor="", vcpus=2, ram_gb=4), headers=auth)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["flavor_choice"]["chosen"]["flavor"] == "s6.large.2"
+    assert [d["flavor"] for d in data["flavor_choice"]["rejected"]] == ["t7.large.2"]
+    ecs = [ln for ln in data["lines"] if ln["kind"] == "ecs"]
+    assert ecs and ecs[0]["spec"].startswith("s6.large.2")
+
+
+def test_pedir_por_specs_sin_credenciales_es_400_y_lo_explica(client, auth):
+    """Los specs salen de la API de ECS: sin cuenta no hay de dónde sacarlos.
+
+    Es 400 y no 500 porque el pedido es válido; lo que falta es la cuenta, y el
+    mensaje tiene que decir la salida (dar el flavor a mano). Se limpian las
+    creds que pone el conftest: acá el caso ES no tener cuenta conectada.
+    """
+    from app import credentials
+    credentials.clear()
+    r = client.post("/api/quote", json=_body(flavor="", vcpus=2, ram_gb=4), headers=auth)
+    assert r.status_code == 400
+    assert "credentials" in r.json()["detail"]
+
+
+def test_sin_flavor_ni_specs_es_400(client, auth):
+    r = client.post("/api/quote", json=_body(flavor=""), headers=auth)
+    assert r.status_code == 400
+
+
+def test_el_disco_de_sistema_sin_tipo_cae_en_proposito_general(client, auth):
+    """Vacío ya no es "sin elegir": el backend resuelve a GPSSD y sigue."""
+    r = client.post("/api/quote", json=_body(system_disk={"type": "", "size_gb": 40}),
+                    headers=auth)
+    assert r.status_code == 200
+    evs = [ln for ln in r.json()["lines"] if ln["kind"] == "evs"]
+    assert evs and evs[0]["spec"] == "GPSSD"
+
+
 def test_tipo_de_disco_invalido_es_400_no_500(client, auth):
     r = client.post("/api/quote", json=_body(system_disk={"type": "NVME", "size_gb": 40}),
                     headers=auth)

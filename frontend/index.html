@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cloud Copilot</title>
-  <link rel="stylesheet" href="/static/style.css?v=82">
+  <link rel="stylesheet" href="/static/style.css?v=83">
   <script nonce="{{CSP_NONCE}}">
     // Theme anti-FOUC: aplicar antes del primer paint.
     (function () {
@@ -451,10 +451,29 @@
                 <span class="quote-label">Region</span>
                 <input id="q-region" class="quote-input" type="text" value="la-south-2" required>
               </label>
-              <label class="quote-field">
+              <div class="quote-mode" role="radiogroup" aria-label="How to pick the machine">
+                <button type="button" id="q-mode-specs" class="quote-mode-btn is-on"
+                        role="radio" aria-checked="true">By vCPU and RAM</button>
+                <button type="button" id="q-mode-flavor" class="quote-mode-btn"
+                        role="radio" aria-checked="false">By flavor code</button>
+              </div>
+              <div id="q-specs-fields" class="quote-row-2">
+                <label class="quote-field">
+                  <span class="quote-label">vCPU</span>
+                  <input id="q-vcpus" class="quote-input" type="number" min="1" value="2">
+                </label>
+                <label class="quote-field">
+                  <span class="quote-label">RAM (GB)</span>
+                  <input id="q-ram" class="quote-input" type="number" min="0.5" step="0.5" value="4">
+                </label>
+              </div>
+              <label class="quote-field" id="q-flavor-field" hidden>
                 <span class="quote-label">Flavor</span>
-                <input id="q-flavor" class="quote-input" type="text" placeholder="s6.large.2" required>
+                <input id="q-flavor" class="quote-input" type="text" placeholder="s6.large.2">
               </label>
+              <p class="quote-hint" id="q-specs-hint">Picks the cheapest general-computing
+                flavor that meets these. Burstable families are never chosen — their vCPU
+                is not dedicated — but you will be told when one is cheaper.</p>
               <div class="quote-row-2">
                 <label class="quote-field">
                   <span class="quote-label">Instances</span>
@@ -472,14 +491,14 @@
               <div class="quote-row-2">
                 <label class="quote-field">
                   <span class="quote-label">Type</span>
-                  <select id="q-sysdisk-type" class="quote-input" required></select>
+                  <select id="q-sysdisk-type" class="quote-input"></select>
                 </label>
                 <label class="quote-field">
                   <span class="quote-label">Size (GB)</span>
                   <input id="q-sysdisk-gb" class="quote-input" type="number" min="1" value="40" required>
                 </label>
               </div>
-              <p class="quote-hint">Each disk type has its own price per GB, so there is no default — pick the one you actually need.</p>
+              <p class="quote-hint">General purpose is the default. Each disk type has its own price per GB, so change it if you need a faster one.</p>
             </div>
 
             <div class="quote-group">
@@ -542,6 +561,7 @@
             </div>
 
             <div id="q-output" hidden>
+              <div class="quote-pick" id="q-pick" hidden></div>
               <div class="quote-totals" id="q-totals"></div>
               <div class="quote-table-wrap">
                 <table class="quote-table">

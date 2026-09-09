@@ -6,9 +6,14 @@
 //   1. La EIP es opcional. Va detrás de un checkbox APAGADO por defecto. Una
 //      ECS sin IP pública es un caso normal, así que la interfaz no puede
 //      empujar a agregarle una: eso infla la cotización de quien no la pidió.
-//   2. El disco de sistema no tiene tipo por defecto. El <select> arranca en un
-//      placeholder deshabilitado y el submit no pasa hasta elegir: cada tipo
-//      cuesta distinto por GB y asumir uno subcotiza o espanta.
+//   2. La máquina se pide por vCPU y RAM, no por código de flavor. Nadie que
+//      cotiza sabe de memoria que "s6.large.2" son 2 vCPU y 4 GB; el backend
+//      elige el más barato de cómputo general y acá se muestra cuál eligió,
+//      qué descartó y por qué. El código de flavor sigue disponible detrás del
+//      otro modo, para quien ya sabe cuál quiere.
+//   3. El disco de sistema arranca en propósito general —el default del
+//      backend— pero el <select> sigue mostrando los otros tipos: cada uno
+//      cuesta distinto por GB, y el que sabe puede cambiarlo.
 //
 // Las opciones de los selects vienen de /api/quote/meta, no hardcodeadas acá:
 // si el backend agrega un tipo de disco, esta vista lo muestra sin tocarla.
@@ -52,6 +57,8 @@ export function initQuote() {
   $("q-eip-on").addEventListener("change", (e) => {
     $("q-eip-fields").hidden = !e.target.checked;
   });
+  $("q-mode-specs").addEventListener("click", () => setMode(true));
+  $("q-mode-flavor").addEventListener("click", () => setMode(false));
   $("q-billing").addEventListener("change", syncPeriodFields);
   $("q-save").addEventListener("click", saveQuote);
   $("q-export").addEventListener("click", exportQuote);
@@ -84,20 +91,34 @@ async function loadMeta() {
   fillSelect($("q-eip-type"), meta.eip_types);
   fillSelect($("q-billing"), meta.billing_modes);
   fillSelect($("q-period-type"), meta.period_types);
-  // El tipo de disco arranca SIN elegir: es una decisión de precio, no un default.
-  fillSelect($("q-sysdisk-type"), meta.volume_types, "Choose a type…");
+  // Vacío ya no es "sin elegir" sino "propósito general": el backend resuelve
+  // "" a GPSSD, así que el placeholder es una opción válida y no bloquea.
+  fillSelect($("q-sysdisk-type"), meta.volume_types, "General purpose (default)", true);
   $("q-sysdisk-gb").value = meta.default_system_disk_gb ?? 40;
   syncPeriodFields();
 }
 
-function fillSelect(sel, options, placeholder) {
+function fillSelect(sel, options, placeholder, elegible) {
   if (!sel) return;
   const head = placeholder
-    ? `<option value="" disabled selected>${esc(placeholder)}</option>`
+    ? `<option value=""${elegible ? "" : " disabled"} selected>${esc(placeholder)}</option>`
     : "";
   sel.innerHTML = head + options
     .map((o) => `<option value="${esc(o.code)}">${esc(o.label)}</option>`)
     .join("");
+}
+
+/** Modo de elección de máquina. Los dos campos son excluyentes a propósito:
+ *  si estuvieran los dos visibles habría que explicar cuál gana. */
+function setMode(specs) {
+  $("q-mode-specs").classList.toggle("is-on", specs);
+  $("q-mode-flavor").classList.toggle("is-on", !specs);
+  $("q-mode-specs").setAttribute("aria-checked", String(specs));
+  $("q-mode-flavor").setAttribute("aria-checked", String(!specs));
+  $("q-specs-fields").hidden = !specs;
+  $("q-specs-hint").hidden = !specs;
+  $("q-flavor-field").hidden = specs;
+  showFormError("");
 }
 
 function syncPeriodFields() {
@@ -141,10 +162,15 @@ function readDataDisks() {
 
 // --- Cotizar -------------------------------------------------------------
 
+// Qué modo está activo. Por specs es el default: el que cotiza piensa en
+// "4 vCPU y 8 GB", no en "s6.xlarge.2".
+function porSpecs() {
+  return $("q-mode-specs").classList.contains("is-on");
+}
+
 function buildBody() {
   const body = {
     region: $("q-region").value.trim(),
-    flavor: $("q-flavor").value.trim(),
     qty: Number($("q-qty").value),
     os_type: $("q-os").value,
     system_disk: { type: $("q-sysdisk-type").value, size_gb: Number($("q-sysdisk-gb").value) },
@@ -152,6 +178,14 @@ function buildBody() {
     billing_mode: $("q-billing").value,
     name: $("q-name").value.trim() || "ECS quote",
   };
+  // O el flavor, o los specs — nunca los dos: el backend le da prioridad al
+  // flavor y mandar ambos haría que el selector de vCPU no hiciera nada.
+  if (porSpecs()) {
+    body.vcpus = Number($("q-vcpus").value);
+    body.ram_gb = Number($("q-ram").value);
+  } else {
+    body.flavor = $("q-flavor").value.trim();
+  }
   // Sin el checkbox no se manda el campo: la línea de EIP no existe, no vale 0.
   if ($("q-eip-on").checked) {
     body.eip_mbps = Number($("q-eip-mbps").value);
@@ -171,8 +205,13 @@ function showFormError(msg) {
 }
 
 async function runQuote() {
-  if (!$("q-sysdisk-type").value) {
-    showFormError("Pick a system disk type — it changes the price.");
+  if (porSpecs()) {
+    if (!Number($("q-vcpus").value) || !Number($("q-ram").value)) {
+      showFormError("Set vCPU and RAM, or switch to picking a flavor code.");
+      return;
+    }
+  } else if (!$("q-flavor").value.trim()) {
+    showFormError("Type a flavor code, or switch to picking by vCPU and RAM.");
     return;
   }
   const bad = [...$("q-data-disks").querySelectorAll("[data-disk-type]")].find((s) => !s.value);
@@ -204,6 +243,7 @@ function renderResult(res) {
   $("q-save-status").textContent = "";
 
   renderSourceBadge(res.source);
+  renderPick(res.flavor_choice);
   renderTotals(res);
   renderLines(res.lines);
   renderWarnings(res.warnings);
@@ -219,6 +259,44 @@ function renderSourceBadge(source) {
   el.title = isBss
     ? "Real price for this account, including contract discount."
     : "List price. Covers compute only — no disk or bandwidth prices.";
+}
+
+/** Qué flavor eligió el backend y qué descartó.
+ *
+ *  Lo descartado importa tanto como lo elegido: una burstable puede salir cinco
+ *  veces menos, y quien cotiza tiene derecho a saber que existía y por qué no
+ *  se la dimos. Sin esto el cotizador parece caro sin explicación.
+ */
+function renderPick(pick) {
+  const box = $("q-pick");
+  if (!box) return;
+  if (!pick || !pick.chosen) { box.innerHTML = ""; box.hidden = true; return; }
+  box.hidden = false;
+  const c = pick.chosen;
+  const fila = (x) => `<li>
+      <span class="mono">${esc(x.flavor)}</span>
+      <span class="quote-pick-specs">${x.vcpus} vCPU, ${x.ram_gb} GB</span>
+      <span class="quote-pick-price mono">${x.hourly == null ? "—" : unitPrice(x.hourly)}</span>
+      ${x.caveat ? `<span class="quote-pick-why">${esc(x.caveat)}</span>` : ""}
+    </li>`;
+  const alt = (pick.alternatives || []).slice(0, 3);
+  const desc = (pick.rejected || []).slice(0, 3);
+  box.innerHTML = `
+    <div class="quote-pick-head">
+      <span class="quote-pick-label">Flavor chosen</span>
+      <span class="quote-pick-name mono">${esc(c.flavor)}</span>
+      <span class="quote-pick-specs">${c.vcpus} vCPU, ${c.ram_gb} GB</span>
+      ${pick.exact ? "" : `<span class="quote-pick-tag">bigger than asked</span>`}
+    </div>
+    ${(pick.notes || []).map((n) => `<p class="quote-pick-note">${esc(n)}</p>`).join("")}
+    ${alt.length ? `<div class="quote-pick-list">
+      <div class="quote-pick-list-head">Also considered</div>
+      <ul>${alt.map(fila).join("")}</ul>
+    </div>` : ""}
+    ${desc.length ? `<div class="quote-pick-list">
+      <div class="quote-pick-list-head">Not used</div>
+      <ul>${desc.map(fila).join("")}</ul>
+    </div>` : ""}`;
 }
 
 function renderTotals(res) {

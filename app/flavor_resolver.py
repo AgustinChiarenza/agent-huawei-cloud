@@ -43,15 +43,17 @@ PERF_ESPECIALIZADA = {"highmem", "highio", "advanced_smb"}
 # vCPU no dedicada. Nunca se elige sola: el precio no es comparable.
 PERF_BURSTABLE = {"entry", "entry_smb"}
 
+# En inglés porque estas frases se muestran tal cual: en la UI, en la respuesta
+# del chat y en la planilla de Excel. El resto del módulo comenta en castellano.
 _MOTIVO = {
-    "entry": "burstable: la vCPU no es dedicada, rinde distinto",
-    "entry_smb": "burstable: la vCPU no es dedicada, rinde distinto",
-    "advanced_smb": "línea SMB, no cómputo general dedicado",
-    "highmem": "optimizada para memoria",
-    "highio": "optimizada para I/O",
-    "gpu": "con GPU",
-    "saphana": "certificada para SAP HANA",
-    "kunpeng_computing": "procesador Kunpeng (ARM)",
+    "entry": "burstable — the vCPU is not dedicated, so it performs differently",
+    "entry_smb": "burstable — the vCPU is not dedicated, so it performs differently",
+    "advanced_smb": "SMB line, not dedicated general computing",
+    "highmem": "memory optimised",
+    "highio": "I/O optimised",
+    "gpu": "GPU attached",
+    "saphana": "certified for SAP HANA",
+    "kunpeng_computing": "Kunpeng (ARM) processor",
 }
 
 _TTL_SEGUNDOS = 900.0
@@ -92,7 +94,7 @@ class FlavorSpec:
         """Por qué este flavor no es una elección directa. None si sí lo es."""
         if self.es_general:
             return None
-        return _MOTIVO.get(self.perf_type or "", "familia especializada")
+        return _MOTIVO.get(self.perf_type or "", "specialised family")
 
 
 @dataclass
@@ -117,10 +119,8 @@ class FlavorError(ValueError):
 
 
 def _ecs_client(region: str) -> Any:
-    from huaweicloudsdkcore.auth.credentials import BasicCredentials
-    from huaweicloudsdkecs.v2 import EcsClient
-    from huaweicloudsdkecs.v2.region.ecs_region import EcsRegion
-
+    # La cuenta se chequea ANTES de importar el SDK: "no hay credenciales" es un
+    # error del pedido y tiene que contestar 400 igual, esté o no el SDK.
     from . import credentials, obs_client
 
     creds = credentials.resolve_creds()
@@ -130,6 +130,10 @@ def _ecs_client(region: str) -> Any:
             "specs come from the ECS API. Give an explicit flavor instead, or "
             "connect an account."
         )
+    from huaweicloudsdkcore.auth.credentials import BasicCredentials
+    from huaweicloudsdkecs.v2 import EcsClient
+    from huaweicloudsdkecs.v2.region.ecs_region import EcsRegion
+
     cred = BasicCredentials(creds.access_key, creds.secret_key,
                             obs_client.project_id(region))
     return (EcsClient.new_builder().with_credentials(cred)
@@ -153,9 +157,10 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
     if hit and ahora - hit[0] < _TTL_SEGUNDOS:
         return hit[1]
 
+    c = client or _ecs_client(region)
+
     from huaweicloudsdkecs.v2 import ListFlavorsRequest
 
-    c = client or _ecs_client(region)
     resp = c.list_flavors(ListFlavorsRequest())
     out: list[FlavorSpec] = []
     for f in getattr(resp, "flavors", None) or []:
@@ -290,6 +295,6 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
                 and c.hourly < res.elegido.hourly:
             res.notas.append(
                 f"{c.flavor.name} is cheaper ({c.hourly} vs {res.elegido.hourly}/h) "
-                f"but was not chosen — {c.flavor.salvedad}."
+                f"but was not chosen: {c.flavor.salvedad}."
             )
     return res
