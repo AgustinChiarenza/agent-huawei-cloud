@@ -91,6 +91,13 @@ PRODUCTS: dict[str, ProductCodes] = {
                         size_measure_id=MEASURE_UNIT),
     "eip_bw": ProductCodes("hws.service.type.vpc", "hws.resource.type.bandwidth",
                            size_measure_id=MEASURE_MBPS),
+    # La licencia de Windows es un producto facturable separado del compute,
+    # igual que la EIP son dos (IP + ancho de banda). El ECS va con sufijo
+    # .linux (sólo compute) y la licencia va como línea propia. Así el Excel
+    # muestra el desglose: compute por un lado, licencia por otro. Cuando el
+    # OS es BYOL no se agrega: el cliente lleva su propia licencia.
+    "windows_license": ProductCodes("hws.service.type.ec2",
+                                    "hws.resource.type.windowslicense"),
 }
 
 

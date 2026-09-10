@@ -176,6 +176,17 @@ class EcsQuoteRequest:
     def resource_spec(self) -> str:
         return f"{self.flavor}{OS_SUFFIX[self.os_type]}"
 
+    @property
+    def compute_spec(self) -> str:
+        """Spec de BSS para el compute solo, sin licencia de OS.
+
+        El ECS se cobra siempre como compute (.linux): la licencia de Windows,
+        cuando aplica, va como línea separada (ver build_lines). Así el Excel
+        desglosa compute y licencia, igual que la EIP desglosa IP y ancho de
+        banda.
+        """
+        return f"{self.flavor}.linux"
+
 
 def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
     """Descompone el pedido en las líneas del paquete.
@@ -185,7 +196,7 @@ def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
     """
     az = req.availability_zone
     lines: list[QuoteLine] = [
-        QuoteLine(kind="ecs", spec=req.resource_spec, region=req.region,
+        QuoteLine(kind="ecs", spec=req.compute_spec, region=req.region,
                   qty=req.qty, label=f"ECS {req.flavor} ({req.os_type})",
                   availability_zone=az),
         QuoteLine(kind="evs", spec=req.system_disk.type_, region=req.region,
@@ -194,6 +205,14 @@ def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
                         f"{req.system_disk.size_gb} GB",
                   availability_zone=az),
     ]
+    # Windows: la licencia es un producto de BSS separado del compute. BYOL no
+    # la agrega: el cliente lleva la suya. Linux no tiene licencia.
+    if req.os_type == "windows":
+        lines.append(QuoteLine(
+            kind="windows_license", spec=req.flavor, region=req.region,
+            qty=req.qty, label=f"Windows license — {req.flavor}",
+            availability_zone=az,
+        ))
     for i, d in enumerate(req.data_disks, 1):
         lines.append(QuoteLine(
             kind="evs", spec=d.type_, region=req.region, qty=req.qty, size=d.size_gb,
