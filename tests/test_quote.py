@@ -219,8 +219,8 @@ def test_el_prepago_anual_no_se_rotula_como_mensual():
 
     r = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_YEAR), allow_bss=False)
     textos = [str(c.value) for row in _wb(r).iter_rows() for c in row if c.value]
-    assert not any("Monthly total" in t for t in textos)
-    assert any("Per year total" in t for t in textos)
+    assert not any("Monthly" in t and "Quoted" in t for t in textos)
+    assert any("Quoted in Huawei" in t and "Per year" in t for t in textos)
 
 
 def test_flavor_inexistente_no_rompe_deja_la_linea_sin_precio():
@@ -367,10 +367,19 @@ def test_si_bss_falla_cae_al_catalogo_y_avisa(monkeypatch):
 
 
 def _wb(r, name="Cotización test", region="la-south-2"):
+    """Devuelve la hoja Quote (detalle) — la que tiene las columnas de línea."""
     import io
 
     from openpyxl import load_workbook
-    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region))).active
+    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region)))["Quote"]
+
+
+def _wb_summary(r, name="Cotización test", region="la-south-2"):
+    """Devuelve la hoja Summary — cobertura, totales, fuente del precio."""
+    import io
+
+    from openpyxl import load_workbook
+    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region)))["Summary"]
 
 
 def test_export_genera_un_xlsx_legible():
@@ -385,7 +394,7 @@ def test_export_pone_el_total_por_moneda():
     r = quote_ecs(_req(), allow_bss=False)
     ws = _wb(r)
     textos = [str(c.value) for row in ws.iter_rows() for c in row if c.value]
-    assert any("Monthly total" in t for t in textos)
+    assert any("Quoted in Huawei" in t and "Monthly" in t for t in textos)
 
 
 def test_export_deja_vacia_la_celda_de_una_linea_sin_precio():
@@ -395,12 +404,12 @@ def test_export_deja_vacia_la_celda_de_una_linea_sin_precio():
     fila_disco = [row for row in ws.iter_rows()
                   if row[0].value and "EVS" in str(row[0].value)][0]
     assert fila_disco[7].value in (None, "")     # columna Subtotal
-    assert fila_disco[10].value                  # columna Nota, con el motivo
+    assert fila_disco[15].value                  # columna Note, con el motivo
 
 
 def test_export_declara_la_fuente_del_precio():
     r = quote_ecs(_req(), allow_bss=False)
-    textos = [str(c.value) for row in _wb(r).iter_rows() for c in row if c.value]
+    textos = [str(c.value) for row in _wb_summary(r).iter_rows() for c in row if c.value]
     assert any("Offline list catalog" in t for t in textos)
 
 

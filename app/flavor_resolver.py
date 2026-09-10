@@ -66,6 +66,7 @@ class FlavorSpec:
     vcpus: int
     ram_gb: float
     perf_type: str | None = None
+    arch: str = "x86_64"
 
     @property
     def family(self) -> str:
@@ -112,6 +113,9 @@ class Resolucion:
     descartados: list[Candidato] = field(default_factory=list)
     exacto: bool = True
     notas: list[str] = field(default_factory=list)
+    # Bug 3: cuando el origen es burstable, el burstable es el elegido y el
+    # dedicado va acá como alternativa explícita (upgrade con vCPU dedicada).
+    alternativa_dedicada: Candidato | None = None
 
 
 class FlavorError(ValueError):
@@ -146,6 +150,25 @@ def _perf_type(f: Any) -> str | None:
     return d.get("ecsperformancetype")
 
 
+def _arch(f: Any) -> str:
+    """Arquitectura del flavor: x86_64 o aarch64 (Kunpeng/ARM).
+
+    Viene de os_extra_specs. Si no está, se infiere del nombre: las familias
+    ac/ai/ah son ARM (Kunpeng), el resto x86.
+    """
+    extra = getattr(f, "os_extra_specs", None)
+    d = extra.to_dict() if hasattr(extra, "to_dict") else dict(extra or {})
+    cpuarch = d.get("cpuarch") or d.get("hw:cpuarchitecture") or ""
+    if cpuarch:
+        return "aarch64" if "arm" in cpuarch.lower() or "aarch" in cpuarch.lower() else "x86_64"
+    # Inferencia por nombre: ac/ai/ah/k son Kunpeng (ARM).
+    name = (getattr(f, "name", "") or "").lower()
+    family = name.split(".")[0] if name else ""
+    if family[:2] in ("ac", "ai", "ah") or family.startswith("k"):
+        return "aarch64"
+    return "x86_64"
+
+
 def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
     """Flavors de la región con sus vCPU/RAM reales. Cacheado por TTL.
 
@@ -167,7 +190,8 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
         try:
             out.append(FlavorSpec(name=f.name, vcpus=int(f.vcpus),
                                   ram_gb=int(f.ram) / 1024.0,
-                                  perf_type=_perf_type(f)))
+                                  perf_type=_perf_type(f),
+                                  arch=_arch(f)))
         except (TypeError, ValueError):
             continue
     _cache[region] = (ahora, out)
@@ -200,7 +224,8 @@ def _precios(nombres: list[str], region: str, os_type: str,
 
 def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             client: Any = None, ecs_client: Any = None,
-            max_alternativas: int = 3) -> Resolucion:
+            max_alternativas: int = 3,
+            source_burstable: bool = False) -> Resolucion:
     """El flavor más barato que cumpla vCPU y RAM, comparando entre todos los pasos.
 
     Se prueban cuatro criterios (exacto/cubre × general/especializada) y se
@@ -214,9 +239,12 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
     que corresponde (si fue exacto o si sobredimensiona, si es general o
     especializada).
 
-    Las burstable (`entry`, `entry_smb`) no entran en ningun paso: su vCPU no es
-    dedicada, asi que su precio no es comparable. Aparecen en `descartados` con
-    el motivo, para que quien cotiza sepa que existen y decida.
+    Bug 3: si `source_burstable=True`, el origen ES burstable (t2/t3/t4g/flex).
+    Reemplazarlo por vCPU dedicada es un upgrade encubierto, no equivalencia.
+    El burstable es el elegido y el dedicado va como `alternativa_dedicada`.
+
+    Las burstable (`entry`, `entry_smb`) que no son elegidas van a
+    `descartados` con el motivo, para que quien cotiza sepa que existen.
     """
     if vcpus <= 0 or ram_gb <= 0:
         raise FlavorError("vCPU and RAM must be greater than 0")
@@ -254,15 +282,15 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             if f.name not in vistos:
                 vistos[f.name] = (f, es_exacto)
 
-    if not vistos:
+    if not vistos and not [f for f in todos
+                           if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]:
         raise FlavorError(
-            f"no flavor in {region} with dedicated vCPU has at least {vcpus} vCPU "
+            f"no flavor in {region} with at least {vcpus} vCPU "
             f"and {ram_gb:g} GB"
         )
 
     elegidos = [v[0] for v in vistos.values()]
-    # Las burstable no entraron a ningun paso; van a descartados con su motivo,
-    # para que quien cotiza sepa que existen y decida.
+    # Las burstable que cumplen — siempre las buscamos, para tener la opción.
     descartables = [f for f in todos
                     if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]
 
@@ -277,6 +305,31 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
                                           -c.flavor.generacion, c.flavor.name))
 
     ganadores = [c for c in con_precio(elegidos) if c.hourly is not None]
+    burstable_cands = [c for c in con_precio(descartables) if c.hourly is not None]
+
+    # Bug 3: si el origen es burstable, el burstable es el elegido y el
+    # dedicado va como alternativa_dedicada (upgrade con vCPU dedicada).
+    if source_burstable and burstable_cands:
+        res.elegido = burstable_cands[0]
+        res.exacto = True
+        res.notas.append(
+            f"Source instance is burstable — quoted the burstable equivalent "
+            f"{res.elegido.flavor.name} ({res.elegido.hourly}/h). A dedicated "
+            f"vCPU option is offered as an upgrade alternative."
+        )
+        if ganadores:
+            res.alternativa_dedicada = ganadores[0]
+            if res.elegido.hourly is not None and ganadores[0].hourly is not None:
+                from .quote_pricing import HOURS_PER_MONTH
+                diff = round((ganadores[0].hourly - res.elegido.hourly) * HOURS_PER_MONTH, 2)
+                res.notas.append(
+                    f"Dedicated upgrade: {ganadores[0].flavor.name} at "
+                    f"{ganadores[0].hourly}/h (+{diff}/month)."
+                )
+        res.alternativas = burstable_cands[1:1 + max_alternativas]
+        res.descartados = ganadores[1:1 + max_alternativas]
+        return res
+
     if not ganadores:
         raise FlavorError(
             f"no candidate flavor for {vcpus} vCPU / {ram_gb:g} GB in {region} "
@@ -333,8 +386,7 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             f"{res.elegido.flavor.vcpus} vCPU / {res.elegido.flavor.ram_gb:g} GB"
         )
 
-    res.descartados = [c for c in con_precio(descartables) if c.hourly is not None
-                       ][:max_alternativas]
+    res.descartados = burstable_cands[:max_alternativas]
     for c in res.descartados:
         if c.hourly is not None and res.elegido.hourly is not None \
                 and c.hourly < res.elegido.hourly:

@@ -201,12 +201,14 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
         "kind": {
             "type": "string",
             "enum": ["ecs", "evs", "nat", "nat_data", "eip", "eip_bw",
-                     "vpn", "cce", "obs_storage", "passthrough"],
+                     "vpn", "cce", "obs_storage", "rds", "rds_storage",
+                     "cbr", "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
                 "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda, "
                 "vpn=vpn, cce=cluster kubernetes, obs_storage=object storage, "
-                "passthrough=sin equivalente directo (lleva el costo original)."
+                "rds=base de datos (PostgreSQL/MySQL/etc.), rds_storage=storage de RDS, "
+                "cbr=backup/snapshots, passthrough=sin equivalente directo."
             ),
         },
         "label": {"type": "string", "description": "Descripción del item, ej. 'r5b.8xlarge Windows'."},
@@ -218,16 +220,28 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
         "size": {"type": "number", "description": (
             "Tamaño: GB para disco/storage/bandwidth data. Omitir si no aplica."
         )},
-        "vcpus": {"type": "integer", "description": "vCPU — sólo para kind=ecs."},
-        "ram_gb": {"type": "number", "description": "RAM en GB — sólo para kind=ecs."},
+        "vcpus": {"type": "integer", "description": "vCPU — para kind=ecs o kind=rds."},
+        "ram_gb": {"type": "number", "description": "RAM en GB — para kind=ecs o kind=rds."},
         "os_type": {"type": "string", "enum": ["linux", "windows"], "default": "linux", "description": "SO — sólo para kind=ecs."},
         "source_cost": {"type": "number", "description": (
-            "Costo original en la nube de origen (USD). Para passthrough es lo que "
-            "se lleva al Excel; para ecs/evs/etc. es referencia."
+            "Costo original en la nube de origen (USD). OBLIGATORIO para todos los "
+            "items — se usa para la reconciliación y el cálculo de coverage."
         )},
         "note": {"type": "string", "description": (
             "Nota explicativa. Para passthrough: qué servicio de Huawei es el "
             "equivalente. Para ecs: contexto (dedicated, spot, sagemaker, etc.)."
+        )},
+        "source_ref": {"type": "string", "description": (
+            "Referencia al renglón del bill (ej. 'row 3'). Para la hoja de "
+            "reconciliación. Omitir si no aplica."
+        )},
+        "arch": {"type": "string", "description": (
+            "Arquitectura de la instancia origen (x86_64 o aarch64). Para "
+            "detectar mismatch con el flavor destino. Omitir si no aplica."
+        )},
+        "has_system_disk": {"type": "boolean", "default": True, "description": (
+            "Si la instancia tiene volúmenes EBS asociados en el bill, poner "
+            "false para no duplicar el disco de sistema. Default true."
         )},
     },
     "required": ["kind", "label"],
@@ -339,31 +353,39 @@ def definiciones() -> list[dict]:
             "description": (
                 "Cotizador genérico para Huawei Cloud. Recibe items estructurados "
                 "y cotiza TODO en una sola pasada: ECS, EVS, NAT, EIP, VPN, CCE, "
-                "OBS, data transfer. Devuelve un Excel descargable.\n\n"
+                "OBS, RDS, CBR, data transfer. Devuelve un Excel con 3 hojas: "
+                "Summary, Quote y Reconciliation.\n\n"
                 "USALA SIEMPRE que necesites generar una cotización con Excel. "
                 "No es solo para bills — es el cotizador universal:\n"
                 "- Bill de cualquier nube (AWS, Azure, GCP, Oracle): leé el bill, "
-                "identificá los items, mapealos a productos de Huawei y pasalos.\n"
-                "- Infra con servicios además de ECS (OBS, NAT, VPN, CCE, etc.): "
+                "identificá TODOS los items, mapealos a productos de Huawei y "
+                "pasalos. NUNCA dejes items fuera.\n"
+                "- Infra con servicios además de ECS (OBS, NAT, VPN, CCE, RDS, etc.): "
                 "armá los items y pasalos.\n"
                 "- Correcciones a una cotización anterior: armá los items "
                 "corregidos y volvé a llamar. Cada llamada genera un Excel NUEVO.\n"
                 "Si no sabés qué es algo, buscalo en internet — no hay drama.\n\n"
                 "Reglas, aplicalas sin preguntar:\n"
                 "1. Para instancias (kind=ecs): mandá vcpus y ram_gb. La tool elige "
-                "el flavor de cómputo general más barato que cumpla. No inventes un "
-                "código de flavor.\n"
+                "el flavor más barato que cumpla. Si el origen es burstable (t2/t3/"
+                "t4g/flex), la tool elige burstable por defecto y ofrece dedicado "
+                "como upgrade. No inventes un código de flavor.\n"
                 "2. Para discos (kind=evs): mandá spec (GPSSD, SSD, SATA) y size en "
                 "GB. Si no sabés el tipo, omití spec — se usa GPSSD.\n"
-                "3. Para data transfer/bandwidth (kind=eip_bw): mandá size en GB.\n"
-                "4. Para storage (kind=obs_storage): mandá size en GB.\n"
-                "5. Lo que no tenga equivalente directo → kind='passthrough' con "
-                "source_cost y una note explicando qué servicio de Huawei es el "
-                "equivalente. NUNCA dejes items como 'pendiente'.\n"
-                "6. Savings Plans, Reserved Instances, Marketplace y similares no "
+                "3. Para bases de datos (kind=rds): mandá vcpus, ram_gb y spec "
+                "(flavor de RDS). Para el storage, kind=rds_storage con size en GB.\n"
+                "4. Para data transfer/bandwidth (kind=eip_bw): mandá size en GB.\n"
+                "5. Para storage (kind=obs_storage): mandá size en GB.\n"
+                "6. Lo que no tenga equivalente directo → kind='passthrough' con "
+                "source_cost y una note. NUNCA dejes items como 'pendiente'.\n"
+                "7. source_cost es OBLIGATORIO para todos los items — se usa para "
+                "la reconciliación y el cálculo de coverage.\n"
+                "8. Si una instancia ECS tiene volúmenes EBS asociados en el bill, "
+                "poné has_system_disk=false para no duplicar el disco.\n"
+                "9. Saving Plans, Reserved Instances, Marketplace y similares no "
                 "son infra: no los pasés.\n"
-                "7. Si el bill tiene horas, convertí a cantidad: qty = "
-                "max(1, round(horas / 720)).\n"
+                "10. Si el bill tiene horas, convertí a cantidad: qty = "
+                "max(1, round(horas / 730)).\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."
@@ -489,6 +511,9 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
             vcpus=int(it["vcpus"]) if it.get("vcpus") is not None else None,
             ram_gb=float(it["ram_gb"]) if it.get("ram_gb") is not None else None,
             is_passthrough=(it.get("kind") == "passthrough"),
+            source_ref=str(it.get("source_ref") or ""),
+            arch=str(it.get("arch") or ""),
+            has_system_disk=bool(it.get("has_system_disk", True)),
         )
         for it in raw_items
     ]
@@ -530,11 +555,15 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
             "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
             "cantidad": ln.qty, "tamaño": ln.size,
             "subtotal_mensual": ln.amount, "moneda": ln.currency,
-            "fuente": ln.source, "nota": ln.note or ln.error or "",
+            "fuente": ln.source, "status": ln.status,
+            "costo_origen": ln.source_cost, "nota": ln.note or ln.error or "",
         } for ln in result.lines],
         "totales_por_moneda": result.totals,
+        "total_cotizado_usd": round(sum(v for v in result.quoted_totals.values() if isinstance(v, (int, float))), 2),
+        "total_passthrough_usd": round(sum(v for v in result.passthrough_totals.values() if isinstance(v, (int, float))), 2),
+        "total_no_cubierto_usd": round(sum(v for v in result.not_covered_totals.values() if isinstance(v, (int, float))), 2),
         "total_origen_usd": round(source_total, 2),
-        "total_cotizado_usd": round(priced_total, 2),
+        "coverage_pct": result.coverage_pct,
         "fuente": result.source,
         "avisos": result.warnings,
         "resumen_bill": summary,

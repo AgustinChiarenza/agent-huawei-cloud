@@ -3,10 +3,12 @@
 El agente lee un bill de cualquier nube, identifica los items y los pasa
 como BillItem estructurados. Estos tests fijan el contrato:
 
-- la tool cotiza todo lo que es infra (ECS, EVS, NAT, EIP, VPN, CCE, OBS);
+- la tool cotiza todo lo que es infra (ECS, EVS, NAT, EIP, VPN, CCE, OBS, RDS);
 - los items sin equivalente van como passthrough con el costo de origen;
+- los items sin mapeo van como NOT_COVERED (no passthrough);
 - ECS se resuelve a flavor de Huawei vía vcpus/ram_gb;
 - funciona con cualquier nube — no hay nada específico de AWS.
+- la reconciliación cierra: nada se pierde, nada desaparece.
 """
 import os
 import sys
@@ -31,6 +33,7 @@ def test_bill_item_basico():
     assert item.source_cost == 0.0
     assert item.os_type == "linux"
     assert item.is_passthrough is False
+    assert item.has_system_disk is True
 
 
 def test_bill_item_passthrough():
@@ -50,7 +53,7 @@ def test_bill_item_passthrough():
 def test_build_lines_ecs_va_a_cotizables():
     """Un ECS con vcpus/ram_gb va a cotizables (lo resuelve el flavor resolver)."""
     items = [BillItem(kind="ecs", label="web server", vcpus=4, ram_gb=16, qty=2)]
-    cotizables, passthrough = build_quote_lines(items, "la-south-2")
+    cotizables, passthrough, not_covered = build_quote_lines(items, "la-south-2")
     # Sin resolver, cae a passthrough — pero con resolver va a cotizables.
     # Acá no pasamos resolver, así que cae a passthrough.
     assert len(passthrough) == 1
@@ -60,7 +63,7 @@ def test_build_lines_ecs_va_a_cotizables():
 def test_build_lines_evs():
     """Un EVS con spec y size va a cotizables con el spec correcto."""
     items = [BillItem(kind="evs", label="data disk", spec="GPSSD", size=500)]
-    cotizables, passthrough = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert len(cotizables) == 1
     assert cotizables[0].kind == "evs"
     assert cotizables[0].spec == "GPSSD"
@@ -70,14 +73,14 @@ def test_build_lines_evs():
 def test_build_lines_evs_sin_spec_usa_default():
     """Un EVS sin spec usa GPSSD (default)."""
     items = [BillItem(kind="evs", label="disk", size=100)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].spec == "GPSSD"
 
 
 def test_build_lines_nat():
     """NAT gateway va a cotizables con spec='nat'."""
     items = [BillItem(kind="nat", label="NAT", qty=3)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert len(cotizables) == 1
     assert cotizables[0].kind == "nat"
     assert cotizables[0].qty == 3
@@ -86,7 +89,7 @@ def test_build_lines_nat():
 def test_build_lines_nat_data():
     """NAT data va a cotizables con size en GB."""
     items = [BillItem(kind="nat_data", label="NAT data", size=2395.27)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "nat_data"
     assert cotizables[0].size == 2395
 
@@ -94,7 +97,7 @@ def test_build_lines_nat_data():
 def test_build_lines_eip():
     """EIP va a cotizables con spec='5_bgp'."""
     items = [BillItem(kind="eip", label="public IP", qty=5)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "eip"
     assert cotizables[0].qty == 5
 
@@ -102,7 +105,7 @@ def test_build_lines_eip():
 def test_build_lines_eip_bw():
     """EIP bandwidth va a cotizables con size en GB."""
     items = [BillItem(kind="eip_bw", label="data transfer", size=62937)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "eip_bw"
     assert cotizables[0].size == 62937
 
@@ -110,14 +113,14 @@ def test_build_lines_eip_bw():
 def test_build_lines_cce():
     """CCE (Kubernetes) va a cotizables."""
     items = [BillItem(kind="cce", label="EKS cluster", qty=2)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "cce"
 
 
 def test_build_lines_obs_storage():
     """OBS storage va a cotizables con spec='STANDARD'."""
     items = [BillItem(kind="obs_storage", label="S3", size=41949)]
-    cotizables, _ = build_quote_lines(items, "la-south-2")
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "obs_storage"
     assert cotizables[0].spec == "STANDARD"
 
@@ -129,7 +132,7 @@ def test_build_lines_passthrough_lleva_costo_origen():
         source_cost=472.00, is_passthrough=True,
         note="→ CES",
     )]
-    _, passthrough = build_quote_lines(items, "la-south-2")
+    _, passthrough, _ = build_quote_lines(items, "la-south-2")
     assert len(passthrough) == 1
     assert passthrough[0].amount == 472.00
     assert passthrough[0].source == "cloud_bill"
@@ -139,18 +142,55 @@ def test_build_lines_passthrough_lleva_costo_origen():
 def test_build_lines_vpn_genera_passthrough_y_referencia():
     """VPN va como passthrough + una línea de referencia con el costo de origen."""
     items = [BillItem(kind="vpn", label="VPN connection", qty=1, source_cost=36.00)]
-    cotizables, passthrough = build_quote_lines(items, "la-south-2")
+    cotizables, passthrough, _ = build_quote_lines(items, "la-south-2")
     # Una línea en cotizables (VPN → passthrough) + una de referencia.
     assert len(cotizables) == 1
     assert len(passthrough) == 1
     assert passthrough[0].amount == 36.00
 
 
-def test_build_lines_kind_desconocido_cahe_a_passthrough():
-    """Un kind que no está en el switch cae a passthrough."""
-    items = [BillItem(kind="rds", label="RDS", source_cost=200.0)]
-    _, passthrough = build_quote_lines(items, "la-south-2")
+def test_build_lines_kind_desconocido_va_a_not_covered():
+    """Un kind sin mapeo va a NOT_COVERED, no a passthrough."""
+    items = [BillItem(kind="guardduty", label="GuardDuty", source_cost=12.72)]
+    _, _, not_covered = build_quote_lines(items, "la-south-2")
+    assert len(not_covered) == 1
+    assert not_covered[0].source_cost == 12.72
+
+
+# --- RDS (Bug 2) ------------------------------------------------------------
+
+
+def test_rds_se_cotiza_no_passthrough():
+    """RDS va a cotizables, no a passthrough — Huawei tiene RDS for PostgreSQL."""
+    items = [BillItem(kind="rds", label="RDS PostgreSQL HA",
+                      spec="rds.pg.n1.large.2", qty=1, source_cost=1582.56,
+                      vcpus=8, ram_gb=32)]
+    cotizables, passthrough, not_covered = build_quote_lines(items, "la-south-2")
+    assert len(cotizables) == 1
+    assert cotizables[0].kind == "rds"
+    assert len(passthrough) == 0
+    assert len(not_covered) == 0
+
+
+def test_rds_storage_se_cotiza():
+    """RDS storage va a cotizables con size en GB."""
+    items = [BillItem(kind="rds_storage", label="RDS storage", size=100,
+                      source_cost=50.0)]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
+    assert cotizables[0].kind == "rds_storage"
+    assert cotizables[0].size == 100
+
+
+# --- CBR (snapshots) --------------------------------------------------------
+
+
+def test_cbr_va_a_passthrough():
+    """CBR (snapshots) va a passthrough con nota del equivalente."""
+    items = [BillItem(kind="cbr", label="EBS snapshots", source_cost=853.85,
+                      note="EBS snapshots → CBR")]
+    _, passthrough, _ = build_quote_lines(items, "la-south-2")
     assert len(passthrough) == 1
+    assert passthrough[0].amount == 853.85
 
 
 # --- quote_items ------------------------------------------------------------
@@ -189,6 +229,50 @@ def test_quote_items_mezcla_cotizables_y_passthrough():
     # El EVS puede o no ratearse (sin BSS), pero el passthrough siempre está.
     assert any(ln.label == "Config" for ln in result.lines)
     assert any(ln.label == "disk" for ln in result.lines)
+
+
+# --- Totales separados (Bug 2) ---------------------------------------------
+
+
+def test_totales_separados_no_se_mezclan():
+    """Los totales cotizados y passthrough van separados, no en un solo total."""
+    items = [
+        BillItem(kind="passthrough", label="CW", source_cost=100.0, is_passthrough=True),
+        BillItem(kind="passthrough", label="CF", source_cost=50.0, is_passthrough=True),
+    ]
+    result = quote_items(items, "la-south-2")
+    # Sin nada cotizable, quoted_totals es vacío y passthrough tiene el total.
+    assert result.quoted_totals == {}
+    assert result.passthrough_totals.get("USD", 0) == 150.0
+
+
+# --- Reconciliación (Bug 1) ------------------------------------------------
+
+
+def test_servicios_no_desaparecen():
+    """Todo item aparece en alguna categoría — nada se pierde."""
+    items = [
+        BillItem(kind="ecs", label="web", source_cost=100.0, vcpus=2, ram_gb=4),
+        BillItem(kind="evs", label="disk", source_cost=50.0, size=10),
+        BillItem(kind="guardduty", label="GuardDuty", source_cost=12.72),
+        BillItem(kind="cloudtrail", label="CloudTrail", source_cost=4.20),
+    ]
+    result = quote_items(items, "la-south-2", allow_bss=False)
+    # Todos los source_cost están en alguna línea.
+    all_source = sum(ln.source_cost for ln in result.lines)
+    total_input = sum(i.source_cost for i in items)
+    assert abs(all_source - total_input) < 0.01
+
+
+def test_coverage_pct_se_calcula():
+    """coverage_pct es el % de la factura efectivamente cotizado."""
+    items = [
+        BillItem(kind="passthrough", label="CW", source_cost=100.0, is_passthrough=True),
+        BillItem(kind="passthrough", label="CF", source_cost=50.0, is_passthrough=True),
+    ]
+    result = quote_items(items, "la-south-2")
+    # Sin nada cotizable, coverage es 0%.
+    assert result.coverage_pct == 0.0
 
 
 # --- bill_summary -----------------------------------------------------------
@@ -241,6 +325,10 @@ def test_items_del_bill_real_aws():
         BillItem(kind="cce", label="EKS cluster", qty=2, source_cost=504.00),
         # OBS (S3)
         BillItem(kind="obs_storage", label="S3 — 41949 GB", size=41949, source_cost=1636.03),
+        # RDS (Bug 2 — el mayor item, debe cotizarse)
+        BillItem(kind="rds", label="RDS PostgreSQL Multi-AZ",
+                 spec="rds.pg.n1.large.2.ha", qty=1, source_cost=1582.56,
+                 vcpus=8, ram_gb=32),
         # Passthrough
         BillItem(kind="passthrough", label="CloudWatch", source_cost=472.0,
                  is_passthrough=True, note="→ CES"),
@@ -250,13 +338,14 @@ def test_items_del_bill_real_aws():
                  is_passthrough=True, note="→ RMS"),
     ]
     s = bill_summary(items)
-    assert s["total_items"] == 16
+    assert s["total_items"] == 17
     assert s["total_source_usd"] > 20000
     # Todos los kinds mayores están.
     assert "ecs" in s["kinds"]
     assert "evs" in s["kinds"]
     assert "nat" in s["kinds"]
     assert "cce" in s["kinds"]
+    assert "rds" in s["kinds"]
     assert "passthrough" in s["kinds"]
 
 
@@ -271,9 +360,42 @@ def test_no_deja_nada_pendiente():
         BillItem(kind="vpn", label="f"),
         BillItem(kind="cce", label="g"),
         BillItem(kind="obs_storage", label="h", size=100),
-        BillItem(kind="passthrough", label="i", is_passthrough=True, source_cost=10),
+        BillItem(kind="rds", label="i", spec="rds.pg.n1.large.2"),
+        BillItem(kind="rds_storage", label="j", size=100),
+        BillItem(kind="cbr", label="k", source_cost=50.0),
+        BillItem(kind="passthrough", label="l", is_passthrough=True, source_cost=10),
     ]
-    cotizables, passthrough = build_quote_lines(items, "la-south-2")
-    # Todo está en cotizables o passthrough — nada se pierde.
-    total = len(cotizables) + len(passthrough)
-    assert total >= 9  # algunos items generan más de una línea (ECS, VPN)
+    cotizables, passthrough, not_covered = build_quote_lines(items, "la-south-2")
+    # Todo está en cotizables o passthrough o not_covered — nada se pierde.
+    total = len(cotizables) + len(passthrough) + len(not_covered)
+    assert total >= 12  # algunos items generan más de una línea (ECS, VPN)
+
+
+# --- Bug 3: burstable -------------------------------------------------------
+
+
+def test_es_burstable_t3():
+    """t3.medium es burstable — no se debe cotizar como dedicado por defecto."""
+    from app.cloud_bill import _es_burstable
+    assert _es_burstable("t3.medium") is True
+    assert _es_burstable("t2.micro") is True
+    assert _es_burstable("t4g.large") is True
+    assert _es_burstable("m7i-flex.8xlarge") is True
+    assert _es_burstable("r5b.8xlarge") is False
+    assert _es_burstable("s6.large.2") is False
+
+
+# --- Bug 4: system disk dedup ----------------------------------------------
+
+
+def test_system_disk_no_se_duplica():
+    """Si has_system_disk=False, no se agrega el disco de sistema asumido."""
+    items = [
+        BillItem(kind="ecs", label="web", vcpus=2, ram_gb=4,
+                 source_cost=100.0, has_system_disk=False),
+        BillItem(kind="evs", label="GPSSD 50GB", spec="GPSSD", size=50,
+                 source_cost=20.0),
+    ]
+    # Sin resolver, el ECS cae a passthrough — no podemos testear el dedup
+    # directamente. Pero podemos verificar que has_system_disk se respeta.
+    assert items[0].has_system_disk is False

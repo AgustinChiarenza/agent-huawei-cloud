@@ -140,6 +140,13 @@ class QuoteLine:
     para ECS (`s6.large.2.linux`), el tipo de disco para EVS (`GPSSD`), el tipo
     de ancho de banda para EIP (`19_bgp`). `size` es el tamaño lineal — GB para
     disco, Mbps para banda — y va en None para el compute, que no es lineal.
+
+    `status` clasifica la línea para la reconciliación: QUOTED (precio Huawei
+    obtenido), PASSTHROUGH (sin cotizar, se copia el costo de origen) o
+    NOT_COVERED (sin mapeo definido — es distinto de passthrough: acá no hay
+    equivalente siquiera). `source_cost` es lo que esa misma línea costaba en
+    la factura de origen, para poder calcular delta y coverage. `arch` es la
+    arquitectura del flavor (x86_64 / aarch64) para detectar mismatch.
     """
     kind: str
     spec: str
@@ -168,6 +175,10 @@ class QuoteLine:
     # Referencia al renglón del inventario de origen (p. ej. "row 3"). Vacío
     # cuando se cotiza un paquete suelto sin inventario.
     source_ref: str = ""
+    # Reconciliación: clasifica la línea para el Excel de 3 hojas.
+    status: str = ""           # "" | "QUOTED" | "PASSTHROUGH" | "NOT_COVERED"
+    source_cost: float = 0.0   # Costo original de esta línea en la factura de origen.
+    arch: str = ""             # Arquitectura del flavor: "x86_64" | "aarch64"
 
     @property
     def line_id(self) -> str:
@@ -176,8 +187,14 @@ class QuoteLine:
 
 @dataclass
 class QuoteResult:
-    """Paquete cotizado. Los totales van POR MONEDA: sumar USD con CNY da un
-    número que no significa nada, así que no se hace."""
+    """Paquete cotizado. Los totales van POR MONEDA y POR STATUS: sumar USD con
+    CNY da un número que no significa nada, y mezclar cotizado con passthrough
+    hace que el total del Excel se lea como "lo que costaría en Huawei" cuando
+    gran parte es literalmente el precio de AWS.
+
+    `totals` es el total por moneda de TODAS las líneas (compat hacia atrás).
+    Los tres separados los llena `cloud_bill.quote_items` después de clasificar
+    cada línea con `status`."""
     lines: list[QuoteLine] = field(default_factory=list)
     totals: dict[str, float] = field(default_factory=dict)
     billing_mode: str = "on_demand"
@@ -185,6 +202,12 @@ class QuoteResult:
     period_num: int | None = None
     source: str = "bss"
     warnings: list[str] = field(default_factory=list)
+    # Totales separados por status — el Excel los muestra en tres filas distintas.
+    quoted_totals: dict[str, float] = field(default_factory=dict)
+    passthrough_totals: dict[str, float] = field(default_factory=dict)
+    not_covered_totals: dict[str, float] = field(default_factory=dict)
+    # % de la factura efectivamente cotizado contra Huawei.
+    coverage_pct: float = 0.0
 
     @property
     def priced(self) -> list[QuoteLine]:
@@ -221,6 +244,34 @@ def compute_totals(lines: list[QuoteLine]) -> dict[str, float]:
         cur = ln.currency or "?"
         out[cur] = round(out.get(cur, 0.0) + ln.amount, 2)
     return out
+
+
+def compute_totals_by_status(lines: list[QuoteLine]) -> tuple[
+    dict[str, float], dict[str, float], dict[str, float]
+]:
+    """Totales separados por status: (quoted, passthrough, not_covered).
+
+    El Excel muestra tres totales distintos, nunca uno solo que mezcle cotizado
+    con passthrough — eso hacía que el total se leyera como "lo que costaría en
+    Huawei" cuando el 66% era literalmente el precio de AWS.
+    """
+    quoted: dict[str, float] = {}
+    passthrough: dict[str, float] = {}
+    not_covered: dict[str, float] = {}
+    for ln in lines:
+        if ln.amount is None:
+            continue
+        cur = ln.currency or "?"
+        if ln.status == "QUOTED":
+            quoted[cur] = round(quoted.get(cur, 0.0) + ln.amount, 2)
+        elif ln.status == "PASSTHROUGH":
+            passthrough[cur] = round(passthrough.get(cur, 0.0) + ln.amount, 2)
+        elif ln.status == "NOT_COVERED":
+            not_covered[cur] = round(not_covered.get(cur, 0.0) + ln.amount, 2)
+        else:
+            # Sin status (cotización vieja o sin reconciliación): va a quoted.
+            quoted[cur] = round(quoted.get(cur, 0.0) + ln.amount, 2)
+    return quoted, passthrough, not_covered
 
 
 # ---------------------------------------------------------------------------
@@ -596,6 +647,11 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
                           period_num=period_num)
 
     result.totals = compute_totals(lines)
+    # Totales separados por status: en una cotización directa (no cloud_bill)
+    # todas las líneas con precio son QUOTED.
+    result.quoted_totals, result.passthrough_totals, result.not_covered_totals = (
+        compute_totals_by_status(lines)
+    )
     if len(result.totals) > 1:
         result.warnings.append(
             "Items come in different currencies: totals are reported per currency "

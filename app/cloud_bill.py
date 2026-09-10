@@ -18,6 +18,7 @@ from .quote_pricing import (
     QuoteLine,
     QuoteResult,
     compute_totals,
+    compute_totals_by_status,
     price_package,
 )
 from .quote_service import (
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, rds, rds_storage, cbr, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -47,22 +48,31 @@ class BillItem:
     ram_gb: float | None = None
     # Marca si el item ya tiene precio de origen y no hay que ratearlo en BSS.
     is_passthrough: bool = False
+    # Reconciliación: referencia al renglón del bill y arquitectura de origen.
+    source_ref: str = ""
+    arch: str = ""
+    # Bug 4: si la instancia tiene volúmenes EBS asociados en el bill, no hay
+    # que agregar un system disk asumido — se estaría pagando el disco dos veces.
+    has_system_disk: bool = True
 
 
 # --- Conversión a QuoteLines ------------------------------------------------
 
 def build_quote_lines(items: list[BillItem], region: str,
-                      resolve_flavor=None) -> tuple[list[QuoteLine], list[QuoteLine]]:
+                      resolve_flavor=None) -> tuple[list[QuoteLine], list[QuoteLine], list[QuoteLine]]:
     """Convierte BillItems a QuoteLines.
 
-    Devuelve (cotizables, passthrough). Las cotizables van a BSS; las
-    passthrough ya tienen el monto de origen puesto y no se ratean.
+    Devuelve (cotizables, passthrough, not_covered). Las cotizables van a BSS;
+    las passthrough ya tienen el monto de origen puesto y no se ratean; las
+    not_covered no tienen mapeo definido y llevan el costo de origen con status
+    NOT_COVERED para que la reconciliación las cuente.
 
     `resolve_flavor` es opcional: la función del flavor_resolver. Si no se
     pasa o falla, el ECS cae a passthrough con el costo de origen.
     """
     cotizables: list[QuoteLine] = []
     passthrough: list[QuoteLine] = []
+    not_covered: list[QuoteLine] = []
 
     for item in items:
         if item.is_passthrough:
@@ -76,26 +86,31 @@ def build_quote_lines(items: list[BillItem], region: str,
                 kind="evs", spec=item.spec or DEFAULT_DISK_TYPE, region=region,
                 qty=item.qty, size=int(item.size or 0),
                 label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "nat":
             cotizables.append(QuoteLine(
                 kind="nat", spec="nat", region=region,
                 qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "nat_data":
             cotizables.append(QuoteLine(
                 kind="nat_data", spec="nat", region=region,
                 size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "eip":
             cotizables.append(QuoteLine(
                 kind="eip", spec="5_bgp", region=region,
                 qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "eip_bw":
             cotizables.append(QuoteLine(
                 kind="eip_bw", spec="19_bgp", region=region,
                 size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "vpn":
             cotizables.append(QuoteLine(
@@ -107,21 +122,42 @@ def build_quote_lines(items: list[BillItem], region: str,
                 kind="passthrough", spec="vpn_ref", region=region,
                 qty=item.qty, label=f"{item.label} — source cost reference",
                 amount=item.source_cost, currency="USD", source="cloud_bill",
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "cce":
             cotizables.append(QuoteLine(
                 kind="cce", spec="cce", region=region,
                 qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "obs_storage":
             cotizables.append(QuoteLine(
                 kind="obs_storage", spec="STANDARD", region=region,
                 size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
             ))
-        else:
+        elif item.kind == "rds":
+            cotizables.append(QuoteLine(
+                kind="rds", spec=item.spec or "rds", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "rds_storage":
+            cotizables.append(QuoteLine(
+                kind="rds_storage", spec="rds.storage", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "cbr":
+            # CBR (Cloud Backup and Recovery) — passthrough con nota.
             _add_passthrough(passthrough, item, region)
+        else:
+            # Sin mapeo definido: NOT_COVERED, no passthrough. Es distinto:
+            # passthrough es "se copia el costo porque no hay equivalente
+            # directo"; not_covered es "no se definió qué hacer con esto".
+            _add_not_covered(not_covered, item, region)
 
-    return cotizables, passthrough
+    return cotizables, passthrough, not_covered
 
 
 def _add_passthrough(out: list[QuoteLine], item: BillItem, region: str) -> None:
@@ -132,7 +168,37 @@ def _add_passthrough(out: list[QuoteLine], item: BillItem, region: str) -> None:
         label=item.label,
         amount=item.source_cost, currency="USD", source="cloud_bill",
         note=item.note,
+        source_cost=item.source_cost, source_ref=item.source_ref,
     ))
+
+
+def _add_not_covered(out: list[QuoteLine], item: BillItem, region: str) -> None:
+    """Una línea sin mapeo definido: NOT_COVERED, no passthrough.
+
+    Sin mapeo es distinto de passthrough: passthrough es "hay equivalente pero
+    no se cotiza" (VPN, CBR); not_covered es "no se definió qué hacer con esto".
+    Lleva el costo de origen para que la reconciliación lo cuente.
+    """
+    out.append(QuoteLine(
+        kind="passthrough", spec=item.spec or "n/a", region=region,
+        qty=item.qty, size=int(item.size) if item.size else None,
+        label=item.label,
+        amount=item.source_cost, currency="USD", source="cloud_bill",
+        note=item.note or "no mapping defined — review manually",
+        source_cost=item.source_cost, source_ref=item.source_ref,
+    ))
+
+
+def _es_burstable(spec: str) -> bool:
+    """Clasifica si una instancia origen es burstable/flex por su family.
+
+    t2, t3, t4g, *-flex → no dedicada. Reemplazar un t3 por vCPU dedicada no
+    es equivalencia, es un upgrade encubierto que infla la cotización.
+    """
+    family = spec.split(".")[0].lower() if spec else ""
+    if family in ("t2", "t3", "t4g", "t4", "t3a"):
+        return True
+    return "flex" in spec.lower()
 
 
 def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
@@ -141,9 +207,11 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
     if resolve_flavor is None or item.vcpus is None or item.ram_gb is None:
         _add_passthrough(passthrough, item, region)
         return
+    source_burstable = _es_burstable(item.spec)
     try:
         r = resolve_flavor(region=region, vcpus=item.vcpus,
-                           ram_gb=item.ram_gb, os_type=item.os_type)
+                           ram_gb=item.ram_gb, os_type=item.os_type,
+                           source_burstable=source_burstable)
     except Exception as e:  # noqa: BLE001 — si el resolver falla, no tumbar todo.
         logger.warning("flavor resolver falló para %s: %s", item.spec, e)
         _add_passthrough(passthrough, item, region)
@@ -160,8 +228,16 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
         qty=item.qty, os_type=item.os_type,
     )
     lns = build_lines(req)
+    # Bug 4: si la instancia tiene volúmenes EBS asociados en el bill, no
+    # agregamos un system disk asumido — se estaría pagando el disco dos veces.
+    if not item.has_system_disk:
+        lns = [ln for ln in lns if ln.kind != "evs"
+               or not ln.label.startswith("System disk")]
     for ln in lns:
         ln.group = item.label
+        ln.source_cost = item.source_cost
+        ln.source_ref = item.source_ref
+        ln.arch = getattr(r.elegido.flavor, "arch", "") or ""
     notas = []
     if r.notas:
         notas.extend(r.notas)
@@ -182,8 +258,9 @@ def quote_items(items: list[BillItem], region: str, client=None,
                 allow_bss: bool = True, resolve_flavor=None) -> QuoteResult:
     """Cotiza una lista de BillItems en Huawei Cloud.
 
-    Las líneas cotizables (ECS, EVS, NAT, CCE, OBS, EIP, EIP bw) van a BSS.
+    Las líneas cotizables (ECS, EVS, NAT, CCE, OBS, EIP, EIP bw, RDS) van a BSS.
     Las passthrough llevan el monto de origen directo y no se ratean.
+    Las not_covered no tienen mapeo definido y se cuentan en la reconciliación.
     """
     if not items:
         raise QuoteError(
@@ -191,7 +268,7 @@ def quote_items(items: list[BillItem], region: str, client=None,
             "El agente debe identificar los items del bill y pasarlos como lista."
         )
 
-    cotizables, passthrough = build_quote_lines(items, region, resolve_flavor)
+    cotizables, passthrough, not_covered = build_quote_lines(items, region, resolve_flavor)
 
     result = QuoteResult(lines=[], billing_mode="on_demand")
     if cotizables:
@@ -206,15 +283,69 @@ def quote_items(items: list[BillItem], region: str, client=None,
         result.source = "cloud_bill"
 
     result.lines.extend(passthrough)
+    result.lines.extend(not_covered)
+
+    # --- Reconciliación: clasificar cada línea con status -------------------
+    # Las cotizables que obtuvieron precio → QUOTED; las que no → PASSTHROUGH
+    # (BSS no respondió, cae al catálogo o queda sin precio).
+    for ln in result.lines:
+        if ln.status:
+            continue  # ya clasificada (passthrough/not_covered la traen)
+        if ln.amount is not None and ln.source != "cloud_bill":
+            ln.status = "QUOTED"
+        elif ln.amount is not None and ln.source == "cloud_bill":
+            ln.status = "PASSTHROUGH"
+        else:
+            ln.status = "PASSTHROUGH"
+
+    # Las líneas de passthrough y not_covered ya tienen status seteado abajo.
+    for ln in passthrough:
+        ln.status = "PASSTHROUGH"
+    for ln in not_covered:
+        ln.status = "NOT_COVERED"
+
+    # Totales separados por status.
+    result.quoted_totals, result.passthrough_totals, result.not_covered_totals = (
+        compute_totals_by_status(result.lines)
+    )
     result.totals = compute_totals(result.lines)
 
+    # Coverage: % de la factura efectivamente cotizado contra Huawei.
+    total_source = sum(i.source_cost for i in items)
+    quoted_source = sum(
+        ln.source_cost for ln in result.lines if ln.status == "QUOTED"
+    )
+    if total_source > 0:
+        result.coverage_pct = round(quoted_source / total_source * 100, 1)
+
+    # Assert de reconciliación: la suma de los source_cost de todos los items
+    # tiene que aparecer en alguna de las tres categorías. Si no cierra, warning.
     pt_total = sum(ln.amount for ln in passthrough if ln.amount is not None)
+    nc_total = sum(ln.amount for ln in not_covered if ln.amount is not None)
     if pt_total > 0:
         result.warnings.append(
             f"Items marked as passthrough ({pt_total:.2f} USD) are priced at "
             "the source cloud cost — no direct Huawei Cloud equivalent was found. "
             "See the note on each line for the recommended Huawei service."
         )
+    if nc_total > 0:
+        result.warnings.append(
+            f"Items not covered ({nc_total:.2f} USD) have no mapping defined — "
+            "they are included for reconciliation but not quoted."
+        )
+
+    # Reconciliación: si el total de origen no aparece en ninguna categoría,
+    # faltan items — avisarle al agente para que los pase.
+    priced_total = sum(v for v in result.totals.values() if isinstance(v, (int, float)))
+    if total_source > 0 and priced_total > 0:
+        ratio = priced_total / total_source
+        if ratio < 0.5:
+            result.warnings.append(
+                f"ATENCIÓN: el total cotizado ({priced_total:.2f}) es "
+                f"{int((1 - ratio) * 100)}% menor que el total de origen "
+                f"({total_source:.2f}). Faltan items — pasá TODOS los "
+                f"items, incluyendo passthrough con source_cost."
+            )
 
     for ln in result.lines:
         if ln.amount is None and ln.error:
