@@ -510,6 +510,21 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
         return {"ok": False, "error": f"argumentos inválidos: {e}"}
 
     summary = cloud_bill.bill_summary(items)
+
+    # Validación: comparar el total de origen con el total cotizado.
+    # Si el cotizado es mucho menor, faltan items — avisarle al agente.
+    source_total = sum(i.source_cost for i in items)
+    priced_total = sum(v for v in result.totals.values() if isinstance(v, (int, float)))
+    if source_total > 0 and priced_total > 0:
+        ratio = priced_total / source_total
+        if ratio < 0.5:
+            result.warnings.append(
+                f"ATENCIÓN: el total cotizado ({priced_total:.2f}) es "
+                f"{int((1 - ratio) * 100)}% menor que el total de origen "
+                f"({source_total:.2f}). Faltan items — pasá TODOS los "
+                f"items, incluyendo passthrough con source_cost."
+            )
+
     salida = {
         "lines": [{
             "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
@@ -518,6 +533,8 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
             "fuente": ln.source, "nota": ln.note or ln.error or "",
         } for ln in result.lines],
         "totales_por_moneda": result.totals,
+        "total_origen_usd": round(source_total, 2),
+        "total_cotizado_usd": round(priced_total, 2),
         "fuente": result.source,
         "avisos": result.warnings,
         "resumen_bill": summary,
