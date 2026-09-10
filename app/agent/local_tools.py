@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .. import flavor_resolver, quote_fleet, quote_store, user_ctx
+from .. import aws_bill, flavor_resolver, quote_fleet, quote_store, user_ctx
 from ..database import SessionLocal
 from ..flavor_resolver import FlavorError
 from ..quote_pricing import PERIOD_MONTH, PERIOD_YEAR, VOLUME_TYPES
@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 COTIZAR_ECS = "cotizar_ecs"
 COTIZAR_INFRA = "cotizar_infra"
+COTIZAR_FACTURA = "cotizar_factura_aws"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -186,6 +187,37 @@ _INFRA_SCHEMA: dict[str, Any] = {
 }
 
 
+# --- Cotizar factura de AWS --------------------------------------------------
+#
+# El usuario sube un PDF de su factura de AWS y quiere saber cuánto sale en
+# Huawei. El agente extrae el texto del PDF con file_extractor y lo pasa acá.
+# La tool parsea el bill, mapea cada item a un producto de Huawei y cotiza todo
+# en una sola pasada: ECS, EVS, NAT, EIP, VPN, CCE, OBS, data transfer. Lo que
+# no tiene equivalente directo va como passthrough con el costo de AWS.
+
+_FACTURA_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "bill_text": {
+            "type": "string",
+            "description": (
+                "Texto del bill de AWS extraído del PDF. Es lo que devuelve la "
+                "lectura del archivo. Pásalo tal cual."
+            ),
+        },
+        "region": {"type": "string", "description": (
+            "Región de Huawei Cloud destino, ej. la-south-2. Si el usuario no "
+            "la nombró, omitila: se usa la de la cuenta conectada."
+        )},
+        "name": {"type": "string", "description": (
+            "Nombre para la cotización y el Excel. Si el usuario nombró al "
+            "cliente o el proyecto, usalo."
+        )},
+    },
+    "required": ["bill_text"],
+}
+
+
 def definiciones() -> list[dict]:
     """Definiciones en formato de function calling, para sumar al catálogo."""
     return [{
@@ -254,11 +286,35 @@ def definiciones() -> list[dict]:
             ),
             "parameters": _INFRA_SCHEMA,
         },
+    }, {
+        "type": "function",
+        "function": {
+            "name": COTIZAR_FACTURA,
+            "description": (
+                "Cotiza una factura de AWS entera en Huawei Cloud: parsea el bill, "
+                "mapea cada item a un producto de Huawei y cotiza TODO en una sola "
+                "pasada. Devuelve un Excel descargable con todas las líneas.\n\n"
+                "Usala cuando el usuario sube un PDF de su factura de AWS y pregunta "
+                "cuánto le saldría en Huawei. Pasale el texto del PDF en bill_text.\n\n"
+                "La tool cotiza INFRA y SERVICIOS: ECS (Linux/Windows), EVS (EBS), "
+                "NAT Gateway, EIP, VPN, CCE (EKS), OBS (S3), data transfer, "
+                "SageMaker. Lo que no tiene equivalente directo (CloudWatch, "
+                "CloudFront, Config) va como passthrough con el costo de AWS y una "
+                "nota explicando el equivalente. Savings Plans y Marketplace se "
+                "saltan: no son infra.\n\n"
+                "NO dejes items como 'pendiente'. Si hay un item que no se puede "
+                "mapear, la tool lo pone como passthrough automáticamente — vos "
+                "no tenés que filtrar nada. Mandá el texto del bill entero.\n"
+                "Si la respuesta trae `excel_url`, cerrá pasándole el link al "
+                "usuario tal cual vino."
+            ),
+            "parameters": _FACTURA_SCHEMA,
+        },
     }]
 
 
 def es_local(nombre: str) -> bool:
-    return nombre in (COTIZAR_ECS, COTIZAR_INFRA)
+    return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA)
 
 
 async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
@@ -272,6 +328,8 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
         return await _ejecutar_ecs(args, on_artifact)
     if nombre == COTIZAR_INFRA:
         return await _ejecutar_infra(args, on_artifact)
+    if nombre == COTIZAR_FACTURA:
+        return await _ejecutar_factura(args, on_artifact)
     return {"ok": False, "error": f"tool local desconocida: {nombre}"}
 
 
@@ -346,6 +404,51 @@ async def _ejecutar_infra(args: dict, on_artifact=None) -> dict:
 
     nombre_cot = str(args.get("name") or "").strip() or "Infra quote"
     _publicar(salida, nombre_cot, region, args, flota.result, on_artifact)
+    return {"ok": True, "result": salida}
+
+
+async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
+    """Cotiza un bill de AWS entero: parsea, mapea, cotiza, Excel."""
+    import asyncio
+    bill_text = str(args.get("bill_text") or "")
+    if not bill_text.strip():
+        return {"ok": False, "error": "bill_text está vacío — pasá el texto del PDF"}
+    region = _region(args)
+
+    # El resolver de flavors llama a la API de ECS (síncrono).
+    def _resolve(region, vcpus, ram_gb, os_type):
+        return flavor_resolver.resolve(
+            region=region, vcpus=vcpus, ram_gb=ram_gb, os_type=os_type,
+        )
+
+    try:
+        result = await asyncio.to_thread(
+            aws_bill.quote_bill, bill_text, region,
+            None, True, _resolve,
+        )
+    except QuoteError as e:
+        return {"ok": False, "error": str(e)}
+    except (TypeError, ValueError, KeyError) as e:
+        return {"ok": False, "error": f"argumentos inválidos: {e}"}
+
+    # Resumen para el modelo.
+    items = aws_bill.parse_bill(bill_text)
+    summary = aws_bill.bill_summary(items)
+    salida = {
+        "lines": [{
+            "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
+            "cantidad": ln.qty, "tamaño": ln.size,
+            "subtotal_mensual": ln.amount, "moneda": ln.currency,
+            "fuente": ln.source, "nota": ln.note or ln.error or "",
+        } for ln in result.lines],
+        "totales_por_moneda": result.totals,
+        "fuente": result.source,
+        "avisos": result.warnings,
+        "resumen_bill": summary,
+    }
+
+    nombre_cot = str(args.get("name") or "").strip() or "Migración AWS Bill"
+    _publicar(salida, nombre_cot, region, args, result, on_artifact)
     return {"ok": True, "result": salida}
 
 

@@ -67,7 +67,8 @@ _KIND_LABEL = {"ecs": "ECS", "evs": "EVS (disk)", "eip": "EIP (IP)",
                "er": "Enterprise router", "er_data": "Enterprise router data",
                "rds": "RDS", "rds_storage": "RDS storage",
                "elb": "ELB", "elb_data": "ELB data",
-               "cce": "CCE (cluster)"}
+               "cce": "CCE (cluster)",
+               "passthrough": "Passthrough (AWS cost)"}
 _KIND_UNIT = {"evs": "GB", "eip_bw": "Mbps", "obs_storage": "GB", "obs_bw": "GB",
               "nat_data": "GB", "vpcep_data": "GB", "er_data": "GB",
               "rds_storage": "GB", "elb_data": "GB"}
@@ -83,6 +84,7 @@ _PERIOD_LABEL = {PERIOD_MONTH: "monthly", PERIOD_YEAR: "yearly"}
 _SOURCE_LABEL = {
     "bss": "BSS rating (account price, contract discount applied)",
     "catalog": "Offline list catalog (no account discount)",
+    "aws_bill": "AWS bill (passthrough — no Huawei rating)",
 }
 
 
