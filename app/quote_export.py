@@ -84,7 +84,7 @@ _PERIOD_LABEL = {PERIOD_MONTH: "monthly", PERIOD_YEAR: "yearly"}
 _SOURCE_LABEL = {
     "bss": "BSS rating (account price, contract discount applied)",
     "catalog": "Offline list catalog (no account discount)",
-    "aws_bill": "AWS bill (passthrough — no Huawei rating)",
+    "cloud_bill": "Cloud bill (passthrough — no Huawei rating)",
 }
 
 

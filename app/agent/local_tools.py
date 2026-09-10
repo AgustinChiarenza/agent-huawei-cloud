@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .. import aws_bill, flavor_resolver, quote_fleet, quote_store, user_ctx
+from .. import cloud_bill, flavor_resolver, quote_fleet, quote_store, user_ctx
 from ..database import SessionLocal
 from ..flavor_resolver import FlavorError
 from ..quote_pricing import PERIOD_MONTH, PERIOD_YEAR, VOLUME_TYPES
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 COTIZAR_ECS = "cotizar_ecs"
 COTIZAR_INFRA = "cotizar_infra"
-COTIZAR_FACTURA = "cotizar_factura_aws"
+COTIZAR_FACTURA = "cotizar_factura"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -195,14 +195,57 @@ _INFRA_SCHEMA: dict[str, Any] = {
 # en una sola pasada: ECS, EVS, NAT, EIP, VPN, CCE, OBS, data transfer. Lo que
 # no tiene equivalente directo va como passthrough con el costo de AWS.
 
+_FACTURA_ITEM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "enum": ["ecs", "evs", "nat", "nat_data", "eip", "eip_bw",
+                     "vpn", "cce", "obs_storage", "passthrough"],
+            "description": (
+                "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
+                "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda, "
+                "vpn=vpn, cce=cluster kubernetes, obs_storage=object storage, "
+                "passthrough=sin equivalente directo (lleva el costo original)."
+            ),
+        },
+        "label": {"type": "string", "description": "Descripción del item, ej. 'r5b.8xlarge Windows'."},
+        "spec": {"type": "string", "description": (
+            "Especificación: flavor para ECS, tipo de disco para EVS (GPSSD, SSD, SATA), "
+            "tipo de bandwidth para EIP. Omitir si no aplica."
+        )},
+        "qty": {"type": "integer", "minimum": 1, "default": 1, "description": "Cantidad de instancias/unidades."},
+        "size": {"type": "number", "description": (
+            "Tamaño: GB para disco/storage/bandwidth data. Omitir si no aplica."
+        )},
+        "vcpus": {"type": "integer", "description": "vCPU — sólo para kind=ecs."},
+        "ram_gb": {"type": "number", "description": "RAM en GB — sólo para kind=ecs."},
+        "os_type": {"type": "string", "enum": ["linux", "windows"], "default": "linux", "description": "SO — sólo para kind=ecs."},
+        "source_cost": {"type": "number", "description": (
+            "Costo original en la nube de origen (USD). Para passthrough es lo que "
+            "se lleva al Excel; para ecs/evs/etc. es referencia."
+        )},
+        "note": {"type": "string", "description": (
+            "Nota explicativa. Para passthrough: qué servicio de Huawei es el "
+            "equivalente. Para ecs: contexto (dedicated, spot, sagemaker, etc.)."
+        )},
+    },
+    "required": ["kind", "label"],
+}
+
 _FACTURA_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "bill_text": {
-            "type": "string",
+        "items": {
+            "type": "array",
+            "items": _FACTURA_ITEM_SCHEMA,
             "description": (
-                "Texto del bill de AWS extraído del PDF. Es lo que devuelve la "
-                "lectura del archivo. Pásalo tal cual."
+                "Items del bill identificados por vos. Leé el bill de cualquier "
+                "nube (AWS, Azure, GCP, Oracle, etc.), identificá cada item de "
+                "infra o servicio, mapealo a un producto de Huawei y pasalo acá. "
+                "Si no sabés qué es algo, buscalo en internet. Lo que no tenga "
+                "equivalente directo va como kind='passthrough' con source_cost "
+                "y una note explicando el equivalente de Huawei."
             ),
         },
         "region": {"type": "string", "description": (
@@ -213,8 +256,11 @@ _FACTURA_SCHEMA: dict[str, Any] = {
             "Nombre para la cotización y el Excel. Si el usuario nombró al "
             "cliente o el proyecto, usalo."
         )},
+        "source_cloud": {"type": "string", "description": (
+            "Nube de origen (aws, azure, gcp, oracle, etc.). Sólo para etiquetas."
+        )},
     },
-    "required": ["bill_text"],
+    "required": ["items"],
 }
 
 
@@ -291,20 +337,30 @@ def definiciones() -> list[dict]:
         "function": {
             "name": COTIZAR_FACTURA,
             "description": (
-                "Cotiza una factura de AWS entera en Huawei Cloud: parsea el bill, "
-                "mapea cada item a un producto de Huawei y cotiza TODO en una sola "
-                "pasada. Devuelve un Excel descargable con todas las líneas.\n\n"
-                "Usala cuando el usuario sube un PDF de su factura de AWS y pregunta "
-                "cuánto le saldría en Huawei. Pasale el texto del PDF en bill_text.\n\n"
-                "La tool cotiza INFRA y SERVICIOS: ECS (Linux/Windows), EVS (EBS), "
-                "NAT Gateway, EIP, VPN, CCE (EKS), OBS (S3), data transfer, "
-                "SageMaker. Lo que no tiene equivalente directo (CloudWatch, "
-                "CloudFront, Config) va como passthrough con el costo de AWS y una "
-                "nota explicando el equivalente. Savings Plans y Marketplace se "
-                "saltan: no son infra.\n\n"
-                "NO dejes items como 'pendiente'. Si hay un item que no se puede "
-                "mapear, la tool lo pone como passthrough automáticamente — vos "
-                "no tenés que filtrar nada. Mandá el texto del bill entero.\n"
+                "Cotizador genérico de facturas de nube → Huawei Cloud. Recibe los "
+                "items que vos identificaste del bill y cotiza TODO en una sola "
+                "pasada: ECS, EVS, NAT, EIP, VPN, CCE, OBS, data transfer. Devuelve "
+                "un Excel descargable.\n\n"
+                "Usala cuando el usuario sube un bill de cualquier nube (AWS, Azure, "
+                "GCP, Oracle, etc.) y pregunta cuánto le saldría en Huawei. Vos leés "
+                "el bill, identificás cada item, lo mapeás a un producto de Huawei "
+                "y lo pasás como items estructurados. Si no sabés qué es algo, "
+                "buscalo en internet — no hay drama.\n\n"
+                "Reglas, aplicalas sin preguntar:\n"
+                "1. Para instancias (kind=ecs): mandá vcpus y ram_gb. La tool elige "
+                "el flavor de cómputo general más barato que cumpla. No inventes un "
+                "código de flavor.\n"
+                "2. Para discos (kind=evs): mandá spec (GPSSD, SSD, SATA) y size en "
+                "GB. Si no sabés el tipo, omití spec — se usa GPSSD.\n"
+                "3. Para data transfer/bandwidth (kind=eip_bw): mandá size en GB.\n"
+                "4. Para storage (kind=obs_storage): mandá size en GB.\n"
+                "5. Lo que no tenga equivalente directo → kind='passthrough' con "
+                "source_cost y una note explicando qué servicio de Huawei es el "
+                "equivalente. NUNCA dejes items como 'pendiente'.\n"
+                "6. Savings Plans, Reserved Instances, Marketplace y similares no "
+                "son infra: no los pasés.\n"
+                "7. Si el bill tiene horas, convertí a cantidad: qty = "
+                "max(1, round(horas / 720)).\n"
                 "Si la respuesta trae `excel_url`, cerrá pasándole el link al "
                 "usuario tal cual vino."
             ),
@@ -408,12 +464,30 @@ async def _ejecutar_infra(args: dict, on_artifact=None) -> dict:
 
 
 async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
-    """Cotiza un bill de AWS entero: parsea, mapea, cotiza, Excel."""
+    """Cotiza items de un bill de cualquier nube: cotiza, arma Excel."""
     import asyncio
-    bill_text = str(args.get("bill_text") or "")
-    if not bill_text.strip():
-        return {"ok": False, "error": "bill_text está vacío — pasá el texto del PDF"}
+    raw_items = args.get("items") or []
+    if not raw_items:
+        return {"ok": False, "error": "items está vacío — identificá los items del bill y pasalos como lista"}
     region = _region(args)
+
+    # Convertir los items del JSON a BillItems del cotizador.
+    items = [
+        cloud_bill.BillItem(
+            kind=str(it.get("kind") or "passthrough"),
+            label=str(it.get("label") or ""),
+            spec=str(it.get("spec") or ""),
+            qty=int(it.get("qty") or 1),
+            size=float(it["size"]) if it.get("size") is not None else None,
+            source_cost=float(it.get("source_cost") or 0.0),
+            os_type=str(it.get("os_type") or "linux"),
+            note=str(it.get("note") or ""),
+            vcpus=int(it["vcpus"]) if it.get("vcpus") is not None else None,
+            ram_gb=float(it["ram_gb"]) if it.get("ram_gb") is not None else None,
+            is_passthrough=(it.get("kind") == "passthrough"),
+        )
+        for it in raw_items
+    ]
 
     # El resolver de flavors llama a la API de ECS (síncrono).
     def _resolve(region, vcpus, ram_gb, os_type):
@@ -423,7 +497,7 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
 
     try:
         result = await asyncio.to_thread(
-            aws_bill.quote_bill, bill_text, region,
+            cloud_bill.quote_items, items, region,
             None, True, _resolve,
         )
     except QuoteError as e:
@@ -431,9 +505,7 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
     except (TypeError, ValueError, KeyError) as e:
         return {"ok": False, "error": f"argumentos inválidos: {e}"}
 
-    # Resumen para el modelo.
-    items = aws_bill.parse_bill(bill_text)
-    summary = aws_bill.bill_summary(items)
+    summary = cloud_bill.bill_summary(items)
     salida = {
         "lines": [{
             "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
@@ -447,7 +519,9 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
         "resumen_bill": summary,
     }
 
-    nombre_cot = str(args.get("name") or "").strip() or "Migración AWS Bill"
+    source_cloud = str(args.get("source_cloud") or "").strip()
+    default_name = f"Migración {source_cloud.upper()} Bill" if source_cloud else "Cloud bill quote"
+    nombre_cot = str(args.get("name") or "").strip() or default_name
     _publicar(salida, nombre_cot, region, args, result, on_artifact)
     return {"ok": True, "result": salida}
 
