@@ -119,6 +119,16 @@ PRODUCTS: dict[str, ProductCodes] = {
                        size_measure_id=MEASURE_UNIT),
     "er_data": ProductCodes("hws.service.type.er", "hws.resource.type.routerdata",
                             size_measure_id=MEASURE_GB),
+    # Servicios gestionados: RDS (como RDS de AWS), ELB (como ELB), CCE (como EKS).
+    # RDS es instancia + almacenamiento; ELB es instancia + datos; CCE es gestión
+    # del cluster (los nodos son ECS y se cotizan aparte).
+    "rds": ProductCodes("hws.service.type.rds", "hws.resource.type.rds"),
+    "rds_storage": ProductCodes("hws.service.type.rds", "hws.resource.type.rdsstorage",
+                                size_measure_id=MEASURE_GB),
+    "elb": ProductCodes("hws.service.type.elb", "hws.resource.type.elb"),
+    "elb_data": ProductCodes("hws.service.type.elb", "hws.resource.type.lbdata",
+                             size_measure_id=MEASURE_GB),
+    "cce": ProductCodes("hws.service.type.cce", "hws.resource.type.cce"),
 }
 
 

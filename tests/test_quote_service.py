@@ -173,4 +173,40 @@ def test_er_sin_nada_da_lista_vacia():
     assert build_network_lines(region="la-south-2") == []
 
 
+# --- Punto 7: RDS, ELB, CCE -------------------------------------------------
+
+
+def test_rds_es_instancia_mas_almacenamiento():
+    """RDS = instancia (por hora) + almacenamiento (por GB). Como ECS + EVS."""
+    from app.quote_service import build_managed_lines
+    lines = build_managed_lines(region="la-south-2", rds_flavor="rds.large.2",
+                                rds_storage_gb=200, rds_qty=2)
+    assert len(lines) == 2
+    assert lines[0].kind == "rds" and lines[0].qty == 2
+    assert "mysql" in lines[0].spec  # engine por defecto
+    assert lines[1].kind == "rds_storage" and lines[1].size == 200
+
+
+def test_elb_es_instancia_mas_datos():
+    """ELB = instancia (por hora) + datos procesados (por GB). Como NAT."""
+    from app.quote_service import build_managed_lines
+    lines = build_managed_lines(region="la-south-2", elb=True, elb_data_gb=1000)
+    assert len(lines) == 2
+    assert lines[0].kind == "elb"
+    assert lines[1].kind == "elb_data" and lines[1].size == 1000
+
+
+def test_cce_es_solo_gestion_del_cluster():
+    """CCE: sólo la gestión del cluster. Los nodos son ECS y se cotizan aparte."""
+    from app.quote_service import build_managed_lines
+    lines = build_managed_lines(region="la-south-2", cce=True)
+    assert len(lines) == 1 and lines[0].kind == "cce"
+
+
+def test_managed_sin_nada_da_lista_vacia():
+    from app.quote_service import build_managed_lines
+    assert build_managed_lines(region="la-south-2") == []
+
+
+
 

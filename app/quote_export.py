@@ -64,9 +64,13 @@ _KIND_LABEL = {"ecs": "ECS", "evs": "EVS (disk)", "eip": "EIP (IP)",
                "obs_storage": "OBS (storage)", "obs_bw": "OBS (bandwidth)",
                "nat": "NAT gateway", "nat_data": "NAT data",
                "vpcep": "VPC endpoint", "vpcep_data": "VPC endpoint data",
-               "er": "Enterprise router", "er_data": "Enterprise router data"}
+               "er": "Enterprise router", "er_data": "Enterprise router data",
+               "rds": "RDS", "rds_storage": "RDS storage",
+               "elb": "ELB", "elb_data": "ELB data",
+               "cce": "CCE (cluster)"}
 _KIND_UNIT = {"evs": "GB", "eip_bw": "Mbps", "obs_storage": "GB", "obs_bw": "GB",
-              "nat_data": "GB", "vpcep_data": "GB", "er_data": "GB"}
+              "nat_data": "GB", "vpcep_data": "GB", "er_data": "GB",
+              "rds_storage": "GB", "elb_data": "GB"}
 
 _MODE_LABEL = {
     "on_demand": "Pay per use (on-demand)",

@@ -363,3 +363,51 @@ def build_network_lines(region: str, nat: bool = False, nat_data_gb: int | None 
     return lines
 
 
+# --- Servicios gestionados (RDS, ELB, CCE) ----------------------------------
+# RDS = instancia + almacenamiento (como ECS + EVS). ELB = instancia + datos
+# (como NAT). CCE = gestión del cluster; los nodos son ECS y se cotizan aparte.
+
+
+def build_managed_lines(region: str, rds_flavor: str = "", rds_storage_gb: int | None = None,
+                        rds_engine: str = "mysql", rds_qty: int = 0,
+                        elb: bool = False, elb_data_gb: int | None = None,
+                        cce: bool = False, qty: int = 1) -> list[QuoteLine]:
+    """Líneas de servicios gestionados: RDS, ELB, CCE.
+
+    RDS: una línea de instancia (por hora) + una de almacenamiento (por GB).
+    ELB: una línea de instancia (por hora) + una de datos (por GB).
+    CCE: una línea de gestión del cluster (por hora). Los nodos son ECS y se
+    cotizan aparte con build_lines.
+    """
+    lines: list[QuoteLine] = []
+    if rds_qty > 0 and rds_flavor:
+        spec = f"{rds_engine}.{rds_flavor}"
+        lines.append(QuoteLine(
+            kind="rds", spec=spec, region=region, qty=rds_qty,
+            label=f"RDS {rds_engine} — {rds_flavor} ×{rds_qty}",
+        ))
+        if rds_storage_gb and rds_storage_gb > 0:
+            lines.append(QuoteLine(
+                kind="rds_storage", spec="high", region=region, qty=rds_qty,
+                size=rds_storage_gb,
+                label=f"RDS storage — {rds_storage_gb} GB ×{rds_qty}",
+            ))
+    if elb:
+        lines.append(QuoteLine(
+            kind="elb", spec="elb", region=region, qty=qty,
+            label="Elastic Load Balancer",
+        ))
+        if elb_data_gb and elb_data_gb > 0:
+            lines.append(QuoteLine(
+                kind="elb_data", spec="elb", region=region, qty=qty, size=elb_data_gb,
+                label=f"ELB data processed — {elb_data_gb} GB/month",
+            ))
+    if cce:
+        lines.append(QuoteLine(
+            kind="cce", spec="cce", region=region, qty=qty,
+            label="CCE cluster management",
+        ))
+    return lines
+
+
+
