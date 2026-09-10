@@ -51,6 +51,15 @@ jobs:
       - name: Test (frontend)
         run: node --test "frontend/tests/*.test.mjs"
 
+      # Los casos `modules.*` corren `terraform init + validate` contra el
+      # provider real: sin el binario no se saltean, fallan. Y son justo los que
+      # avisan cuando un template queda viejo contra el schema del provider
+      # (`versioning` pasó de bloque a argumento y la única señal fue que
+      # empezaron a fallar las generaciones del modelo).
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
       # Evals de comportamiento del agente. Sólo los offline: son deterministas
       # y no llaman al modelo. Los que sí (generación de HCL) se corren a mano
       # con `make evals-llm`, porque cuestan plata.
