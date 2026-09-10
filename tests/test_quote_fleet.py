@@ -161,6 +161,33 @@ def test_inventario_en_una_sola_region_no_avisa():
     assert not any("cross-region" in w for w in flota.result.warnings)
 
 
+# --- Prepago junto al on-demand --------------------------------------------
+
+
+def test_inventario_mezcla_prepago_y_on_demand():
+    """Un inventario real puede tener servidores prepago (reservados) y por
+    demanda mezclados. Antes el modo era de la cotización entera; ahora puede
+    venir por renglón.
+    """
+    items = [
+        {"name": "web", "qty": 2, "flavor": "s6.large.2",
+         "system_disk": {"size_gb": 40}, "billing_mode": "on_demand"},
+        {"name": "db", "qty": 1, "flavor": "s6.xlarge.4",
+         "system_disk": {"size_gb": 80}, "billing_mode": "prepaid",
+         "period_type": 2, "period_num": 1},
+    ]
+    flota = quote_fleet.quote_fleet(items, region="la-south-2", allow_bss=False)
+    assert flota.result.billing_mode == "mixed"
+    # Ambos servidores se cotizaron (no se canceló ninguno por el modo distinto).
+    assert {it.name for it in flota.items} == {"web", "db"}
+
+
+def test_inventario_todo_on_demand_no_dice_mixed():
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    assert flota.result.billing_mode != "mixed"
+
+
+
 
 def test_el_excel_de_un_paquete_suelto_no_agrega_la_columna():
     """Una cotización de una sola máquina no tiene por qué mostrar una columna

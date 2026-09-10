@@ -64,11 +64,15 @@ def a_request(raw: dict, region_default: str = "", billing_mode: str = "on_deman
               period_type: int | None = None, period_num: int = 1) -> EcsQuoteRequest:
     """Un renglón del inventario -> pedido de cotización.
 
-    El modo de facturación es de la cotización entera, no del renglón: nadie
-    cotiza media infra prepaga y media por demanda, y dejarlo por ítem invita al
-    modelo a mezclarlos sin que se lo pidan.
+    El modo de facturación puede venir por renglón o por cotización entera: un
+    inventario real puede tener servidores prepago (reservados) y por demanda
+    mezclados. Si el renglón no lo especifica, hereda el de la cotización.
     """
     sd = raw.get("system_disk") or {}
+    # El modo del renglón, o el de la cotización entera.
+    bm = str(raw.get("billing_mode") or billing_mode)
+    pt = raw.get("period_type", period_type)
+    pn = int(raw.get("period_num") or period_num)
     return EcsQuoteRequest(
         region=str(raw.get("region") or region_default or ""),
         flavor=str(raw.get("flavor") or ""),
@@ -80,9 +84,9 @@ def a_request(raw: dict, region_default: str = "", billing_mode: str = "on_deman
                     for d in (raw.get("data_disks") or [])],
         eip_mbps=raw.get("eip_mbps"),
         eip_type=str(raw.get("eip_type") or "5_bgp"),
-        billing_mode=billing_mode,
-        period_type=period_type,
-        period_num=period_num,
+        billing_mode=bm,
+        period_type=pt,
+        period_num=pn,
     )
 
 
@@ -158,20 +162,26 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
             ln.group = it.name
         lineas_por_item.append(lns)
 
-    # El rating es por región: BSS cotiza contra una. Casi siempre hay una sola,
-    # pero un inventario puede repartirse en dos y sumarlas mal sería peor que
-    # hacer dos llamadas.
-    por_region: dict[str, list[QuoteLine]] = {}
-    for lns in lineas_por_item:
+    # El rating es por región Y modo de facturación: BSS cotiza contra una región
+    # y un modo (on-demand o prepago). Si el inventario mezcla modos —algunos
+    # servidores prepago, otros por demanda— hay que ratearlos por separado.
+    por_grupo: dict[tuple, list[QuoteLine]] = {}
+    for it, lns in zip(listos, lineas_por_item, strict=True):
         for ln in lns:
-            por_region.setdefault(ln.region, []).append(ln)
+            key = (ln.region, it.req.billing_mode, it.req.period_type, it.req.period_num)
+            por_grupo.setdefault(key, []).append(ln)
 
+    # Si hay modos mezclados, el Excel lo dice: "Mixed (on-demand + prepaid)".
+    modos = {it.req.billing_mode for it in listos}
     total = QuoteResult(lines=[], billing_mode=billing_mode, period_type=period_type,
                         period_num=period_num)
+    if len(modos) > 1:
+        total.billing_mode = "mixed"
+
     fuentes: set[str] = set()
-    for reg, lns in por_region.items():
-        parcial = price_package(lns, region=reg, billing_mode=billing_mode,
-                                period_type=period_type, period_num=period_num,
+    for (reg, bm, pt, pn), lns in por_grupo.items():
+        parcial = price_package(lns, region=reg, billing_mode=bm,
+                                period_type=pt, period_num=pn,
                                 client=client, allow_bss=allow_bss)
         fuentes.add(parcial.source)
         total.warnings.extend(parcial.warnings)
@@ -179,10 +189,11 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
     # Si el inventario se reparte en varias regiones, el tráfico inter-región
     # tiene latencia y costo de egress que esta cotización no incluye. No es un
     # error —puede ser deliberado— pero el que cotiza tiene que saberlo.
-    if len(por_region) > 1:
+    regiones = {k[0] for k in por_grupo}
+    if len(regiones) > 1:
         total.warnings.append(
-            f"Inventory spans {len(por_region)} regions "
-            f"({', '.join(sorted(por_region))}): cross-region traffic may add "
+            f"Inventory spans {len(regiones)} regions "
+            f"({', '.join(sorted(regiones))}): cross-region traffic may add "
             "latency and egress costs not included in this quote."
         )
 

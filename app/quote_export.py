@@ -76,6 +76,7 @@ _MODE_LABEL = {
     "on_demand": "Pay per use (on-demand)",
     "prepaid": "Prepaid",
     "reserved": "Reserved instance (RI)",
+    "mixed": "Mixed (on-demand + prepaid)",
 }
 _PERIOD_LABEL = {PERIOD_MONTH: "monthly", PERIOD_YEAR: "yearly"}
 
