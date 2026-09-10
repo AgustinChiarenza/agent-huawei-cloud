@@ -885,7 +885,10 @@ def _bss_records_for_range(start_date: str, end_date: str) -> list[dict] | None:
     out: list[dict] = []
     for cyc, b_begin, b_end in cycles:
         try:
-            def _pagina(off: int):
+            # El ciclo va como default y no por closure: `_pagina` se ejecuta en
+            # otro thread y, si alguna vez se difiere la lectura del map, un
+            # closure sobre la variable del for pediría el último ciclo N veces.
+            def _pagina(off: int, cyc=cyc, b_begin=b_begin, b_end=b_end):
                 req = ListCustomerselfResourceRecordsRequest(
                     cycle=cyc, bill_date_begin=b_begin, bill_date_end=b_end,
                     method="oneself", limit=_BSS_PAGE, offset=off,
@@ -919,7 +922,7 @@ def bss_daily_breakdown(
     recursos (igual que bss_cycle_breakdown pero para un rango de días).
     Fechas en formato YYYY-MM-DD. Default: últimos 30 días hasta hoy.
     """
-    today = _dt.date.today()
+    today = _dt.datetime.now(_dt.UTC).date()
     if not start_date:
         start_date = (today - _dt.timedelta(days=29)).isoformat()
     if not end_date:
@@ -992,7 +995,10 @@ def bss_daily_breakdown(
     days: list[dict[str, Any]] = []
     try:
         from huaweicloudsdkbssintl.v2 import (
-            ListCostsRequest, ListCostsReq, TimeCondition, GroupBy,
+            GroupBy,
+            ListCostsReq,
+            ListCostsRequest,
+            TimeCondition,
         )
         c2 = obs_client.bss_client()
         tc = TimeCondition(time_measure_id=1, begin_time=start_date, end_time=end_date)

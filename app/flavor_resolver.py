@@ -57,7 +57,7 @@ _MOTIVO = {
 }
 
 _TTL_SEGUNDOS = 900.0
-_cache: dict[str, tuple[float, list["FlavorSpec"]]] = {}
+_cache: dict[str, tuple[float, list[FlavorSpec]]] = {}
 
 
 @dataclass(frozen=True)
