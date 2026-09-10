@@ -27,7 +27,6 @@ from ..database import SessionLocal
 from ..flavor_resolver import FlavorError
 from ..quote_pricing import PERIOD_MONTH, PERIOD_YEAR, VOLUME_TYPES
 from ..quote_service import (
-    DEFAULT_DISK_TYPE,
     DEFAULT_SYSTEM_DISK_GB,
     EIP_TYPES,
     OS_SUFFIX,
@@ -207,10 +206,13 @@ def definiciones() -> list[dict]:
                 "1. Si habla de vCPU y RAM en vez de un flavor, mandá vcpus y ram_gb: la "
                 "tool elige el más barato de cómputo general que cumpla. No inventes un "
                 "código de flavor.\n"
-                "2. Disco sin tipo = propósito general (GPSSD). No preguntes por el tipo.\n"
+                "2. Disco sin tipo = propósito general (GPSSD). No preguntes por el tipo. "
+                "Acepta tipos de AWS (gp2, gp3, io1, io2, st1, sc1) y los traduce.\n"
                 "3. Sin IP pública salvo que la pida. Es lo normal, no un olvido.\n"
                 "4. Los tamaños son POR MÁQUINA: '3 ECS con 40gb cada una' es qty=3 y "
                 "size_gb=40, no 120.\n"
+                "5. data_disks: discos de datos adicionales aparte del de sistema. "
+                "Cada uno lleva size_gb y, opcional, type.\n"
                 "Cuando la respuesta traiga `flavor_elegido`, decí qué flavor salió y "
                 "contra qué compitió — sobre todo si había uno más barato descartado por "
                 "ser burstable: eso el que cotiza lo tiene que saber.\n"
@@ -440,11 +442,11 @@ def _a_request(args: dict, flavor: str | None = None) -> EcsQuoteRequest:
     return EcsQuoteRequest(
         region=args.get("region", ""),
         flavor=flavor or args.get("flavor", ""),
-        system_disk=Disk(sd.get("type") or DEFAULT_DISK_TYPE,
+        system_disk=Disk(sd.get("type") or "",
                          int(sd.get("size_gb") or DEFAULT_SYSTEM_DISK_GB)),
         qty=int(args.get("qty") or 1),
         os_type=args.get("os_type") or "linux",
-        data_disks=[Disk(d.get("type") or DEFAULT_DISK_TYPE, int(d["size_gb"]))
+        data_disks=[Disk(d.get("type") or "", int(d["size_gb"]))
                     for d in (args.get("data_disks") or [])],
         eip_mbps=args.get("eip_mbps"),
         eip_type=args.get("eip_type") or "5_bgp",

@@ -58,3 +58,49 @@ def test_compute_spec_siempre_linux_incluso_para_windows():
         lines = build_lines(_req(os_type))
         ecs = next(ln for ln in lines if ln.kind == "ecs")
         assert ecs.spec.endswith(".linux")
+
+
+# --- Punto 3: discos de datos reales -----------------------------------------
+
+
+def test_tipos_de_disco_de_aws_se_traducen():
+    """El inventario de un cliente viene en nomenclatura de AWS: gp2, io1, etc.
+
+    normalize_disk_type los mapea al tipo de EVS más cercano para que no haya
+    que pedirle al usuario que traduzca.
+    """
+    from app.quote_service import normalize_disk_type
+    assert normalize_disk_type("gp2") == "GPSSD"
+    assert normalize_disk_type("gp3") == "GPSSD"
+    assert normalize_disk_type("io1") == "SSD"
+    assert normalize_disk_type("io2") == "SSD"
+    assert normalize_disk_type("st1") == "SATA"
+    assert normalize_disk_type("sc1") == "SATA"
+
+
+def test_disco_sin_tipo_marca_defaulted_y_lo_dice_en_la_nota():
+    """Si el tipo venía vacío, la línea del disco lleva una nota diciendo que se
+    asumió GPSSD. No es un error —el precio es válido— pero el que cotiza tiene
+    que poder ver qué se asumió.
+    """
+    req = EcsQuoteRequest(region="la-south-2", flavor="s6.large.2",
+                          system_disk=Disk("", 40), os_type="linux",
+                          data_disks=[Disk("", 100)])
+    lines = build_lines(req)
+    evs_lines = [ln for ln in lines if ln.kind == "evs"]
+    assert all("defaulted to GPSSD" in ln.note for ln in evs_lines)
+    assert req.system_disk.defaulted is True
+    assert req.data_disks[0].defaulted is True
+
+
+def test_disco_con_tipo_explicito_no_marca_defaulted():
+    """Si el usuario dijo el tipo, no hay nota de default."""
+    req = EcsQuoteRequest(region="la-south-2", flavor="s6.large.2",
+                          system_disk=Disk("SSD", 40), os_type="linux",
+                          data_disks=[Disk("SAS", 100)])
+    lines = build_lines(req)
+    evs_lines = [ln for ln in lines if ln.kind == "evs"]
+    assert all(not ln.note for ln in evs_lines)
+    assert req.system_disk.defaulted is False
+    assert req.data_disks[0].defaulted is False
+

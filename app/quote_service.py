@@ -67,6 +67,11 @@ DISK_ALIASES = {
     "common io": "SATA", "common i/o": "SATA", "sata": "SATA",
     "extreme ssd": "ESSD", "extreme": "ESSD",
     "extreme ssd v2": "ESSD2",
+    # Tipos de disco de AWS: el inventario de un cliente viene en su nomenclatura.
+    # Mapearlos al tipo de EVS más cercano, no pedirle al usuario que traduzca.
+    "gp2": "GPSSD", "gp3": "GPSSD",
+    "io1": "SSD", "io2": "SSD",
+    "st1": "SATA", "sc1": "SATA", "standard": "SATA",
 }
 
 # El tipo por defecto cuando no se pide ninguno. La regla es del usuario: el
@@ -112,8 +117,13 @@ class Disk:
     ingles coloquial, ver DISK_ALIASES); si viene vacio se usa DEFAULT_DISK_TYPE."""
     type_: str
     size_gb: int
+    # True si el tipo venía vacío y se asumió el default. Lo setea __post_init__
+    # para que build_lines pueda avisar en el Excel que se asumió GPSSD.
+    defaulted: bool = False
 
     def __post_init__(self) -> None:
+        if not str(self.type_ or "").strip():
+            self.defaulted = True
         self.type_ = normalize_disk_type(self.type_)
 
     def validate(self, what: str) -> None:
@@ -199,12 +209,20 @@ def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
         QuoteLine(kind="ecs", spec=req.compute_spec, region=req.region,
                   qty=req.qty, label=f"ECS {req.flavor} ({req.os_type})",
                   availability_zone=az),
-        QuoteLine(kind="evs", spec=req.system_disk.type_, region=req.region,
-                  qty=req.qty, size=req.system_disk.size_gb,
-                  label=f"System disk — {VOLUME_TYPES[req.system_disk.type_]} "
-                        f"{req.system_disk.size_gb} GB",
-                  availability_zone=az),
     ]
+    # Disco de sistema: el tipo puede haberse asumido (GPSSD por defecto). Si
+    # fue así, queda dicho en la nota de la línea — no es un error, pero el que
+    # cotiza tiene que poder ver qué se asumió.
+    sys_line = QuoteLine(
+        kind="evs", spec=req.system_disk.type_, region=req.region,
+        qty=req.qty, size=req.system_disk.size_gb,
+        label=f"System disk — {VOLUME_TYPES[req.system_disk.type_]} "
+              f"{req.system_disk.size_gb} GB",
+        availability_zone=az,
+    )
+    if req.system_disk.defaulted:
+        sys_line.note = f"disk type not specified — defaulted to {DEFAULT_DISK_TYPE}"
+    lines.append(sys_line)
     # Windows: la licencia es un producto de BSS separado del compute. BYOL no
     # la agrega: el cliente lleva la suya. Linux no tiene licencia.
     if req.os_type == "windows":
@@ -214,11 +232,14 @@ def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
             availability_zone=az,
         ))
     for i, d in enumerate(req.data_disks, 1):
-        lines.append(QuoteLine(
+        d_line = QuoteLine(
             kind="evs", spec=d.type_, region=req.region, qty=req.qty, size=d.size_gb,
             label=f"Data disk {i} — {VOLUME_TYPES[d.type_]} {d.size_gb} GB",
             availability_zone=az,
-        ))
+        )
+        if d.defaulted:
+            d_line.note = f"disk type not specified — defaulted to {DEFAULT_DISK_TYPE}"
+        lines.append(d_line)
     # Sin EIP no se agrega la línea. No es un 0: es una línea que no existe.
     #
     # Con EIP se agregan DOS: Huawei factura la IP publica y su ancho de banda
