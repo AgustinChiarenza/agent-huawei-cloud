@@ -337,15 +337,18 @@ def definiciones() -> list[dict]:
         "function": {
             "name": COTIZAR_FACTURA,
             "description": (
-                "Cotizador genérico de facturas de nube → Huawei Cloud. Recibe los "
-                "items que vos identificaste del bill y cotiza TODO en una sola "
-                "pasada: ECS, EVS, NAT, EIP, VPN, CCE, OBS, data transfer. Devuelve "
-                "un Excel descargable.\n\n"
-                "Usala cuando el usuario sube un bill de cualquier nube (AWS, Azure, "
-                "GCP, Oracle, etc.) y pregunta cuánto le saldría en Huawei. Vos leés "
-                "el bill, identificás cada item, lo mapeás a un producto de Huawei "
-                "y lo pasás como items estructurados. Si no sabés qué es algo, "
-                "buscalo en internet — no hay drama.\n\n"
+                "Cotizador genérico para Huawei Cloud. Recibe items estructurados "
+                "y cotiza TODO en una sola pasada: ECS, EVS, NAT, EIP, VPN, CCE, "
+                "OBS, data transfer. Devuelve un Excel descargable.\n\n"
+                "USALA SIEMPRE que necesites generar una cotización con Excel. "
+                "No es solo para bills — es el cotizador universal:\n"
+                "- Bill de cualquier nube (AWS, Azure, GCP, Oracle): leé el bill, "
+                "identificá los items, mapealos a productos de Huawei y pasalos.\n"
+                "- Infra con servicios además de ECS (OBS, NAT, VPN, CCE, etc.): "
+                "armá los items y pasalos.\n"
+                "- Correcciones a una cotización anterior: armá los items "
+                "corregidos y volvé a llamar. Cada llamada genera un Excel NUEVO.\n"
+                "Si no sabés qué es algo, buscalo en internet — no hay drama.\n\n"
                 "Reglas, aplicalas sin preguntar:\n"
                 "1. Para instancias (kind=ecs): mandá vcpus y ram_gb. La tool elige "
                 "el flavor de cómputo general más barato que cumpla. No inventes un "
@@ -361,8 +364,9 @@ def definiciones() -> list[dict]:
                 "son infra: no los pasés.\n"
                 "7. Si el bill tiene horas, convertí a cantidad: qty = "
                 "max(1, round(horas / 720)).\n"
-                "Si la respuesta trae `excel_url`, cerrá pasándole el link al "
-                "usuario tal cual vino."
+                "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
+                "tool para generar el Excel. Si la respuesta trae `excel_url`, "
+                "pasale ese link al usuario tal cual vino."
             ),
             "parameters": _FACTURA_SCHEMA,
         },
