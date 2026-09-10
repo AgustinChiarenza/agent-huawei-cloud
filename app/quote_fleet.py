@@ -176,6 +176,16 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
         fuentes.add(parcial.source)
         total.warnings.extend(parcial.warnings)
 
+    # Si el inventario se reparte en varias regiones, el tráfico inter-región
+    # tiene latencia y costo de egress que esta cotización no incluye. No es un
+    # error —puede ser deliberado— pero el que cotiza tiene que saberlo.
+    if len(por_region) > 1:
+        total.warnings.append(
+            f"Inventory spans {len(por_region)} regions "
+            f"({', '.join(sorted(por_region))}): cross-region traffic may add "
+            "latency and egress costs not included in this quote."
+        )
+
     # Las líneas van en el orden del inventario, no en el del rateo: el que lee
     # el Excel busca su servidor, no la región.
     total.lines = [ln for lns in lineas_por_item for ln in lns]

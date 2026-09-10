@@ -134,6 +134,9 @@ class QuoteLine:
     # afectado. Separado de error para no mezclar "no se pudo precioar" con
     # "se cotizó pero sobredimensiona".
     note: str = ""
+    # Referencia al renglón del inventario de origen (p. ej. "row 3"). Vacío
+    # cuando se cotiza un paquete suelto sin inventario.
+    source_ref: str = ""
 
     @property
     def line_id(self) -> str:

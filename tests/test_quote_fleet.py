@@ -137,6 +137,31 @@ def test_el_excel_de_una_infra_trae_la_columna_de_servidor_y_el_costo_de_cada_un
     assert "web" in celdas and "db" in celdas
 
 
+# --- Multi-región ----------------------------------------------------------
+
+
+def test_inventario_en_varias_regiones_avisa_latencia_y_egress():
+    """Si el inventario se reparte en dos regiones, el tráfico inter-región tiene
+    latencia y costo de egress que la cotización no incluye. No es un error —pero
+    el que cotiza tiene que saberlo.
+    """
+    items = [
+        {"name": "web", "qty": 1, "flavor": "s6.large.2",
+         "region": "la-south-2", "system_disk": {"size_gb": 40}},
+        {"name": "db", "qty": 1, "flavor": "s6.large.2",
+         "region": "cn-north-4", "system_disk": {"size_gb": 40}},
+    ]
+    flota = quote_fleet.quote_fleet(items, region="la-south-2", allow_bss=False)
+    assert any("cross-region" in w for w in flota.result.warnings)
+    assert any("la-south-2" in w and "cn-north-4" in w for w in flota.result.warnings)
+
+
+def test_inventario_en_una_sola_region_no_avisa():
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    assert not any("cross-region" in w for w in flota.result.warnings)
+
+
+
 def test_el_excel_de_un_paquete_suelto_no_agrega_la_columna():
     """Una cotización de una sola máquina no tiene por qué mostrar una columna
     repetida y vacía."""
