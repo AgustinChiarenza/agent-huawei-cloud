@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -71,6 +72,20 @@ def _args_de(tool_call: dict) -> dict:
         return {}
 
 
+# El agente a veces escribe "Descargar: /api/quote/final/export" sin haber
+# llamado ninguna tool. Eso es una URL inventada — no existe. Acá lo
+# detectamos para obligarlo a llamar la tool de cotización.
+_RE_URL_FAKE = re.compile(r"/api/quote/|/export\b|\.xlsx\b", re.IGNORECASE)
+_COTIZAR_TOOLS = {"cotizar_ecs", "cotizar_infra", "cotizar_factura"}
+
+
+def _url_inventada(texto: str, pasos: list[Paso]) -> bool:
+    """True si el agente escribió una URL de Excel sin llamar una tool de cotización."""
+    if not _RE_URL_FAKE.search(texto):
+        return False
+    return not any(p.tool in _COTIZAR_TOOLS for p in pasos)
+
+
 async def correr(
     messages: list[dict],
     tools: list[dict],
@@ -111,6 +126,20 @@ async def correr(
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
             res.texto = msg.get("content") or msg.get("reasoning_content") or ""
+            # Guard: si el agente escribe una URL de Excel sin haber llamado
+            # una tool de cotización, la URL es inventada. Le decimos que
+            # llame la tool en vez de devolver una respuesta con un link falso.
+            if _url_inventada(res.texto, res.pasos):
+                logger.warning("agent.loop: URL inventada detectada — re-prompting")
+                historial.append({"role": "assistant", "content": res.texto})
+                historial.append({"role": "user", "content": (
+                    "Esa URL no existe — no llamaste ninguna tool de cotización "
+                    "en este turno. Para generar un Excel tenés que llamar "
+                    "`cotizar_factura` con los items. Si ya tenés los items "
+                    "del turno anterior, pasalos corregidos. Si no los tenés, "
+                    "pediselos al usuario. NUNCA escribas URLs de memoria."
+                )})
+                continue
             return res
 
         # El mensaje del asistente con los tool_calls tiene que quedar en el
