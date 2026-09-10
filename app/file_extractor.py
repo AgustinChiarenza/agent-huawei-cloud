@@ -40,6 +40,26 @@ MAX_CHARS = 50_000  # Limit extracted text to avoid token overflow
 MAX_ROWS = 2_000    # Un export de inventario con más filas que esto no es un inventario
 
 
+def _truncate(text: str) -> str:
+    """Corta a MAX_CHARS sin partir palabras y deja marca visible.
+
+    Antes cada extractor hacía `text[:MAX_CHARS]` y chau: cortaba a media
+    palabra y no dejaba rastro. El modelo recibía un texto que terminaba
+    abruptamente y no sabía que faltaba —intentaba cotizarlo como si estuviera
+    completo. Ahora se corta en el último espacio antes del límite y se agrega
+    una línea que dice cuánto se recortó.
+    """
+    if len(text) <= MAX_CHARS:
+        return text
+    # Último espacio antes del límite: no partir media palabra.
+    corte = text.rfind(" ", 0, MAX_CHARS)
+    if corte < MAX_CHARS // 2:
+        corte = MAX_CHARS  # si el espacio está muy atrás, cortar igual
+    original = len(text)
+    return (text[:corte].rstrip()
+            + f"\n… [truncated — {original} chars total, showing first {corte}]")
+
+
 def _tipo(mimetype: str, filename: str) -> str | None:
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     # La extensión gana: el mimetype del browser miente más seguido que el
@@ -67,7 +87,7 @@ def extract_text(content: bytes, mimetype: str, filename: str = "") -> str:
     if file_type == "csv":
         return _extract_csv(content)
     if file_type == "text":
-        return content.decode("utf-8", errors="replace")[:MAX_CHARS]
+        return _truncate(content.decode("utf-8", errors="replace"))
 
     return ""
 
@@ -84,7 +104,7 @@ def _extract_pdf(content: bytes) -> str:
 
     full_text = "\n\n".join(pages)
     logger.info("PDF extracted: %d pages, %d chars", len(reader.pages), len(full_text))
-    return full_text[:MAX_CHARS]
+    return _truncate(full_text)
 
 
 def _extract_docx(content: bytes) -> str:
@@ -101,7 +121,7 @@ def _extract_docx(content: bytes) -> str:
                 paragraphs.append(" | ".join(celdas))
     full_text = "\n".join(paragraphs)
     logger.info("DOCX extracted: %d bloques, %d chars", len(paragraphs), len(full_text))
-    return full_text[:MAX_CHARS]
+    return _truncate(full_text)
 
 
 def _fila_texto(valores) -> str:
@@ -132,7 +152,7 @@ def _extract_xlsx(content: bytes) -> str:
     wb.close()
     texto = "\n".join(partes)
     logger.info("XLSX extracted: %d hojas, %d filas, %d chars", hojas, filas, len(texto))
-    return texto[:MAX_CHARS]
+    return _truncate(texto)
 
 
 def _extract_csv(content: bytes) -> str:
@@ -151,4 +171,4 @@ def _extract_csv(content: bytes) -> str:
             filas.append(_fila_texto(fila))
     texto = "\n".join(filas)
     logger.info("CSV extracted: %d filas, %d chars", len(filas), len(texto))
-    return texto[:MAX_CHARS]
+    return _truncate(texto)
