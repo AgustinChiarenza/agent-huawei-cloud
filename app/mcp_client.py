@@ -552,6 +552,7 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                 "consultar_inventario": "Consultando el inventario",
                 "cotizar_ecs": "Cotizando",
                 "cotizar_infra": "Cotizando la infra",
+                "cotizar_factura": "Cotizando la factura",
             }.get(paso.tool, f"Consultando {paso.tool}")
             on_progress({"type": "tool_step", "tool": paso.tool, "ok": paso.ok,
                          "ms": paso.ms, "label": legible})

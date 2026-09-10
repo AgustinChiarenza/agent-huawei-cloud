@@ -647,6 +647,10 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
                 except TimeoutError:
                     if tarea_tools.done():
                         break
+                    # Keepalive: cotizar_factura (flavor resolver + BSS) puede
+                    # tardar 30-60 s sin emitir eventos. Sin esto el stream
+                    # queda mudo y Safari suelta "Load failed".
+                    yield {"type": "keepalive"}
             while not cola_tools.empty():
                 yield cola_tools.get_nowait()
             call_result = await tarea_tools
@@ -750,6 +754,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             except TimeoutError:
                 if tarea.done():
                     break
+                yield {"type": "keepalive"}
         while not cola.empty():          # lo que haya quedado al terminar
             yield cola.get_nowait()
         pipeline_result = await tarea
