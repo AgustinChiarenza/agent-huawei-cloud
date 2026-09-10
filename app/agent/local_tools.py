@@ -8,13 +8,22 @@ mismo `ejecutar` del loop, antes de que la llamada salga hacia el MCP.
 El JSON Schema de abajo es lo único que el modelo va a leer, así que las dos
 reglas del dominio están escritas ahí y no sólo en el código: si el schema no
 dice que la EIP es opcional, el modelo va a inventarle una a cada cotización.
+
+Son dos tools y la diferencia importa: `cotizar_ecs` es un paquete (una máquina,
+o N iguales); `cotizar_infra` es el inventario de un cliente (N máquinas
+distintas, un total, un costo por servidor). Cotizar una infra llamando N veces
+a la primera obliga al modelo a sumar los totales él, y suma mal.
+
+Las dos guardan la cotización a nombre del usuario del request y devuelven el
+link del Excel: desde el chat se baja la misma planilla que desde el formulario.
 """
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from .. import flavor_resolver
+from .. import flavor_resolver, quote_fleet, quote_store, user_ctx
+from ..database import SessionLocal
 from ..flavor_resolver import FlavorError
 from ..quote_pricing import PERIOD_MONTH, PERIOD_YEAR, VOLUME_TYPES
 from ..quote_service import (
@@ -31,6 +40,7 @@ from ..quote_service import (
 logger = logging.getLogger(__name__)
 
 COTIZAR_ECS = "cotizar_ecs"
+COTIZAR_INFRA = "cotizar_infra"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -101,10 +111,79 @@ _SCHEMA: dict[str, Any] = {
         "period_type": {"type": ["integer", "null"], "enum": [PERIOD_MONTH, PERIOD_YEAR, None],
                         "description": f"Sólo con prepaid: {PERIOD_MONTH}=mensual, {PERIOD_YEAR}=anual."},
         "period_num": {"type": "integer", "minimum": 1, "default": 1},
+        "name": {"type": "string", "description": (
+            "Nombre de la cotización, para el Excel y el listado. Si el usuario "
+            "nombró al cliente o el proyecto, usalo."
+        )},
     },
     # Ni `flavor` ni `system_disk` son obligatorios: se puede pedir por vCPU/RAM,
     # y el disco tiene tipo por defecto. Lo único sin default es la región.
     "required": ["region"],
+}
+
+
+# --- Cotizar una infra entera -----------------------------------------------
+#
+# El caso real es "te paso el inventario del cliente y decime cuánto sale en
+# Huawei": una planilla con 12 servidores distintos. Con `cotizar_ecs` eso son 12
+# llamadas y 12 totales que el modelo tiene que sumar —y suma mal—. Acá va todo
+# junto y el total lo hace la app.
+
+_ITEM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "description": (
+            "Nombre del servidor como figura en el inventario del cliente "
+            "('web-01', 'Base de datos', 'App server'). Se usa para mostrar "
+            "cuánto sale cada uno."
+        )},
+        "qty": {"type": "integer", "minimum": 1, "default": 1,
+                "description": "Cuántas máquinas iguales. Agrupá las idénticas acá."},
+        "vcpus": {"type": "integer", "minimum": 1,
+                  "description": "vCPU por máquina. Va con ram_gb."},
+        "ram_gb": {"type": "number", "minimum": 0.5,
+                   "description": "RAM por máquina en GB. Va con vcpus."},
+        "flavor": {"type": "string", "description": (
+            "Sólo si el inventario ya trae un flavor de Huawei. Si trae CPU y "
+            "memoria (lo normal en un inventario de VMware, AWS u on-premise), "
+            "mandá vcpus y ram_gb y la tool elige."
+        )},
+        "os_type": {"type": "string", "enum": sorted(OS_SUFFIX), "default": "linux"},
+        "system_disk": dict(_DISK_SCHEMA, description=(
+            "Disco de sistema POR MÁQUINA. Omitilo si el inventario no lo dice: "
+            "se cotizan 40 GB de propósito general."
+        )),
+        "data_disks": {"type": "array", "items": _DISK_SCHEMA, "default": [],
+                       "description": "Discos de datos por máquina, si el inventario los trae."},
+        "eip_mbps": {"type": ["integer", "null"], "minimum": 1, "description": (
+            "Ancho de banda de IP pública en Mbps. Sólo para las máquinas que "
+            "el inventario marca como públicas o expuestas a internet."
+        )},
+        "region": {"type": "string", "description": (
+            "Sólo si ESE servidor va a otra región que el resto. Normalmente se "
+            "omite y vale la región de la cotización."
+        )},
+    },
+    "required": ["name"],
+}
+
+_INFRA_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "region": {"type": "string", "description": "Región de destino, ej. la-south-2."},
+        "items": {"type": "array", "minItems": 1, "items": _ITEM_SCHEMA,
+                  "description": "Un renglón por servidor (o por grupo de servidores iguales)."},
+        "billing_mode": {"type": "string", "enum": ["on_demand", "prepaid", "reserved"],
+                         "default": "on_demand"},
+        "period_type": {"type": ["integer", "null"], "enum": [PERIOD_MONTH, PERIOD_YEAR, None],
+                        "description": f"Sólo con prepaid: {PERIOD_MONTH}=mensual, {PERIOD_YEAR}=anual."},
+        "period_num": {"type": "integer", "minimum": 1, "default": 1},
+        "name": {"type": "string", "description": (
+            "Nombre de la cotización, para el Excel y el listado. Si el usuario "
+            "nombró al cliente, usalo ('Migración ACME')."
+        )},
+    },
+    "required": ["region", "items"],
 }
 
 
@@ -134,22 +213,69 @@ def definiciones() -> list[dict]:
                 "size_gb=40, no 120.\n"
                 "Cuando la respuesta traiga `flavor_elegido`, decí qué flavor salió y "
                 "contra qué compitió — sobre todo si había uno más barato descartado por "
-                "ser burstable: eso el que cotiza lo tiene que saber."
+                "ser burstable: eso el que cotiza lo tiene que saber.\n"
+                "Si la respuesta trae `excel_url`, cerrá pasándole ese link al usuario "
+                "tal cual vino, para que se baje la cotización en Excel.\n"
+                "Para varios servidores DISTINTOS (el inventario de un cliente) no llames "
+                "a esta tool varias veces: usá `cotizar_infra`, que los cotiza juntos y "
+                "saca un solo total."
             ),
             "parameters": _SCHEMA,
+        },
+    }, {
+        "type": "function",
+        "function": {
+            "name": COTIZAR_INFRA,
+            "description": (
+                "Cotiza una infraestructura ENTERA en Huawei Cloud: varios servidores "
+                "distintos en una sola cotización, con el costo de cada uno y el total "
+                "de todo. Devuelve además un Excel descargable.\n\n"
+                "Usala cuando el usuario pasa el inventario de un cliente —una planilla, "
+                "un listado, un párrafo con varias máquinas— y pregunta cuánto saldría en "
+                "Huawei. Ejemplo: 'te paso la infra de este cliente: 2 web de 4 vCPU 8 GB, "
+                "1 base de datos de 8 vCPU 32 GB con 500 GB de disco, 3 workers de 2 vCPU "
+                "4 GB' son 3 renglones de `items`, con qty 2, 1 y 3.\n\n"
+                "Reglas, aplicalas sin preguntar:\n"
+                "1. Un renglón por tipo de servidor; las máquinas idénticas se agrupan con "
+                "qty. No repitas el mismo renglón N veces.\n"
+                "2. Los tamaños del inventario son POR MÁQUINA, no del grupo.\n"
+                "3. CPU y memoria del inventario van como vcpus y ram_gb: la tool elige el "
+                "flavor de cómputo general más barato que cumpla. No traduzcas vos a un "
+                "código de flavor.\n"
+                "4. Disco sin tipo = propósito general. IP pública sólo para las máquinas "
+                "que el inventario marca como públicas.\n"
+                "5. Si una fila del inventario no se entiende, mandá el resto igual: vuelve "
+                "en `no_cotizados` con el motivo y se lo decís al usuario.\n"
+                "Al responder, mostrá el costo por servidor además del total, decí si el "
+                "precio salió de la cuenta (bss) o del catálogo de lista, y pasá el link "
+                "del Excel (`excel_url`) tal cual vino."
+            ),
+            "parameters": _INFRA_SCHEMA,
         },
     }]
 
 
 def es_local(nombre: str) -> bool:
-    return nombre == COTIZAR_ECS
+    return nombre in (COTIZAR_ECS, COTIZAR_INFRA)
 
 
-async def ejecutar(nombre: str, args: dict) -> dict:
-    """Ejecuta una tool local. Misma forma de retorno que `mcp_client.call_tool`."""
-    if nombre != COTIZAR_ECS:
-        return {"ok": False, "error": f"tool local desconocida: {nombre}"}
+async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
+    """Ejecuta una tool local. Misma forma de retorno que `mcp_client.call_tool`.
+
+    `on_artifact` recibe el Excel cuando la cotización queda guardada. El chat lo
+    usa para mostrar el botón de descarga sin depender de que el modelo copie
+    bien la URL en su respuesta.
+    """
+    if nombre == COTIZAR_ECS:
+        return await _ejecutar_ecs(args, on_artifact)
+    if nombre == COTIZAR_INFRA:
+        return await _ejecutar_infra(args, on_artifact)
+    return {"ok": False, "error": f"tool local desconocida: {nombre}"}
+
+
+async def _ejecutar_ecs(args: dict, on_artifact=None) -> dict:
     import asyncio
+    args = {**args, "region": _region(args)}
     try:
         flavor, notas_flavor = await asyncio.to_thread(_resolver_flavor, args)
     except FlavorError as e:
@@ -172,7 +298,104 @@ async def ejecutar(nombre: str, args: dict) -> dict:
         # Que el modelo pueda decir POR QUE eligio ese flavor y que descarto:
         # "el mas barato" sin mostrar contra que compitio no se puede defender.
         salida["flavor_elegido"] = notas_flavor
+
+    nombre_cot = str(args.get("name") or "").strip() or f"ECS {req.flavor} x{req.qty}"
+    _publicar(salida, nombre_cot, req.region, args, result, on_artifact)
     return {"ok": True, "result": salida}
+
+
+async def _ejecutar_infra(args: dict, on_artifact=None) -> dict:
+    """Cotiza el inventario completo: N servidores, un total, un Excel."""
+    import asyncio
+    items = args.get("items") or []
+    if not isinstance(items, list):
+        return {"ok": False, "error": "`items` tiene que ser una lista de servidores"}
+    region = _region(args)
+    try:
+        flota = await asyncio.to_thread(
+            quote_fleet.quote_fleet, items, region,
+            args.get("billing_mode") or "on_demand", args.get("period_type"),
+            int(args.get("period_num") or 1), None, True,
+        )
+    except (QuoteError, FlavorError) as e:
+        return {"ok": False, "error": str(e)}
+    except (TypeError, ValueError, KeyError) as e:
+        return {"ok": False, "error": f"argumentos inválidos: {e}"}
+
+    salida = {
+        "servidores": [{
+            "nombre": it.name,
+            "flavor": it.req.flavor,
+            "cantidad": it.req.qty,
+            "vcpu_ram": _specs_de(it),
+            "subtotales_por_moneda": it.totals,
+            **({"como_se_eligio_el_flavor": it.flavor_choice} if it.flavor_choice else {}),
+        } for it in flota.items],
+        "totales_por_moneda": flota.result.totals,
+        "modo": flota.result.billing_mode,
+        "fuente": flota.result.source,
+        "avisos": flota.result.warnings,
+    }
+    if flota.errores:
+        # Los que no se pudieron cotizar van aparte y con el motivo: si quedaran
+        # sólo en los avisos el modelo los pasa por alto y el usuario cree que
+        # el total cubre su inventario entero.
+        salida["no_cotizados"] = [{"nombre": n, "motivo": m} for n, m in flota.errores]
+
+    nombre_cot = str(args.get("name") or "").strip() or "Infra quote"
+    _publicar(salida, nombre_cot, region, args, flota.result, on_artifact)
+    return {"ok": True, "result": salida}
+
+
+def _region(args: dict) -> str:
+    """La región del pedido, o la de la cuenta conectada.
+
+    El usuario que cotiza por chat casi nunca nombra la región —trabaja en una—
+    y el modelo, obligado por el schema, inventaba una. Cotizar contra una región
+    que no es la suya da otro precio y no se nota.
+    """
+    if args.get("region"):
+        return str(args["region"])
+    from .. import credentials
+    creds = credentials.resolve_creds()
+    return getattr(creds, "region", "") or ""
+
+
+def _specs_de(it) -> str:
+    e = (it.flavor_choice or {}).get("elegido") or {}
+    return f"{e['vcpus']} vCPU, {e['ram_gb']} GB" if e else ""
+
+
+def _publicar(salida: dict, nombre: str, region: str, pedido: dict,
+              result, on_artifact=None) -> None:
+    """Guarda la cotización y le cuelga el link del Excel a la respuesta.
+
+    Si no se puede guardar (sin usuario en contexto, o la DB falla) la cotización
+    igual se devuelve: el número es lo que se pidió, el Excel es un extra. Lo que
+    NO se hace es devolver una URL que no existe.
+    """
+    uid = user_ctx.get_user_id()
+    if uid is None:
+        return
+    try:
+        with SessionLocal() as db:
+            qid = quote_store.guardar(db, uid, nombre, region, pedido, result)
+    except Exception as e:  # noqa: BLE001 — el Excel es un extra, la cotización no
+        logger.warning("no se pudo guardar la cotización del chat: %s", e)
+        return
+    url = quote_store.export_url(qid)
+    salida["quote_id"] = qid
+    salida["excel_url"] = url
+    salida["excel_hint"] = (
+        "Cotización guardada. Pasale este link al usuario para que baje el Excel."
+    )
+    if on_artifact is not None:
+        try:
+            on_artifact({"type": "quote_ready", "quote_id": qid, "url": url,
+                         "name": nombre, "totals": result.totals,
+                         "source": result.source})
+        except Exception as e:  # noqa: BLE001
+            logger.debug("on_artifact falló: %s", e)
 
 
 def _resolver_flavor(args: dict) -> tuple[str | None, dict | None]:

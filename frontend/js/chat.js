@@ -5,6 +5,7 @@ import { appendMessage, renderContentWithFiles } from "./render.js";
 import { showTfActionBar } from "./terraform.js";
 import { saveDraft } from "./draft.js";
 import { buildMessage } from "./files.js";
+import { downloadXlsx } from "./quote.js?v=4";
 import { loadConversations } from "./conversations.js";
 
 export async function sendMessage(textOverride) {
@@ -172,6 +173,10 @@ async function sendTerraformStream(rawText, text) {
             ? `${ev.label} — listo${ev.ms ? ` (${(ev.ms / 1000).toFixed(1)}s)` : ""}`
             : `${ev.label} — sin resultado`;
           renderLive(true);
+        } else if (ev.type === "quote_ready") {
+          // La cotización quedó guardada: el Excel se ofrece acá y no dentro
+          // del texto del modelo, que puede reescribir la URL.
+          appendQuoteCard(ev);
         } else if (ev.type === "cost_estimate" && ev.delta) {
           const d = ev.delta;
           const delta = d.monthly_delta || 0;
@@ -229,6 +234,66 @@ async function sendTerraformStream(rawText, text) {
     saveDraft(rawText);
   }
 }
+
+// El modelo a veces escribe el link del Excel en su propia respuesta. Un <a>
+// común ahí devuelve 401: el endpoint pide el bearer. Se intercepta y se baja
+// con auth, así el link que escribió el modelo funciona igual que el botón.
+const EXPORT_RE = /\/api\/quote\/\d+\/export\.xlsx$/;
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("#messages a[href]");
+  if (!a || !EXPORT_RE.test(new URL(a.href, location.origin).pathname)) return;
+  e.preventDefault();
+  downloadXlsx(new URL(a.href, location.origin).pathname, { method: "GET" }, "quote.xlsx")
+    .catch((err) => appendMessage("error", `No se pudo bajar el Excel: ${err.message}`));
+});
+
+
+/** Tarjeta de descarga de una cotización que hizo el agente.
+ *
+ *  El endpoint del Excel pide el bearer, así que un link común devolvería 401:
+ *  la descarga va por fetch con auth, igual que en la vista del cotizador.
+ */
+function appendQuoteCard(ev) {
+  const totales = Object.entries(ev.totals || {});
+  const monto = totales.length
+    ? totales.map(([cur, val]) => `${cur} ${Number(val).toFixed(2)}`).join(" + ")
+    : "no priced lines";
+  const fuente = ev.source === "bss"
+    ? "Priced with your account rate"
+    : (ev.source === "catalog" ? "Priced with the list catalog" : "Mixed price sources");
+
+  const div = document.createElement("div");
+  div.className = "msg quote-card";
+  div.innerHTML = `
+    <div class="quote-card-head">
+      <span class="quote-card-name">${esc(ev.name || "Quote")}</span>
+      <span class="quote-card-total">${esc(monto)}</span>
+    </div>
+    <div class="quote-card-foot">
+      <span class="quote-card-source">${esc(fuente)}</span>
+      <button type="button" class="quote-card-btn">Download .xlsx</button>
+    </div>`;
+
+  const btn = div.querySelector(".quote-card-btn");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const antes = btn.textContent;
+    btn.textContent = "Building the file…";
+    try {
+      await downloadXlsx(ev.url, { method: "GET" }, `${ev.name || "quote"}.xlsx`);
+      btn.textContent = "Downloaded";
+    } catch (err) {
+      btn.textContent = `Failed: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      setTimeout(() => { btn.textContent = antes; }, 4000);
+    }
+  });
+
+  document.getElementById("messages").appendChild(div);
+  scrollToBottom();
+}
+
 
 /** Chat con voz: envía texto y reproduce TTS del response. */
 export async function sendMessageWithVoice(text) {

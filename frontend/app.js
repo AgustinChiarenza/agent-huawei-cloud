@@ -5,7 +5,7 @@
 import { loadAgents, selectAgent } from "./js/agents.js";
 import { loadConversations, openConversation } from "./js/conversations.js";
 import { loadMCPStatus } from "./js/mcp.js";
-import { sendMessage } from "./js/chat.js?v=53";
+import { sendMessage } from "./js/chat.js?v=54";
 import { toggleRecording } from "./js/voice.js";
 import { handleFileSelect, clearFileAttachment } from "./js/files.js";
 import { restoreDraft } from "./js/draft.js";
@@ -15,7 +15,7 @@ import { initObs, showObsView, hideObsView, showFinopsView, hideFinopsView } fro
 import { initModules, showModulesView, hideModulesView } from "./js/modules.js";
 import { initPolicy, showPolicyView, hidePolicyView } from "./js/policy.js";
 import { initProm, showPromView, hidePromView } from "./js/prom.js";
-import { initQuote, showQuoteView, hideQuoteView } from "./js/quote.js?v=3";
+import { initQuote, showQuoteView, hideQuoteView } from "./js/quote.js?v=4";
 import { initRunsDropdown } from "./js/runs.js";
 import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.js";
 import { initPulse } from "./js/pulse.js";

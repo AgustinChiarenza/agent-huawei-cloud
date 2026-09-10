@@ -6,9 +6,11 @@ export function handleFileSelect(input) {
   const file = input.files[0];
   if (!file) return;
 
+  // Un inventario de cliente llega casi siempre en planilla, no en PDF.
   const ext = file.name.split(".").pop().toLowerCase();
-  if (!["pdf", "docx", "doc"].includes(ext)) {
-    appendMessage("error", "Solo se soportan archivos PDF y Word (.docx)");
+  const OK = ["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "csv", "tsv", "txt", "md"];
+  if (!OK.includes(ext)) {
+    appendMessage("error", `Formato no soportado (.${ext}). Se aceptan: ${OK.join(", ")}`);
     input.value = "";
     return;
   }
@@ -30,7 +32,7 @@ export function handleFileSelect(input) {
       removeExtractingMsg();
       state.attachedFileText = data.text;
       state.attachedFileName = data.filename;
-      appendMessage("tool-info", `Archivo cargado: ${data.filename} (${data.chars} caracteres). Escribi tu pregunta sobre el documento.`);
+      appendMessage("tool-info", `Archivo cargado: ${data.filename} (${data.chars} caracteres). Preguntá lo que quieras — si es un inventario, pedí que te lo cotice en Huawei.`);
     })
     .catch((err) => {
       removeExtractingMsg();

@@ -28,6 +28,7 @@ from . import (
     observability_service,
     seed,
     terraform_executor,
+    user_ctx,
 )
 from . import auth as auth_module
 from . import rate_limit as rate_limit_module
@@ -238,6 +239,9 @@ async def _cloud_creds_mw(request, call_next):
         )
     cred_id = int(cred_id_raw) if cred_id_raw else None
     credentials.set_request_credential_id(cred_id)
+    # Quién pidió: las tools locales del agente (cotizar) guardan a nombre del
+    # usuario y no reciben el `User` por parámetro. Ver `user_ctx`.
+    user_ctx.set_user_id(uid)
     if uid is not None:
         try:
             with SessionLocal() as db:
@@ -255,6 +259,7 @@ async def _cloud_creds_mw(request, call_next):
     finally:
         credentials.set_request_creds(None)
         credentials.set_request_credential_id(None)
+        user_ctx.set_user_id(None)
 
 
 @app.middleware("http")
@@ -922,7 +927,7 @@ async def extract_file(file: UploadFile = File(...)):
     logger.info("File upload: %s (%s, %d bytes)", filename, mimetype, len(content))
 
     try:
-        text = file_extractor.extract_text(content, mimetype)
+        text = file_extractor.extract_text(content, mimetype, filename)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

@@ -1,0 +1,193 @@
+"""Cotiza una infraestructura entera: N servidores distintos, un solo total.
+
+`quote_service` cotiza **un** paquete —una máquina, o N iguales—. Cuando llega
+el inventario de un cliente ("un web de 4 vCPU, dos apps de 8, una base de 16
+con 500 GB de disco") eso son varios paquetes distintos que hay que sumar.
+
+Tres decisiones del módulo:
+
+- **Se ratea una sola vez.** Las líneas de todos los servidores se juntan y van
+  en un solo `price_package`. Cotizar servidor por servidor serían N llamadas a
+  BSS, que es lo que hace lento al cotizador —y BSS ya ratea en lote.
+- **Cada línea sabe de qué servidor es** (`QuoteLine.group`). Sin eso el Excel
+  es una lista de 30 renglones donde no se puede ver cuánto sale el de base de
+  datos, que es justo lo que se pregunta al recibir una cotización de infra.
+- **Un servidor que no se puede cotizar no cancela la cotización.** Queda con su
+  motivo en `errores` y los demás se cotizan igual. Un inventario real trae
+  siempre alguna fila rara; abortar entero por una obliga a limpiar el archivo a
+  mano antes de saber cuánto sale el resto.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from . import flavor_resolver
+from .flavor_resolver import FlavorError
+from .quote_pricing import QuoteLine, QuoteResult, compute_totals, price_package
+from .quote_service import (
+    DEFAULT_SYSTEM_DISK_GB,
+    Disk,
+    EcsQuoteRequest,
+    QuoteError,
+    build_lines,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_ITEMS = 60
+
+
+@dataclass
+class FleetItem:
+    """Un servidor (o un grupo de servidores iguales) del inventario."""
+    name: str
+    req: EcsQuoteRequest
+    flavor_choice: dict | None = None
+    totals: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class FleetResult:
+    result: QuoteResult
+    items: list[FleetItem] = field(default_factory=list)
+    # Servidores que no se pudieron cotizar: (nombre, motivo).
+    errores: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _nombre(raw: dict, i: int) -> str:
+    n = str(raw.get("name") or "").strip()
+    return n or f"Server {i}"
+
+
+def a_request(raw: dict, region_default: str = "", billing_mode: str = "on_demand",
+              period_type: int | None = None, period_num: int = 1) -> EcsQuoteRequest:
+    """Un renglón del inventario -> pedido de cotización.
+
+    El modo de facturación es de la cotización entera, no del renglón: nadie
+    cotiza media infra prepaga y media por demanda, y dejarlo por ítem invita al
+    modelo a mezclarlos sin que se lo pidan.
+    """
+    sd = raw.get("system_disk") or {}
+    return EcsQuoteRequest(
+        region=str(raw.get("region") or region_default or ""),
+        flavor=str(raw.get("flavor") or ""),
+        system_disk=Disk(sd.get("type") or "",
+                         int(sd.get("size_gb") or DEFAULT_SYSTEM_DISK_GB)),
+        qty=int(raw.get("qty") or 1),
+        os_type=str(raw.get("os_type") or "linux"),
+        data_disks=[Disk(d.get("type") or "", int(d["size_gb"]))
+                    for d in (raw.get("data_disks") or [])],
+        eip_mbps=raw.get("eip_mbps"),
+        eip_type=str(raw.get("eip_type") or "5_bgp"),
+        billing_mode=billing_mode,
+        period_type=period_type,
+        period_num=period_num,
+    )
+
+
+def _resolver(raw: dict, req: EcsQuoteRequest) -> dict | None:
+    """Elige el flavor si el renglón vino por vCPU/RAM. Devuelve cómo lo eligió."""
+    if req.flavor:
+        return None
+    vcpus, ram = raw.get("vcpus"), raw.get("ram_gb")
+    if not vcpus or not ram:
+        raise FlavorError("falta el flavor, o vcpus y ram_gb para elegir uno")
+    r = flavor_resolver.resolve(region=req.region, vcpus=int(vcpus),
+                                ram_gb=float(ram), os_type=req.os_type)
+    if r.elegido is None or r.elegido.flavor is None:
+        raise FlavorError("; ".join(r.notas) or "no hay flavor que cumpla esos specs")
+    req.flavor = r.elegido.flavor.name
+
+    def breve(c) -> dict:
+        d = {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
+             "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly}
+        if c.flavor.salvedad:
+            d["salvedad"] = c.flavor.salvedad
+        return d
+
+    return {
+        "elegido": breve(r.elegido),
+        "alternativas": [breve(c) for c in r.alternativas],
+        "descartados_por_familia": [breve(c) for c in r.descartados],
+        "coincidencia_exacta": r.exacto,
+        "notas": r.notas,
+    }
+
+
+def preparar(items: list[dict], region: str = "", billing_mode: str = "on_demand",
+             period_type: int | None = None, period_num: int = 1
+             ) -> tuple[list[FleetItem], list[tuple[str, str]]]:
+    """Valida y resuelve cada renglón. Devuelve (los que se pueden cotizar, los que no)."""
+    if not items:
+        raise QuoteError("the inventory is empty: there is nothing to quote")
+    if len(items) > MAX_ITEMS:
+        raise QuoteError(
+            f"the inventory has {len(items)} rows and the limit is {MAX_ITEMS}. "
+            "Split it, or group identical servers with qty."
+        )
+    listos: list[FleetItem] = []
+    errores: list[tuple[str, str]] = []
+    for i, raw in enumerate(items, 1):
+        nombre = _nombre(raw, i)
+        try:
+            req = a_request(raw, region, billing_mode, period_type, period_num)
+            eleccion = _resolver(raw, req)
+            req.validate()
+        except (QuoteError, FlavorError, TypeError, ValueError, KeyError) as e:
+            # Una fila rara no tumba el inventario entero: se anota el motivo.
+            errores.append((nombre, str(e)))
+            continue
+        listos.append(FleetItem(name=nombre, req=req, flavor_choice=eleccion))
+    if not listos:
+        detalle = "; ".join(f"{n}: {m}" for n, m in errores)
+        raise QuoteError(f"no row could be quoted. {detalle}")
+    return listos, errores
+
+
+def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_demand",
+                period_type: int | None = None, period_num: int = 1,
+                client=None, allow_bss: bool = True) -> FleetResult:
+    """Cotiza el inventario completo y devuelve un resultado con todo junto."""
+    listos, errores = preparar(items, region, billing_mode, period_type, period_num)
+
+    lineas_por_item: list[list[QuoteLine]] = []
+    for it in listos:
+        lns = build_lines(it.req)
+        for ln in lns:
+            ln.group = it.name
+        lineas_por_item.append(lns)
+
+    # El rating es por región: BSS cotiza contra una. Casi siempre hay una sola,
+    # pero un inventario puede repartirse en dos y sumarlas mal sería peor que
+    # hacer dos llamadas.
+    por_region: dict[str, list[QuoteLine]] = {}
+    for lns in lineas_por_item:
+        for ln in lns:
+            por_region.setdefault(ln.region, []).append(ln)
+
+    total = QuoteResult(lines=[], billing_mode=billing_mode, period_type=period_type,
+                        period_num=period_num)
+    fuentes: set[str] = set()
+    for reg, lns in por_region.items():
+        parcial = price_package(lns, region=reg, billing_mode=billing_mode,
+                                period_type=period_type, period_num=period_num,
+                                client=client, allow_bss=allow_bss)
+        fuentes.add(parcial.source)
+        total.warnings.extend(parcial.warnings)
+
+    # Las líneas van en el orden del inventario, no en el del rateo: el que lee
+    # el Excel busca su servidor, no la región.
+    total.lines = [ln for lns in lineas_por_item for ln in lns]
+    total.totals = compute_totals(total.lines)
+    # Si una región coteó con BSS y otra cayó al catálogo, la cotización entera
+    # es mixta y decir "bss" a secas sería mentir sobre la mitad.
+    total.source = fuentes.pop() if len(fuentes) == 1 else "mixed"
+
+    for it, lns in zip(listos, lineas_por_item, strict=True):
+        it.totals = compute_totals(lns)
+
+    for nombre, motivo in errores:
+        total.warnings.append(f"{nombre}: not quoted — {motivo}")
+
+    return FleetResult(result=total, items=listos, errores=errores)

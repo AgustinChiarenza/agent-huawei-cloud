@@ -110,6 +110,10 @@ class QuoteLine:
     size: int | None = None
     label: str = ""
     availability_zone: str | None = None
+    # A qué servidor del inventario pertenece la línea. Vacío cuando se cotiza
+    # un paquete suelto; con nombre cuando la cotización es de una infra entera
+    # y hay que poder decir cuánto sale CADA máquina, no sólo el total.
+    group: str = ""
 
     # Resultado del rating (lo llena el pricer).
     unit_price: float | None = None

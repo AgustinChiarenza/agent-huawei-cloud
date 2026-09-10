@@ -49,6 +49,16 @@ _COLS = [
     ("Note", 52),
 ]
 
+# La columna del servidor sólo aparece cuando la cotización es de una infra con
+# varios servidores. En una cotización de un paquete suelto sería una columna
+# repetida y vacía.
+_GROUP_COL = ("Server", 20)
+
+
+def _cols_for(lines) -> list[tuple[str, int]]:
+    return ([_GROUP_COL] + _COLS) if any(getattr(ln, "group", "") for ln in lines) else list(_COLS)
+
+
 _KIND_LABEL = {"ecs": "ECS", "evs": "EVS (disk)", "eip": "EIP (IP)",
                "eip_bw": "EIP (bandwidth)"}
 _KIND_UNIT = {"evs": "GB", "eip_bw": "Mbps"}
@@ -79,6 +89,37 @@ def _mode_text(result: QuoteResult) -> str:
     return txt
 
 
+def _per_server(ws, result, row: int, ix: dict[str, int]) -> int:
+    """Bloque de subtotal por servidor.
+
+    Es la pregunta que se hace primero al recibir la cotización de una infra:
+    no "cuánto sale todo" —eso está abajo— sino "cuánto me sale la base de
+    datos". Con 30 renglones sueltos hay que sumarlos a mano.
+    """
+    porservidor: dict[str, dict[str, float]] = {}
+    for ln in result.lines:
+        if ln.amount is None:
+            continue
+        acc = porservidor.setdefault(ln.group or "—", {})
+        cur = ln.currency or "?"
+        acc[cur] = round(acc.get(cur, 0.0) + ln.amount, 2)
+    if not porservidor:
+        return row
+
+    row += 1
+    ws.cell(row=row, column=1, value="Cost per server").font = _LABEL_FONT
+    row += 1
+    for nombre, totales in porservidor.items():
+        for currency, total in sorted(totales.items()):
+            ws.cell(row=row, column=1, value=nombre)
+            c = ws.cell(row=row, column=ix["Subtotal"], value=total)
+            c.number_format = "#,##0.00"
+            c.alignment = Alignment(horizontal="right")
+            ws.cell(row=row, column=ix["Currency"], value=currency)
+            row += 1
+    return row
+
+
 def build_workbook(result: QuoteResult, name: str, region: str,
                    created_at: datetime | None = None) -> Workbook:
     wb = Workbook()
@@ -103,8 +144,13 @@ def build_workbook(result: QuoteResult, name: str, region: str,
         row += 1
 
     row += 1
+    cols = _cols_for(result.lines)
+    # Los formatos numéricos se buscan por nombre de columna: con la columna de
+    # servidor los índices se corren uno, y hardcodearlos ponía el formato de
+    # precio en la celda de al lado.
+    ix = {t: i for i, (t, _) in enumerate(cols, start=1)}
     head_row = row
-    for i, (title, width) in enumerate(_COLS, start=1):
+    for i, (title, width) in enumerate(cols, start=1):
         c = ws.cell(row=head_row, column=i, value=title)
         c.fill, c.font, c.border = _HEAD_FILL, _HEAD_FONT, _BORDER
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -113,7 +159,7 @@ def build_workbook(result: QuoteResult, name: str, region: str,
 
     row = head_row + 1
     for ln in result.lines:
-        vals = [
+        vals = ([ln.group] if _GROUP_COL in cols else []) + [
             _KIND_LABEL.get(ln.kind, ln.kind),
             ln.label or "",
             ln.spec,
@@ -129,28 +175,33 @@ def build_workbook(result: QuoteResult, name: str, region: str,
         for i, v in enumerate(vals, start=1):
             c = ws.cell(row=row, column=i, value=v)
             c.border = _BORDER
-            if i in (7, 8):
-                c.number_format = "#,##0.0000" if i == 7 else "#,##0.00"
+            if i == ix["Unit price"]:
+                c.number_format = "#,##0.0000"
                 c.alignment = Alignment(horizontal="right")
-            elif i in (4, 5):
+            elif i == ix["Subtotal"]:
+                c.number_format = "#,##0.00"
+                c.alignment = Alignment(horizontal="right")
+            elif i in (ix["Quantity"], ix["Size"]):
                 c.alignment = Alignment(horizontal="right")
         if ln.amount is None:
             # Sin precio: la fila queda marcada como lo que es, no como un 0.
-            for i in range(1, len(_COLS) + 1):
+            for i in range(1, len(cols) + 1):
                 ws.cell(row=row, column=i).font = _MUTED
         row += 1
 
+    row = _per_server(ws, result, row, ix) if _GROUP_COL in cols else row
+
     row += 1
     if not result.totals:
-        ws.cell(row=row, column=7, value="No priced lines").font = _MUTED
+        ws.cell(row=row, column=ix["Unit price"], value="No priced lines").font = _MUTED
         row += 1
     for currency, total in sorted(result.totals.items()):
-        ws.cell(row=row, column=7,
-        value=f"{_periodo(result)} total ({currency})").font = _TOTAL_FONT
-        c = ws.cell(row=row, column=8, value=total)
+        ws.cell(row=row, column=ix["Unit price"],
+                value=f"{_periodo(result)} total ({currency})").font = _TOTAL_FONT
+        c = ws.cell(row=row, column=ix["Subtotal"], value=total)
         c.font, c.number_format = _TOTAL_FONT, "#,##0.00"
         c.alignment = Alignment(horizontal="right")
-        ws.cell(row=row, column=9, value=currency).font = _TOTAL_FONT
+        ws.cell(row=row, column=ix["Currency"], value=currency).font = _TOTAL_FONT
         row += 1
 
     if result.warnings:
@@ -159,7 +210,8 @@ def build_workbook(result: QuoteResult, name: str, region: str,
         row += 1
         for w in result.warnings:
             ws.cell(row=row, column=1, value=f"— {w}").font = _MUTED
-            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
+            ws.merge_cells(start_row=row, start_column=1, end_row=row,
+                           end_column=ix["Subtotal"])
             row += 1
 
     return wb

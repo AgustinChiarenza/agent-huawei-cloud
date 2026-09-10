@@ -20,7 +20,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from .. import credentials
+from .. import credentials, user_ctx
 from ..database import SessionLocal
 from ..models import AgentRun
 
@@ -130,7 +130,7 @@ def _terminar(run_id: int, status: str, result: str = "", error: str = "", token
         db.commit()
 
 
-async def _correr(run_id: int, goal: str, creds) -> None:
+async def _correr(run_id: int, goal: str, creds, user_id: int | None = None) -> None:
     from .. import mcp_client
     from . import local_tools, subagents
     from . import loop as agent_loop
@@ -139,6 +139,9 @@ async def _correr(run_id: int, goal: str, creds) -> None:
 
     # Los ContextVars no cruzan a la task: sin esto el run corre sin cuenta.
     credentials.set_request_creds(creds)
+    # Y sin el usuario, una cotización hecha adentro del run se guardaría huérfana
+    # y su Excel no lo podría bajar nadie.
+    user_ctx.set_user_id(user_id)
     try:
         # El guard sigue mirando el catálogo del MCP, no el total: las tools
         # locales nunca están vacías, así que sumarlas antes de chequear haría
@@ -158,7 +161,9 @@ async def _correr(run_id: int, goal: str, creds) -> None:
         if mcp_client.AGENT_SUBAGENTS:
             delegables = subagents.tools_de_delegacion(catalogo)
             if delegables:
-                herramientas = delegables
+                # Las locales van al principal, no a un especialista: ver el
+                # comentario en `subagents._es_inventario`.
+                herramientas = delegables + local_tools.definiciones()
 
                 async def ejecutar(nombre: str, args: dict) -> dict:
                     if subagents.es_delegacion(nombre):
@@ -193,6 +198,7 @@ async def _correr(run_id: int, goal: str, creds) -> None:
         _metricas_de_run("failed", [], 0)
     finally:
         credentials.set_request_creds(None)
+        user_ctx.set_user_id(None)
         _tasks.pop(run_id, None)
 
 
@@ -200,7 +206,7 @@ def lanzar(user_id: int | None, conversation_id: int | None, goal: str) -> int:
     """Crea el run y lo larga en background. Devuelve el id para seguirlo."""
     run_id = crear(user_id, conversation_id, goal)
     creds = credentials.resolve_creds()
-    _tasks[run_id] = asyncio.create_task(_correr(run_id, goal, creds))
+    _tasks[run_id] = asyncio.create_task(_correr(run_id, goal, creds, user_id))
     return run_id
 
 

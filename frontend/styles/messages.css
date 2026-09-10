@@ -126,3 +126,56 @@
   .msg.user { max-width: 88%; }
   .msg.assistant { padding-inline-start: var(--space-3); }
 }
+
+/* === Cotización lista (tarjeta de descarga en el chat) ===
+   Es un resultado, no un aviso: superficie elevada + borde, sin el rojo —el
+   rojo de esta vista está tomado por el estado de error. El botón es la única
+   acción, así que lleva el peso; el total va en tabular-nums para que dos
+   cotizaciones seguidas se puedan comparar sin que bailen los dígitos. */
+.msg.quote-card {
+  /* `.msg` trae pre-wrap para respetar el texto del modelo; acá el contenido es
+     markup y los saltos de la plantilla se veían como líneas en blanco. */
+  white-space: normal;
+  line-height: var(--leading-snug);
+  max-width: 520px;
+  padding: var(--space-3);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-2);
+}
+.quote-card-head {
+  display: flex; align-items: baseline; gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.quote-card-name {
+  flex: 1; min-width: 0;
+  color: var(--text-strong); font-weight: 600; font-size: 14px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.quote-card-total {
+  font-family: var(--font-mono); font-size: 14px;
+  font-variant-numeric: tabular-nums; color: var(--data-neutral);
+}
+.quote-card-foot {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-1);
+}
+.quote-card-source { flex: 1; font-size: 12px; color: var(--text-secondary); }
+.quote-card-btn {
+  padding: 6px 12px;
+  background: var(--surface-1); color: var(--text-strong);
+  border: 1px solid var(--border-2); border-radius: var(--radius-sm);
+  font-family: var(--font-sans); font-size: 12px; font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.quote-card-btn:hover:not(:disabled) { border-color: var(--border-3); }
+.quote-card-btn:disabled { opacity: 0.6; cursor: default; }
+.quote-card-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+@media (max-width: 560px) {
+  .msg.quote-card { max-width: 100%; }
+  .quote-card-head { flex-wrap: wrap; gap: var(--space-1); }
+}

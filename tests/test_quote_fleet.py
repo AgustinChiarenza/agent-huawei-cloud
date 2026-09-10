@@ -1,0 +1,178 @@
+"""Cotizar la infra de un cliente: N servidores distintos, un total, un Excel.
+
+El caso real es "te paso el inventario y decime cuánto sale en Huawei". Lo que
+este archivo fija como contrato:
+
+- cada línea sabe de qué servidor es, y el Excel muestra el costo por servidor;
+- una fila que no se entiende NO cancela la cotización: sale aparte con el motivo
+  y el resto se cotiza igual;
+- desde el chat la cotización queda guardada y con link al Excel — que es lo que
+  faltaba: hasta ahora del chat salía una tabla y nada más.
+"""
+import io
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
+os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
+os.environ.setdefault("INSIGHTS_ENABLED", "0")
+_TEST_DB = Path("/tmp/hwc_quote_fleet_test.db")
+if _TEST_DB.exists():
+    _TEST_DB.unlink()
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import quote_export, quote_fleet
+from app.database import Base, engine
+from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def fresh_db():
+    from app import rate_limit
+    rate_limit.reset()
+    Base.metadata.create_all(bind=engine)
+    yield
+    Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def auth(client):
+    tok = client.post("/api/users/register",
+                      json={"email": "fleet@example.com", "password": "password123"}
+                      ).json()["access_token"]
+    return {"Authorization": f"Bearer {tok}"}
+
+
+INVENTARIO = [
+    {"name": "web", "qty": 2, "flavor": "s6.large.2",
+     "system_disk": {"size_gb": 40}},
+    {"name": "db", "qty": 1, "flavor": "s6.xlarge.4",
+     "system_disk": {"size_gb": 80},
+     "data_disks": [{"type": "SAS", "size_gb": 500}]},
+]
+
+
+# --- El módulo -------------------------------------------------------------
+
+
+def test_cada_linea_sabe_de_que_servidor_es():
+    """Sin esto el Excel es una lista de renglones donde no se ve cuánto sale
+    la base de datos, que es lo primero que se pregunta."""
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    grupos = {ln.group for ln in flota.result.lines}
+    assert grupos == {"web", "db"}
+    # 2 ECS + 2 discos de sistema; el de datos es sólo del db.
+    datos = [ln for ln in flota.result.lines if "Data disk" in ln.label]
+    assert len(datos) == 1 and datos[0].group == "db"
+
+
+def test_los_tamanios_son_por_maquina_no_del_grupo():
+    """"2 web con 40 GB" son dos discos de 40, no uno de 80."""
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    sistema = [ln for ln in flota.result.lines
+               if ln.group == "web" and ln.kind == "evs"][0]
+    assert sistema.size == 40
+    assert sistema.qty == 2
+
+
+def test_una_fila_rota_no_cancela_el_inventario():
+    """Un inventario real trae siempre alguna fila rara. Abortar entero obliga a
+    limpiar el archivo a mano antes de saber cuánto sale el resto."""
+    items = INVENTARIO + [{"name": "misterio", "qty": 1}]  # sin flavor ni specs
+    flota = quote_fleet.quote_fleet(items, region="la-south-2", allow_bss=False)
+    assert [n for n, _ in flota.errores] == ["misterio"]
+    assert {it.name for it in flota.items} == {"web", "db"}
+    assert any("misterio" in w for w in flota.result.warnings)
+
+
+def test_si_no_se_puede_cotizar_ninguna_es_error():
+    with pytest.raises(Exception) as e:
+        quote_fleet.quote_fleet([{"name": "x"}], region="la-south-2", allow_bss=False)
+    assert "no row could be quoted" in str(e.value)
+
+
+def test_el_inventario_vacio_lo_dice():
+    with pytest.raises(Exception) as e:
+        quote_fleet.quote_fleet([], region="la-south-2", allow_bss=False)
+    assert "empty" in str(e.value)
+
+
+def test_el_subtotal_por_servidor_suma_las_lineas_de_ese_servidor():
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    for it in flota.items:
+        propias = [ln for ln in flota.result.lines
+                   if ln.group == it.name and ln.amount is not None]
+        esperado = round(sum(ln.amount for ln in propias), 2)
+        assert round(sum(it.totals.values()), 2) == esperado
+
+
+# --- Excel -----------------------------------------------------------------
+
+
+def _hoja(result, nombre="Infra"):
+    from openpyxl import load_workbook
+    buf = io.BytesIO(quote_export.to_bytes(result, nombre, "la-south-2"))
+    return load_workbook(buf).active
+
+
+def test_el_excel_de_una_infra_trae_la_columna_de_servidor_y_el_costo_de_cada_uno():
+    flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
+    ws = _hoja(flota.result)
+    celdas = [c.value for fila in ws.iter_rows() for c in fila if c.value is not None]
+    assert "Server" in celdas
+    assert "Cost per server" in celdas
+    assert "web" in celdas and "db" in celdas
+
+
+def test_el_excel_de_un_paquete_suelto_no_agrega_la_columna():
+    """Una cotización de una sola máquina no tiene por qué mostrar una columna
+    repetida y vacía."""
+    from app.quote_service import Disk, EcsQuoteRequest, quote_ecs
+    req = EcsQuoteRequest(region="la-south-2", flavor="s6.large.2",
+                          system_disk=Disk("GPSSD", 40))
+    ws = _hoja(quote_ecs(req, allow_bss=False), "Suelta")
+    celdas = [c.value for fila in ws.iter_rows() for c in fila if c.value is not None]
+    assert "Server" not in celdas
+
+
+# --- API -------------------------------------------------------------------
+
+
+def test_la_api_cotiza_el_inventario_y_devuelve_el_costo_de_cada_servidor(client, auth):
+    r = client.post("/api/quote/fleet", headers=auth, json={
+        "region": "la-south-2", "items": INVENTARIO, "name": "ACME"})
+    assert r.status_code == 200
+    data = r.json()
+    assert [s["name"] for s in data["servers"]] == ["web", "db"]
+    assert data["not_quoted"] == []
+    assert data["totals"]
+
+
+def test_la_api_guarda_y_exporta_la_infra(client, auth):
+    r = client.post("/api/quote/fleet?save=true", headers=auth, json={
+        "region": "la-south-2", "items": INVENTARIO, "name": "ACME"})
+    qid = r.json()["id"]
+    x = client.get(f"/api/quote/{qid}/export.xlsx", headers=auth)
+    assert x.status_code == 200
+    assert x.headers["content-type"].startswith("application/vnd.openxml")
+    # El snapshot guardado conserva a qué servidor pertenece cada línea.
+    guardada = client.get(f"/api/quote/{qid}", headers=auth).json()
+    assert {ln["group"] for ln in guardada["lines"]} == {"web", "db"}
+
+
+def test_la_api_de_infra_exige_login(client):
+    r = client.post("/api/quote/fleet", json={"region": "la-south-2", "items": INVENTARIO})
+    assert r.status_code == 401

@@ -38,7 +38,11 @@ def _es_finops(nombre: str) -> bool:
 
 
 def _es_inventario(nombre: str) -> bool:
-    return not nombre.startswith("bss_")
+    # `cotizar_*` no entra en ningún especialista: es lógica de esta app y sus
+    # parámetros (vCPU, discos, cantidades) los tiene que llenar el agente
+    # principal con lo que dijo el usuario. Un sub-agente sólo recibe una
+    # pregunta en texto, así que perdería el detalle del pedido.
+    return not nombre.startswith(("bss_", "cotizar_"))
 
 
 ESPECIALISTAS: dict[str, dict[str, Any]] = {

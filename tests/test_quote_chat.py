@@ -1,0 +1,218 @@
+"""Cotizar DESDE EL CHAT: que la tool llegue al modelo y que el Excel se pueda bajar.
+
+Dos cosas que se rompieron en silencio y que este archivo fija:
+
+1. **La tool tiene que estar en el catálogo del turno de chat.** Existía y
+   funcionaba, pero sólo la veía el agente de background: en el chat el catálogo
+   eran las tools del MCP, y con sub-agentes el principal veía únicamente a los
+   especialistas. Resultado: pedir "cotizame 3 ECS" en el chat no cotizaba nada
+   y el modelo contestaba de memoria.
+2. **Del chat tiene que salir el Excel.** Cotizar y mostrar una tabla deja al
+   que cotiza copiando números a mano.
+"""
+import io
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
+os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
+os.environ.setdefault("INSIGHTS_ENABLED", "0")
+_TEST_DB = Path("/tmp/hwc_quote_chat_test.db")
+if _TEST_DB.exists():
+    _TEST_DB.unlink()
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
+
+import pytest
+
+from app import file_extractor, mcp_client, user_ctx
+from app.agent import local_tools, subagents
+from app.database import Base, SessionLocal, engine
+from app.models import Quote, User
+
+
+@pytest.fixture(autouse=True)
+def fresh_db():
+    Base.metadata.create_all(bind=engine)
+    yield
+    Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture
+def usuario():
+    """Un usuario en contexto: cotizar desde el chat guarda a nombre de alguien."""
+    with SessionLocal() as db:
+        u = User(email="chat@example.com", password_hash="x")
+        db.add(u)
+        db.commit()
+        db.refresh(u)
+        uid = u.id
+    user_ctx.set_user_id(uid)
+    yield uid
+    user_ctx.set_user_id(None)
+
+
+# --- El catálogo que ve el modelo -------------------------------------------
+
+
+def test_las_dos_tools_de_cotizar_existen():
+    nombres = {d["function"]["name"] for d in local_tools.definiciones()}
+    assert nombres == {"cotizar_ecs", "cotizar_infra"}
+    assert local_tools.es_local("cotizar_ecs")
+    assert local_tools.es_local("cotizar_infra")
+
+
+def test_cotizar_no_se_delega_a_un_subagente():
+    """Un especialista recibe una pregunta en texto: perdería los vCPU, los
+    discos y las cantidades que dijo el usuario."""
+    catalogo = local_tools.definiciones() + [
+        {"type": "function", "function": {"name": "ecs_list_servers",
+                                          "description": "", "parameters": {}}},
+    ]
+    delegables = subagents.tools_de_delegacion(catalogo)
+    nombres = {d["function"]["name"] for d in delegables}
+    assert "cotizar_ecs" not in nombres
+    assert "consultar_inventario" in nombres  # el resto sí se delega
+
+
+@pytest.mark.asyncio
+async def test_el_chat_le_ofrece_cotizar_al_modelo(monkeypatch):
+    """Regresión de la falla real: con sub-agentes prendidos el principal veía
+    sólo `consultar_*` y cotizar era inalcanzable desde el chat."""
+    from app.agent import loop as agent_loop
+    from app.agent import tools as agent_tools
+
+    visto = {}
+
+    async def falso_catalogo(*a, **kw):
+        return [{"type": "function", "function": {"name": "ecs_list_servers",
+                                                  "description": "", "parameters": {}}}]
+
+    async def falso_loop(mensajes, herramientas, ejecutar, **kw):
+        visto["nombres"] = {h["function"]["name"] for h in herramientas}
+        return agent_loop.Resultado(texto="listo", pasos=[])
+
+    monkeypatch.setattr(mcp_client, "_hwc_ops_allowed", lambda: True)
+    monkeypatch.setattr(mcp_client, "AGENT_SUBAGENTS", True)
+    monkeypatch.setattr(agent_tools, "tools_disponibles", falso_catalogo)
+    monkeypatch.setattr(agent_loop, "correr", falso_loop)
+
+    await mcp_client._correr_agente("che cotizame 3 ECS de 4 vCPU")
+    assert "cotizar_ecs" in visto["nombres"]
+    assert "cotizar_infra" in visto["nombres"]
+
+
+def test_pedir_una_cotizacion_dispara_las_tools():
+    """`needs_tool` es el portón: si no matchea, el turno ni llega al agente."""
+    assert mcp_client.needs_tool("che cotizame 3 ECS 2gb 4vCPU")
+    assert mcp_client.needs_tool("cuánto sale una máquina de 8 vCPU?")
+    assert not mcp_client.needs_tool("hola, todo bien?")
+
+
+# --- Cotizar desde el chat deja el Excel ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cotizar_desde_el_chat_guarda_y_deja_el_link_del_excel(usuario):
+    artefactos = []
+    r = await local_tools.ejecutar(
+        "cotizar_ecs",
+        {"region": "la-south-2", "flavor": "s6.large.2", "qty": 2, "name": "Prueba"},
+        on_artifact=artefactos.append,
+    )
+    assert r["ok"]
+    qid = r["result"]["quote_id"]
+    assert r["result"]["excel_url"] == f"/api/quote/{qid}/export.xlsx"
+    # El link también sale por el canal de eventos: el modelo puede reescribir
+    # una URL en su texto, el evento no.
+    assert artefactos and artefactos[0]["type"] == "quote_ready"
+    assert artefactos[0]["url"] == r["result"]["excel_url"]
+
+    with SessionLocal() as db:
+        q = db.query(Quote).filter(Quote.id == qid).first()
+        assert q.user_id == usuario and q.name == "Prueba"
+
+
+@pytest.mark.asyncio
+async def test_sin_usuario_en_contexto_cotiza_igual_pero_no_promete_un_excel():
+    """El número es lo que se pidió; el Excel es un extra. Lo que no se hace es
+    devolver una URL que no existe."""
+    user_ctx.set_user_id(None)
+    r = await local_tools.ejecutar(
+        "cotizar_ecs", {"region": "la-south-2", "flavor": "s6.large.2"})
+    assert r["ok"]
+    assert "excel_url" not in r["result"]
+    assert r["result"]["totales_por_moneda"]
+
+
+@pytest.mark.asyncio
+async def test_cotizar_una_infra_entera_desde_el_chat(usuario):
+    r = await local_tools.ejecutar("cotizar_infra", {
+        "region": "la-south-2",
+        "name": "Migración ACME",
+        "items": [
+            {"name": "web", "qty": 2, "flavor": "s6.large.2"},
+            {"name": "db", "qty": 1, "flavor": "s6.xlarge.4",
+             "data_disks": [{"size_gb": 500}]},
+            {"name": "ilegible", "qty": 1},
+        ],
+    })
+    assert r["ok"]
+    res = r["result"]
+    assert [s["nombre"] for s in res["servidores"]] == ["web", "db"]
+    # La fila que no se entendió sale aparte y con motivo: si quedara sólo en los
+    # avisos, el usuario creería que el total cubre su inventario entero.
+    assert [e["nombre"] for e in res["no_cotizados"]] == ["ilegible"]
+    assert res["excel_url"].endswith("/export.xlsx")
+
+
+@pytest.mark.asyncio
+async def test_una_tool_local_desconocida_no_explota():
+    r = await local_tools.ejecutar("cotizar_lo_que_sea", {})
+    assert r["ok"] is False and "desconocida" in r["error"]
+
+
+# --- El archivo del cliente -------------------------------------------------
+
+
+def test_lee_un_inventario_en_csv():
+    csv = b"nombre;vcpu;ram_gb\nweb-01;4;8\ndb-01;8;32\n"
+    texto = file_extractor.extract_text(csv, "text/csv", "infra.csv")
+    assert "web-01 | 4 | 8" in texto
+    assert "db-01 | 8 | 32" in texto
+
+
+def test_lee_un_inventario_en_excel():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Infra"
+    for fila in [("nombre", "vcpu", "ram_gb"), ("web-01", 4, 8), ("db-01", 8, 32)]:
+        ws.append(fila)
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    texto = file_extractor.extract_text(
+        buf.getvalue(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "infra.xlsx")
+    assert "# Hoja: Infra" in texto
+    assert "web-01 | 4 | 8" in texto
+
+
+def test_el_mimetype_que_miente_no_rompe_la_lectura():
+    """El browser manda octet-stream para un .csv más seguido de lo que uno
+    espera. Antes eso devolvía texto vacío y el usuario veía "no se pudo
+    extraer texto" con un archivo perfectamente legible."""
+    texto = file_extractor.extract_text(b"a;b\n1;2\n", "application/octet-stream",
+                                        "infra.csv")
+    assert "1 | 2" in texto
+
+
+def test_un_formato_que_no_se_soporta_lo_dice_con_las_opciones():
+    with pytest.raises(ValueError) as e:
+        file_extractor.extract_text(b"\x00\x01", "image/png", "diagrama.png")
+    assert "csv" in str(e.value)

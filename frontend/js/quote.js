@@ -365,8 +365,10 @@ async function saveQuote() {
   }
 }
 
-/** Descarga el xlsx. No usa api() porque la respuesta es binaria, no JSON. */
-async function downloadXlsx(url, opts, filename) {
+/** Descarga el xlsx. No usa api() porque la respuesta es binaria, no JSON.
+ *  Exportada: el chat baja la cotización que cotizó el agente con la misma
+ *  función — el endpoint pide el bearer, así que un <a href> devolvería 401. */
+export async function downloadXlsx(url, opts, filename) {
   const res = await fetch(url, {
     ...opts,
     headers: authHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) }),

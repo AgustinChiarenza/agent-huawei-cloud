@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,7 +17,15 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import credential_store, credentials, flavor_resolver, quote_export, quote_service
+from .. import (
+    credential_store,
+    credentials,
+    flavor_resolver,
+    quote_export,
+    quote_fleet,
+    quote_service,
+    quote_store,
+)
 from ..auth import current_user
 from ..database import get_db
 from ..deps import run_sync
@@ -27,7 +34,6 @@ from ..quote_pricing import (
     PERIOD_MONTH,
     PERIOD_YEAR,
     VOLUME_TYPES,
-    QuoteLine,
     QuoteResult,
     period_label,
 )
@@ -124,15 +130,11 @@ def _to_request(body: QuoteIn, flavor: str | None = None) -> EcsQuoteRequest:
     )
 
 
-def _line_dict(ln: QuoteLine) -> dict:
-    d = asdict(ln)
-    d["unit_label"] = {"evs": "GB", "eip_bw": "Mbps"}.get(ln.kind)
-    return d
 
 
 def _result_dict(r: QuoteResult) -> dict:
     return {
-        "lines": [_line_dict(ln) for ln in r.lines],
+        "lines": [quote_store.line_dict(ln) for ln in r.lines],
         "totals": r.totals,
         "billing_mode": r.billing_mode,
         "period_type": r.period_type,
@@ -215,27 +217,73 @@ async def create_quote(
     return out
 
 
+# --- Cotizar una infra entera ----------------------------------------------
+
+
+class FleetItemIn(BaseModel):
+    """Un servidor del inventario. Mismos campos que `QuoteIn` menos los que son
+    de la cotización entera (modo de facturación, período)."""
+    name: str = ""
+    qty: int = Field(1, gt=0)
+    flavor: str = ""
+    vcpus: int | None = Field(None, gt=0)
+    ram_gb: float | None = Field(None, gt=0)
+    os_type: str = "linux"
+    system_disk: DiskIn | None = None
+    data_disks: list[DiskIn] = Field(default_factory=list)
+    eip_mbps: int | None = None
+    eip_type: str = "5_bgp"
+    # Sólo si ese servidor va a otra región que el resto.
+    region: str = ""
+
+
+class FleetIn(BaseModel):
+    region: str
+    items: list[FleetItemIn] = Field(..., min_length=1)
+    billing_mode: str = "on_demand"
+    period_type: int | None = None
+    period_num: int = 1
+    name: str = "Infra quote"
+
+
+@router.post("/api/quote/fleet")
+async def create_fleet_quote(
+    body: FleetIn,
+    save: bool = False,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Cotiza N servidores distintos como una sola cotización.
+
+    Es el mismo camino que usa el chat cuando le pasás el inventario de un
+    cliente: un total, el costo de cada servidor, y las filas que no se pudieron
+    cotizar aparte con su motivo en vez de desaparecer del total.
+    """
+    has_creds = _bind_creds_if_any(user, db)
+    items = [i.model_dump() for i in body.items]
+    try:
+        flota = await run_sync(
+            quote_fleet.quote_fleet, items, body.region, body.billing_mode,
+            body.period_type, body.period_num, None, has_creds,
+        )
+    except (QuoteError, flavor_resolver.FlavorError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    out = _result_dict(flota.result)
+    out["servers"] = [{
+        "name": it.name, "flavor": it.req.flavor, "qty": it.req.qty,
+        "totals": it.totals, "flavor_choice": it.flavor_choice,
+    } for it in flota.items]
+    out["not_quoted"] = [{"name": n, "reason": m} for n, m in flota.errores]
+    if save:
+        out["id"] = quote_store.guardar(db, user.id, body.name, body.region,
+                                        body.model_dump(), flota.result)
+    return out
+
+
 def _persist(db: Session, user: User, body: QuoteIn, result: QuoteResult) -> int:
-    """Guarda el snapshot. Ver el docstring de `models.Quote`: se guardan el
-    pedido (para recotizar) y el resultado (para exportar lo que se coteó)."""
-    currencies = list(result.totals)
-    q = Quote(
-        user_id=user.id,
-        name=body.name,
-        region=body.region,
-        billing_mode=result.billing_mode,
-        period_type=result.period_type,
-        period_num=result.period_num,
-        request_json=body.model_dump_json(),
-        lines_json=json.dumps([_line_dict(ln) for ln in result.lines], default=str),
-        totals_json=json.dumps(result.totals),
-        currency=currencies[0] if len(currencies) == 1 else None,
-        source=result.source,
-    )
-    db.add(q)
-    db.commit()
-    db.refresh(q)
-    return q.id
+    return quote_store.guardar(db, user.id, body.name, body.region,
+                               body.model_dump(), result)
 
 
 # --- Persistencia ----------------------------------------------------------
@@ -308,7 +356,7 @@ async def export_quote(quote_id: int, user: User = Depends(current_user),
     """Excel de una cotización guardada — el snapshot, no un precio de hoy."""
     q = _get_owned(db, user, quote_id)
     result = QuoteResult(
-        lines=[_line_from_dict(d) for d in json.loads(q.lines_json)],
+        lines=[quote_store.line_from_dict(d) for d in json.loads(q.lines_json)],
         totals=json.loads(q.totals_json or "{}"),
         billing_mode=q.billing_mode,
         period_type=q.period_type,
@@ -323,12 +371,6 @@ async def export_quote(quote_id: int, user: User = Depends(current_user),
     })
 
 
-def _line_from_dict(d: dict) -> QuoteLine:
-    """Rehidrata una línea guardada. Se ignoran claves que no son del dataclass
-    (`unit_label` la agrega la API para el front) para que un snapshot viejo no
-    rompa el export si el modelo suma campos."""
-    campos = QuoteLine.__dataclass_fields__
-    return QuoteLine(**{k: v for k, v in d.items() if k in campos})
 
 
 @router.post("/api/quote/export.xlsx")

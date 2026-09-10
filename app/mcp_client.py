@@ -127,6 +127,11 @@ TOOL_KEYWORDS = [
     "facturacion", "factura", "presupuesto", "budget",
     # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
+    # cotizar (tool local, no MCP): sin esto "cotizame 3 máquinas de 4 vCPU"
+    # nunca llegaba al agente y el modelo contestaba un precio inventado.
+    "cotiza", "cotizá", "cotizar", "cotización", "cotizacion", "quote",
+    "precio", "cuánto sale", "cuanto sale", "cuánto cuesta", "cuanto cuesta",
+    "cuánto saldría", "cuanto saldria", "vcpu", "vcpus", "ram",
 ]
 
 
@@ -422,6 +427,16 @@ _PROMPT_AGENTE = (
     "resultado para decidir la siguiente.\n"
     "- Si el pedido es CREAR, MODIFICAR o BORRAR infraestructura, no uses "
     "herramientas: eso va por Terraform. Decilo y no inventes que lo hiciste.\n"
+    "- Si te piden un PRECIO o una COTIZACIÓN ('cuánto sale', 'cuánto costaría', "
+    "'cotizame'), usá `cotizar_ecs` o `cotizar_infra`. Cotizar NO es crear infra: "
+    "no lo mandes a Terraform y no inventes precios de memoria.\n"
+    "- Si te pasan el inventario de un cliente —una planilla, un listado de "
+    "servidores, un párrafo con varias máquinas— usá `cotizar_infra` con un "
+    "renglón por servidor, agrupando las iguales con qty. Si el inventario viene "
+    "de otra nube o de on-premise, traducí CPU y memoria a vcpus y ram_gb y dejá "
+    "que la tool elija el flavor.\n"
+    "- Si una tool devuelve `excel_url`, pasale ese link al usuario tal cual, sin "
+    "reescribirlo.\n"
     "- Si es una pregunta conceptual, respondé sin herramientas.\n"
     "- Respondé en español, conciso, con los datos concretos que obtuviste."
 )
@@ -440,15 +455,23 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
     """
     if not user_message:
         return None
-    if not _hwc_ops_allowed():
-        return dict(_HWC_OPS_SKIP)
+    # Sin acceso al MCP de la cuenta el agente igual sirve para una cosa:
+    # cotizar. Cotizar no consulta la cuenta —usa el rating de BSS si hay
+    # credenciales y el catálogo de lista si no—, así que negarlo por una
+    # barrera que existe para no mostrar infra ajena no protege nada.
+    solo_local = not _hwc_ops_allowed()
     try:
+        from .agent import local_tools
         from .agent import loop as agent_loop
         from .agent import tools as agent_tools
 
-        catalogo = await agent_tools.tools_disponibles()
-        if not catalogo:
+        catalogo_mcp = [] if solo_local else await agent_tools.tools_disponibles()
+        if not catalogo_mcp and not solo_local:
             return None
+        # Cotizar no es una consulta a Huawei: es lógica de esta app. Va sumado
+        # al catálogo del MCP —el guard de arriba sigue mirando sólo el del MCP,
+        # porque las locales nunca están vacías y taparían un MCP caído—.
+        catalogo = catalogo_mcp + local_tools.definiciones()
 
         # Snapshot del inventario: el agente arranca sabiendo qué hay en la
         # cuenta en vez de tener que listarla para orientarse. Cacheado por
@@ -458,13 +481,24 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
         from .agent import snapshot as agent_snapshot
 
         contexto_cuenta = ""
-        try:
-            snap = await _asyncio.to_thread(agent_snapshot.obtener)
-            contexto_cuenta = agent_snapshot.como_texto(snap)
-        except Exception as e:  # noqa: BLE001 — sin snapshot el agente igual anda
-            logger.debug("agente: sin snapshot de cuenta: %s", e)
+        if not solo_local:
+            try:
+                snap = await _asyncio.to_thread(agent_snapshot.obtener)
+                contexto_cuenta = agent_snapshot.como_texto(snap)
+            except Exception as e:  # noqa: BLE001 — sin snapshot el agente igual anda
+                logger.debug("agente: sin snapshot de cuenta: %s", e)
+
+        # La cotización guardada sale por el mismo canal que los avisos de paso:
+        # el chat la convierte en el botón de descarga del Excel. Que el link
+        # llegue así y no dentro del texto del modelo es a propósito — el modelo
+        # puede recortar o reescribir una URL, el evento no.
+        def _artefacto(ev: dict) -> None:
+            if on_progress is not None:
+                on_progress(ev)
 
         async def ejecutar_tool(nombre: str, args: dict) -> dict:
+            if local_tools.es_local(nombre):
+                return await local_tools.ejecutar(nombre, args, on_artifact=_artefacto)
             return await call_tool(MCP_HUAWEI_URL, nombre, args)
 
         # Con sub-agentes, el principal ve un especialista por dominio; sin
@@ -476,7 +510,11 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
 
             delegables = subagents.tools_de_delegacion(catalogo)
             if delegables:
-                herramientas = delegables
+                # Las locales se suman a los especialistas en vez de esconderse
+                # detrás de uno: cotizar necesita los vCPU, los discos y las
+                # cantidades que dijo el usuario, y a un sub-agente sólo le
+                # llega una pregunta en texto.
+                herramientas = delegables + local_tools.definiciones()
 
                 async def ejecutar(nombre: str, args: dict) -> dict:
                     if subagents.es_delegacion(nombre):
@@ -500,14 +538,18 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
             legible = {
                 "consultar_finops": "Consultando facturación",
                 "consultar_inventario": "Consultando el inventario",
+                "cotizar_ecs": "Cotizando",
+                "cotizar_infra": "Cotizando la infra",
             }.get(paso.tool, f"Consultando {paso.tool}")
             on_progress({"type": "tool_step", "tool": paso.tool, "ok": paso.ok,
                          "ms": paso.ms, "label": legible})
 
         res = await agent_loop.correr(mensajes, herramientas, ejecutar, on_paso=_aviso)
         if not res.pasos:
-            # El modelo no pidió ninguna tool: no es una consulta de infra.
-            return None
+            # El modelo no pidió ninguna tool: no es una consulta de infra. Si
+            # además el MCP estaba vedado, la respuesta sigue siendo la de
+            # siempre — decir por qué no se consultó la cuenta.
+            return dict(_HWC_OPS_SKIP) if solo_local else None
         logger.info(
             "agente: %d paso(s) %s, %d tokens%s",
             len(res.pasos), res.tools_usadas, res.tokens,
@@ -525,7 +567,11 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
         }
     except Exception as e:  # noqa: BLE001 — si falla, cae al ruteo de siempre
         logger.warning("agente: falló el loop (%s); sigo con el ruteo por regex", e)
-        return None
+        # Con el MCP vedado no se cae al ruteo: ese ruteo termina consultando
+        # hwc-ops, que es justo lo que la barrera de cuenta impide. Devolver el
+        # skip acá deja el aislamiento igual de firme que antes de habilitar las
+        # tools locales.
+        return dict(_HWC_OPS_SKIP) if solo_local else None
 
 
 async def call_tool(url: str, tool_name: str, arguments: dict | None = None,
