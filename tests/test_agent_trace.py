@@ -77,15 +77,19 @@ def _valor(nombre, **labels):
 
 
 def test_emite_las_metricas_del_agente():
+    # Los tokens se cuentan por modelo. Buscar la serie sin el label devuelve
+    # None (no hay muestra sin labels), que acá se lee como 0 y el assert falla
+    # aunque la métrica esté bien. Un turno sin modelo declarado cae en
+    # "unknown", igual que en el panel de Grafana, que agrupa `by (model)`.
     antes_runs = _valor("agent_runs_total", status="done")
-    antes_tok = _valor("agent_tokens_total")
+    antes_tok = _valor("agent_tokens_total", model="unknown")
     antes_ok = _valor("agent_steps_total", tool="bss_total_cost", ok="true")
     antes_err = _valor("agent_steps_total", tool="ecs_list_servers", ok="false")
 
     runs.registrar_turno(1, 7, "cuánto gasté?", _pasos(), 3400, "ok")
 
     assert _valor("agent_runs_total", status="done") == antes_runs + 1
-    assert _valor("agent_tokens_total") == antes_tok + 3400
+    assert _valor("agent_tokens_total", model="unknown") == antes_tok + 3400
     assert _valor("agent_steps_total", tool="bss_total_cost", ok="true") == antes_ok + 1
     assert _valor("agent_steps_total", tool="ecs_list_servers", ok="false") == antes_err + 1
 
