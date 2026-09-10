@@ -170,7 +170,7 @@ def build_workbook(result: QuoteResult, name: str, region: str,
             ln.amount if ln.amount is not None else "",
             ln.currency or "",
             ln.source or "",
-            ln.error or "",
+            " · ".join(p for p in (ln.note, ln.error) if p) or "",
         ]
         for i, v in enumerate(vals, start=1):
             c = ws.cell(row=row, column=i, value=v)

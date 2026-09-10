@@ -53,10 +53,12 @@ def _sin_red(monkeypatch):
     monkeypatch.setattr(flavor_resolver, "_precios", precios)
 
 
-def test_elige_el_mas_barato_de_computo_general():
+def test_elige_el_mas_barato_que_no_sea_burstable():
+    """x0.2u.4g (specialised, 0.046) es más barato que s6 (general, 0.054):
+    con la comparación entre pasos se elige, con la salvedad escrita."""
     r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
-    assert r.elegido.flavor.name == "s6.large.2"
-    assert r.elegido.hourly == 0.054
+    assert r.elegido.flavor.name == "x0.2u.4g"
+    assert r.elegido.hourly == 0.046
 
 
 def test_nunca_elige_una_burstable_por_barata():
@@ -80,9 +82,17 @@ def test_lo_descartado_se_muestra_con_el_motivo():
 
 
 def test_a_igual_precio_gana_la_generacion_mas_nueva():
-    """s3 y s6 valen los dos 0.054: entregar s3 sería hardware viejo al mismo precio."""
+    """s3 y s6 valen los dos 0.054: entregar s3 sería hardware viejo al mismo precio.
+
+    Con la comparación entre pasos el ganador es x0.2u.4g (más barato), pero s3 y
+    s6 quedan como alternativas y el desempate por generación tiene que seguir
+    valiendo: s6 antes que s3.
+    """
     r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
-    assert r.elegido.flavor.name == "s6.large.2"
+    nombres = [c.flavor.name for c in r.alternativas]
+    assert "s6.large.2" in nombres
+    assert "s3.large.2" in nombres
+    assert nombres.index("s6.large.2") < nombres.index("s3.large.2")
     assert FlavorSpec("s6.large.2", 2, 4.0, "normal").generacion == 6
     assert FlavorSpec("c7n.large.2", 2, 4.0, "computingv3").generacion == 7
 
@@ -95,11 +105,11 @@ def test_si_el_ratio_no_existe_en_computo_general_cede_y_lo_dice():
     assert any("only exists in specialised families" in n for n in r.notas)
 
 
-def test_si_no_hay_exacto_sube_al_mas_chico_que_alcanza_y_avisa():
+def test_si_no_hay_exacto_cede_y_avisa():
     r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=3)
     assert r.exacto is False
     assert r.elegido.flavor.vcpus >= 2 and r.elegido.flavor.ram_gb >= 3
-    assert any("smallest" in n for n in r.notas)
+    assert any("No exact match" in n for n in r.notas)
 
 
 def test_pedir_algo_que_no_existe_es_un_error_con_motivo():
@@ -110,3 +120,36 @@ def test_pedir_algo_que_no_existe_es_un_error_con_motivo():
 def test_vcpu_o_ram_en_cero_es_error():
     with pytest.raises(FlavorError, match="greater than 0"):
         flavor_resolver.resolve("la-south-2", vcpus=0, ram_gb=4)
+
+
+def test_compara_entre_pasos_y_elige_el_mas_barato_aun_de_especializada(monkeypatch):
+    """Caso real: 16 vCPU / 122 GB. 'cubre, general' da 32 vCPU a USD 759;
+    'cubre, especializada' da 16 vCPU a USD 660. Antes se cortaba en el primero
+    y entregaba 32 vCPU al 13% más caro.
+
+    Con la comparación entre pasos se juntan ambos, se cotizan juntos y gana m6
+    —que es especializada pero más barata y no sobredimensiona vCPU.
+    """
+    catalogo = [
+        FlavorSpec("ac8.8xlarge.4", 32, 128.0, "computingv3"),
+        FlavorSpec("m6.4xlarge.8", 16, 128.0, "highmem"),
+    ]
+    _precios = {
+        "ac8.8xlarge.4": (759.0 / 730, "USD", None),
+        "m6.4xlarge.8": (660.0 / 730, "USD", None),
+    }
+    monkeypatch.setattr(flavor_resolver, "list_flavors",
+                        lambda region, client=None: catalogo)
+    monkeypatch.setattr(flavor_resolver, "_precios",
+                        lambda nombres, region, os_type, client=None: {
+                            n: _precios.get(n, (None, "USD", "sin precio"))
+                            for n in nombres
+                        })
+
+    r = flavor_resolver.resolve("la-south-2", vcpus=16, ram_gb=122)
+
+    assert r.elegido.flavor.name == "m6.4xlarge.8"
+    assert r.elegido.flavor.vcpus == 16  # no sobredimensiona vCPU
+    assert any("cheaper than the general-computing" in n for n in r.notas)
+    assert any("asked 16 vCPU / 122 GB — quoted 16 vCPU / 128 GB" in n
+               for n in r.notas)

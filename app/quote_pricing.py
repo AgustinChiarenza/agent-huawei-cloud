@@ -122,6 +122,11 @@ class QuoteLine:
     currency: str | None = None
     source: str | None = None
     error: str | None = None
+    # Nota informativa (no es un error): p. ej. "asked 16 vCPU — quoted 32" o
+    # la salvedad del flavor. El export muestra error y note; el total no se ve
+    # afectado. Separado de error para no mezclar "no se pudo precioar" con
+    # "se cotizó pero sobredimensiona".
+    note: str = ""
 
     @property
     def line_id(self) -> str:

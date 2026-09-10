@@ -201,18 +201,18 @@ def _precios(nombres: list[str], region: str, os_type: str,
 def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             client: Any = None, ecs_client: Any = None,
             max_alternativas: int = 3) -> Resolucion:
-    """El flavor más barato que cumpla vCPU y RAM, cediendo de a un paso.
+    """El flavor más barato que cumpla vCPU y RAM, comparando entre todos los pasos.
 
-    Se prueban criterios en orden y se corta en el primero que da algo. El orden
-    importa porque cada paso afloja una condicion distinta, y cual se aflojo hay
-    que poder decirlo:
+    Se prueban cuatro criterios (exacto/cubre × general/especializada) y se
+    juntan los candidatos de todos: el más barato que cumple puede venir de un
+    paso posterior. Caso real (la-south-2, 16 vCPU / 122 GB): "cubre, general"
+    da ac8.8xlarge.4 (32 vCPU, USD 759) y "cubre, especializada" da
+    m6.4xlarge.8 (16 vCPU, USD 660) — antes se cortaba en el primero y entregaba
+    32 vCPU al 13% más caro. Ahora se comparan y gana m6.
 
-      1. exacto, computo general        <- lo ideal
-      2. exacto, familia especializada  <- 4 vCPU con 2 GB solo existe en la
-                                           linea SMB: ninguna familia s/c baja
-                                           de 1 GB por vCPU
-      3. cubre lo pedido, computo general
-      4. cubre lo pedido, especializada
+    Cada candidato recuerda de qué paso vino, para poder escribir la salvedad
+    que corresponde (si fue exacto o si sobredimensiona, si es general o
+    especializada).
 
     Las burstable (`entry`, `entry_smb`) no entran en ningun paso: su vCPU no es
     dedicada, asi que su precio no es comparable. Aparecen en `descartados` con
@@ -229,22 +229,19 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
     res = Resolucion()
 
     ESTRATEGIAS = [
-        (True, PERF_GENERAL, None),
-        (True, PERF_GENERAL | PERF_ESPECIALIZADA,
-         "No general-computing flavor has exactly {v} vCPU / {r:g} GB in {reg} — "
-         "that CPU/RAM ratio only exists in specialised families."),
-        (False, PERF_GENERAL,
-         "No flavor has exactly {v} vCPU / {r:g} GB in {reg}; quoted the smallest "
-         "general-computing one that covers it."),
-        (False, PERF_GENERAL | PERF_ESPECIALIZADA,
-         "No general-computing flavor covers {v} vCPU / {r:g} GB in {reg}; quoted "
-         "the smallest specialised one that does."),
+        (True, PERF_GENERAL),
+        (True, PERF_GENERAL | PERF_ESPECIALIZADA),
+        (False, PERF_GENERAL),
+        (False, PERF_GENERAL | PERF_ESPECIALIZADA),
     ]
 
-    elegidos: list[FlavorSpec] = []
-    nota: str | None = None
-    exacto = True
-    for es_exacto, permitidas, aviso in ESTRATEGIAS:
+    # Juntar candidatos de TODOS los pasos, no sólo del primero que da algo.
+    # Cada candidato recuerda de qué paso vino (es_exacto) para poder escribir
+    # la salvedad que corresponde al ganador. Un flavor puede aparecer en varios
+    # pasos; gana el paso de mayor prioridad (el primero en ESTRATEGIAS), que es
+    # el que tiene la información más precisa sobre por qué se lo consideró.
+    vistos: dict[str, tuple[FlavorSpec, bool]] = {}
+    for es_exacto, permitidas in ESTRATEGIAS:
         cand = [f for f in no_burstable
                 if f.perf_type in permitidas and _cumple(f, vcpus, ram_gb, es_exacto)]
         if not cand:
@@ -253,22 +250,22 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             # El mas chico que alcanza: primero vCPU, despues RAM.
             menor = min((f.vcpus, f.ram_gb) for f in cand)
             cand = [f for f in cand if (f.vcpus, f.ram_gb) == menor]
-        elegidos, nota, exacto = cand, aviso, es_exacto
-        break
+        for f in cand:
+            if f.name not in vistos:
+                vistos[f.name] = (f, es_exacto)
 
-    if not elegidos:
+    if not vistos:
         raise FlavorError(
             f"no flavor in {region} with dedicated vCPU has at least {vcpus} vCPU "
             f"and {ram_gb:g} GB"
         )
-    res.exacto = exacto
-    if nota:
-        res.notas.append(nota.format(v=vcpus, r=ram_gb, reg=region))
 
-    # Se cotizan juntos los elegidos y lo descartado por familia, para poder
-    # mostrar contra que compitio el ganador.
+    elegidos = [v[0] for v in vistos.values()]
+    # Las burstable no entraron a ningun paso; van a descartados con su motivo,
+    # para que quien cotiza sepa que existen y decida.
     descartables = [f for f in todos
-                    if f not in elegidos and _cumple(f, vcpus, ram_gb, exacto)]
+                    if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]
+
     precios = _precios([f.name for f in elegidos + descartables], region, os_type,
                        client=client)
 
@@ -287,6 +284,54 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
         )
     res.elegido = ganadores[0]
     res.alternativas = ganadores[1:1 + max_alternativas]
+
+    # La salvedad y el flag exacto vienen del paso que aportó al ganador.
+    _, exacto_g = vistos[res.elegido.flavor.name]
+    res.exacto = exacto_g
+    # Nota: por qué se eligió este flavor y no el ideal. La salvedad del flavor
+    # (SMB, highmem, etc.) ya va aparte en el Excel; acá va el motivo de la
+    # selección: si no hubo exacto, si se sobredimensiona, si se eligió
+    # especializada siendo más barata que la general.
+    hay_general_exacto = any(v[1] and v[0].es_general for v in vistos.values())
+    hay_general_cubre = any(not v[1] and v[0].es_general for v in vistos.values())
+    if not exacto_g and res.elegido.flavor.es_general:
+        res.notas.append(
+            f"No exact match for {vcpus} vCPU / {ram_gb:g} GB in {region}; "
+            f"quoted the smallest general-computing one that covers it."
+        )
+    elif not exacto_g:
+        if hay_general_cubre:
+            res.notas.append(
+                f"No exact match for {vcpus} vCPU / {ram_gb:g} GB in {region}; "
+                f"quoted a specialised family that covers it and is cheaper "
+                f"than the general-computing option."
+            )
+        else:
+            res.notas.append(
+                f"No general-computing flavor covers {vcpus} vCPU / "
+                f"{ram_gb:g} GB in {region}; quoted the smallest specialised "
+                f"one that does."
+            )
+    elif not res.elegido.flavor.es_general:
+        if hay_general_exacto:
+            res.notas.append(
+                f"Chose a specialised family for {vcpus} vCPU / {ram_gb:g} GB "
+                f"in {region}: cheaper than the general-computing option."
+            )
+        else:
+            res.notas.append(
+                f"No general-computing flavor has exactly {vcpus} vCPU / "
+                f"{ram_gb:g} GB in {region} — that CPU/RAM ratio only exists "
+                f"in specialised families."
+            )
+    # Si el elegido sobredimensiona (más vCPU o más RAM que lo pedido), que quede
+    # dicho: es la diferencia entre "cotizá 32 vCPU" y "cotizá 32 vCPU porque no
+    # hay 16".
+    if res.elegido.flavor.vcpus > vcpus or res.elegido.flavor.ram_gb > ram_gb + 0.01:
+        res.notas.append(
+            f"asked {vcpus} vCPU / {ram_gb:g} GB — quoted "
+            f"{res.elegido.flavor.vcpus} vCPU / {res.elegido.flavor.ram_gb:g} GB"
+        )
 
     res.descartados = [c for c in con_precio(descartables) if c.hourly is not None
                        ][:max_alternativas]

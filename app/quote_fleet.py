@@ -186,6 +186,23 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
 
     for it, lns in zip(listos, lineas_por_item, strict=True):
         it.totals = compute_totals(lns)
+        # Las salvedades del resolver llegan al Excel: como nota de la fila del
+        # ECS (para que se vea al lado del flavor) y como warning del bloque
+        # Notes de abajo. Sin esto el Excel sale mudo: cotizó 32 vCPU cuando se
+        # pidió 16 y no lo dice.
+        eleccion = it.flavor_choice or {}
+        notas = eleccion.get("notas") or []
+        for nota in notas:
+            total.warnings.append(f"{it.name}: {nota}")
+        breve_elegido = eleccion.get("elegido") or {}
+        partes: list[str] = []
+        if breve_elegido.get("salvedad"):
+            partes.append(breve_elegido["salvedad"])
+        partes.extend(n for n in notas if n.startswith("asked "))
+        if partes:
+            ecs = next((ln for ln in lns if ln.kind == "ecs"), None)
+            if ecs is not None:
+                ecs.note = " · ".join(partes)
 
     for nombre, motivo in errores:
         total.warnings.append(f"{nombre}: not quoted — {motivo}")
