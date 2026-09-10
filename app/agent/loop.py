@@ -73,17 +73,17 @@ def _args_de(tool_call: dict) -> dict:
 
 
 # El agente a veces escribe "Descargar: /api/quote/final/export" sin haber
-# llamado ninguna tool. Eso es una URL inventada — no existe. Acá lo
-# detectamos para obligarlo a llamar la tool de cotización.
-_RE_URL_FAKE = re.compile(r"/api/quote/|/export\b|\.xlsx\b", re.IGNORECASE)
-_COTIZAR_TOOLS = {"cotizar_ecs", "cotizar_infra", "cotizar_factura"}
+# llamado ninguna tool. Eso es una URL inventada — no existe. Las URLs reales
+# son /api/quote/123/export.xlsx (con ID numérico). Si la URL no matchea ese
+# patrón, es inventada — haya o no llamado una tool antes.
+_RE_URL_QUOTE = re.compile(r"/api/quote/\S+", re.IGNORECASE)
+_RE_URL_REAL = re.compile(r"/api/quote/\d+/export\.xlsx", re.IGNORECASE)
 
 
 def _url_inventada(texto: str, pasos: list[Paso]) -> bool:
-    """True si el agente escribió una URL de Excel sin llamar una tool de cotización."""
-    if not _RE_URL_FAKE.search(texto):
-        return False
-    return not any(p.tool in _COTIZAR_TOOLS for p in pasos)
+    """True si el texto contiene una URL de quote que no es real."""
+    urls = _RE_URL_QUOTE.findall(texto)
+    return any(not _RE_URL_REAL.match(u) for u in urls)
 
 
 async def correr(
