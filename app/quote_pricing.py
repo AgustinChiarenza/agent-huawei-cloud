@@ -105,6 +105,20 @@ PRODUCTS: dict[str, ProductCodes] = {
                                 size_measure_id=MEASURE_GB),
     "obs_bw": ProductCodes("hws.service.type.obs", "hws.resource.type.bandwidth",
                            size_measure_id=MEASURE_GB),
+    # Productos de red: cada uno es instancia + datos procesados (dual-product,
+    # mismo patrón que EIP). NAT, VPCEP y ER aparecen en toda migración de AWS.
+    "nat": ProductCodes("hws.service.type.vpc", "hws.resource.type.nat",
+                        size_measure_id=MEASURE_UNIT),
+    "nat_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.natdata",
+                             size_measure_id=MEASURE_GB),
+    "vpcep": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcep",
+                          size_measure_id=MEASURE_UNIT),
+    "vpcep_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcepdata",
+                               size_measure_id=MEASURE_GB),
+    "er": ProductCodes("hws.service.type.er", "hws.resource.type.router",
+                       size_measure_id=MEASURE_UNIT),
+    "er_data": ProductCodes("hws.service.type.er", "hws.resource.type.routerdata",
+                            size_measure_id=MEASURE_GB),
 }
 
 

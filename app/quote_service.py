@@ -311,3 +311,55 @@ def build_obs_lines(region: str, storage_gb: int, egress_gb: int | None = None,
         ))
     return lines
 
+
+# --- Productos de red (NAT, VPCEP, ER) --------------------------------------
+# Cada uno es instancia + datos procesados: mismo patrón dual-product que la
+# EIP. Aparecen en toda migración de AWS (NAT Gateway, VPC Endpoint, Transit
+# Gateway -> Enterprise Router).
+
+
+def build_network_lines(region: str, nat: bool = False, nat_data_gb: int | None = None,
+                        vpcep: int = 0, vpcep_data_gb: int | None = None,
+                        er: bool = False, er_data_gb: int | None = None,
+                        qty: int = 1) -> list[QuoteLine]:
+    """Líneas de productos de red: NAT, VPCEP, ER.
+
+    Cada producto genera una línea de instancia (por hora) y, si hay datos
+    procesados, una línea de datos (por GB). Sin datos no se agrega la línea
+    de datos: no es un 0, es una línea que no existe.
+    """
+    lines: list[QuoteLine] = []
+    if nat:
+        lines.append(QuoteLine(
+            kind="nat", spec="nat", region=region, qty=qty,
+            label="NAT gateway",
+        ))
+        if nat_data_gb and nat_data_gb > 0:
+            lines.append(QuoteLine(
+                kind="nat_data", spec="nat", region=region, qty=qty, size=nat_data_gb,
+                label=f"NAT data processed — {nat_data_gb} GB/month",
+            ))
+    if vpcep > 0:
+        lines.append(QuoteLine(
+            kind="vpcep", spec="vpcep", region=region, qty=vpcep,
+            label=f"VPC endpoint ×{vpcep}",
+        ))
+        if vpcep_data_gb and vpcep_data_gb > 0:
+            lines.append(QuoteLine(
+                kind="vpcep_data", spec="vpcep", region=region, qty=vpcep,
+                size=vpcep_data_gb,
+                label=f"VPC endpoint data — {vpcep_data_gb} GB/month",
+            ))
+    if er:
+        lines.append(QuoteLine(
+            kind="er", spec="er", region=region, qty=qty,
+            label="Enterprise router",
+        ))
+        if er_data_gb and er_data_gb > 0:
+            lines.append(QuoteLine(
+                kind="er_data", spec="er", region=region, qty=qty, size=er_data_gb,
+                label=f"Enterprise router data — {er_data_gb} GB/month",
+            ))
+    return lines
+
+

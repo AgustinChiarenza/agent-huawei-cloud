@@ -138,3 +138,39 @@ def test_obs_clase_de_almacenamiento_invalida_es_error():
         build_obs_lines(region="la-south-2", storage_gb=100, storage_class="GLACIER")
 
 
+# --- Punto 6: Productos de red (NAT, VPCEP, ER) -----------------------------
+
+
+def test_nat_gateway_es_instancia_mas_datos():
+    """NAT = instancia (por hora) + datos procesados (por GB). Sin datos, sólo
+    la instancia.
+    """
+    from app.quote_service import build_network_lines
+    lines = build_network_lines(region="la-south-2", nat=True, nat_data_gb=500)
+    assert len(lines) == 2
+    assert lines[0].kind == "nat"
+    assert lines[1].kind == "nat_data"
+    assert lines[1].size == 500
+
+
+def test_nat_sin_datos_es_solo_instancia():
+    from app.quote_service import build_network_lines
+    lines = build_network_lines(region="la-south-2", nat=True)
+    assert len(lines) == 1 and lines[0].kind == "nat"
+
+
+def test_vpcep_multiplo_funciona():
+    """3 VPC endpoints con datos: una línea de endpoints (qty=3) + una de datos."""
+    from app.quote_service import build_network_lines
+    lines = build_network_lines(region="la-south-2", vpcep=3, vpcep_data_gb=200)
+    assert len(lines) == 2
+    assert lines[0].kind == "vpcep" and lines[0].qty == 3
+    assert lines[1].kind == "vpcep_data" and lines[1].size == 200
+
+
+def test_er_sin_nada_da_lista_vacia():
+    from app.quote_service import build_network_lines
+    assert build_network_lines(region="la-south-2") == []
+
+
+
