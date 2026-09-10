@@ -110,6 +110,7 @@ async def correr(
     historial = list(messages)
     res = Resultado(texto="", model=model or maas_client.MAAS_DEFAULT_MODEL)
     t0 = time.monotonic()
+    re_prompted = False
 
     for paso_n in range(max_pasos):
         if time.monotonic() - t0 > max_segundos:
@@ -127,10 +128,12 @@ async def correr(
         if not tool_calls:
             res.texto = msg.get("content") or msg.get("reasoning_content") or ""
             # Guard: si el agente escribe una URL de Excel sin haber llamado
-            # una tool de cotización, la URL es inventada. Le decimos que
-            # llame la tool en vez de devolver una respuesta con un link falso.
-            if _url_inventada(res.texto, res.pasos):
-                logger.warning("agent.loop: URL inventada detectada — re-prompting")
+            # una tool de cotización, la URL es inventada. Le damos una
+            # oportunidad para llamar la tool; si no, devolvemos un mensaje
+            # claro en vez de un link falso.
+            if _url_inventada(res.texto, res.pasos) and not re_prompted:
+                logger.warning("agent.loop: URL inventada — re-prompting (única vez)")
+                re_prompted = True
                 historial.append({"role": "assistant", "content": res.texto})
                 historial.append({"role": "user", "content": (
                     "Esa URL no existe — no llamaste ninguna tool de cotización "
@@ -140,6 +143,16 @@ async def correr(
                     "pediselos al usuario. NUNCA escribas URLs de memoria."
                 )})
                 continue
+            if _url_inventada(res.texto, res.pasos):
+                # Ya re-prompteamos y sigue inventando URLs. No devolver
+                # un link falso — decirle al usuario qué pasó.
+                logger.warning("agent.loop: URL inventada persistente — devolviendo mensaje")
+                res.texto = (
+                    "No pude generar el Excel automáticamente. "
+                    "Para cotizar, pasame los items de la infraestructura "
+                    "(servidores con vCPU/RAM, discos, bases de datos, etc.) "
+                    "y te genero el Excel con `cotizar_factura`."
+                )
             return res
 
         # El mensaje del asistente con los tool_calls tiene que quedar en el
@@ -213,4 +226,12 @@ async def correr(
         )
         res.tokens += int(uso.get("total_tokens") or 0)
         res.texto = msg.get("content") or msg.get("reasoning_content") or ""
+        # Mismo guard: si el cierre contiene una URL inventada, sacarla.
+        if _url_inventada(res.texto, res.pasos):
+            res.texto = (
+                "No pude generar el Excel automáticamente. "
+                "Para cotizar, pasame los items de la infraestructura "
+                "(servidores con vCPU/RAM, discos, bases de datos, etc.) "
+                "y te genero el Excel con `cotizar_factura`."
+            )
     return res
