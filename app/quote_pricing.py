@@ -98,6 +98,13 @@ PRODUCTS: dict[str, ProductCodes] = {
     # OS es BYOL no se agrega: el cliente lleva su propia licencia.
     "windows_license": ProductCodes("hws.service.type.ec2",
                                     "hws.resource.type.windowslicense"),
+    # OBS (Object Storage) es como S3: el almacenamiento y el egress se facturan
+    # por separado. El almacenamiento escala con GB/mes; el egress (tráfico
+    # saliente a internet) escala con GB transferidos.
+    "obs_storage": ProductCodes("hws.service.type.obs", "hws.resource.type.bucket",
+                                size_measure_id=MEASURE_GB),
+    "obs_bw": ProductCodes("hws.service.type.obs", "hws.resource.type.bandwidth",
+                           size_measure_id=MEASURE_GB),
 }
 
 

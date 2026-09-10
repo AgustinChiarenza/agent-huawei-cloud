@@ -14,6 +14,8 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
 os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
 os.environ.setdefault("INSIGHTS_ENABLED", "0")
 
+import pytest
+
 from app.quote_service import Disk, EcsQuoteRequest, build_lines
 
 
@@ -103,4 +105,36 @@ def test_disco_con_tipo_explicito_no_marca_defaulted():
     assert all(not ln.note for ln in evs_lines)
     assert req.system_disk.defaulted is False
     assert req.data_disks[0].defaulted is False
+
+
+# --- Punto 5: OBS + bandwidth -----------------------------------------------
+
+
+def test_obs_almacenamiento_y_egress_son_dos_lineas():
+    """OBS es como S3: el almacenamiento y el egress se facturan por separado.
+    Dos productos de BSS, dos líneas — mismo patrón que la EIP.
+    """
+    from app.quote_service import build_obs_lines
+    lines = build_obs_lines(region="la-south-2", storage_gb=5000, egress_gb=200)
+    assert len(lines) == 2
+    assert lines[0].kind == "obs_storage"
+    assert lines[0].size == 5000
+    assert lines[1].kind == "obs_bw"
+    assert lines[1].size == 200
+
+
+def test_obs_sin_egress_es_una_sola_linea():
+    """Sin egress no se agrega la línea: no es un 0, es una línea que no existe."""
+    from app.quote_service import build_obs_lines
+    lines = build_obs_lines(region="la-south-2", storage_gb=5000)
+    assert len(lines) == 1
+    assert lines[0].kind == "obs_storage"
+
+
+def test_obs_clase_de_almacenamiento_invalida_es_error():
+    """STANDARD, INFREQUENT, ARCHIVE — cualquier otra cosa es un error claro."""
+    from app.quote_service import QuoteError, build_obs_lines
+    with pytest.raises(QuoteError, match="unknown OBS storage class"):
+        build_obs_lines(region="la-south-2", storage_gb=100, storage_class="GLACIER")
+
 

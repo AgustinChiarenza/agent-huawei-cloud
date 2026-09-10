@@ -272,3 +272,42 @@ def quote_ecs(req: EcsQuoteRequest, client=None, allow_bss: bool = True) -> Quot
         period_type=req.period_type, period_num=req.period_num,
         client=client, allow_bss=allow_bss,
     )
+
+
+# --- OBS (Object Storage) ---------------------------------------------------
+
+# Clases de almacenamiento de OBS. La clave es el resource_spec de BSS; cada una
+# tiene distinto precio por GB.
+OBS_STORAGE_CLASSES = {
+    "STANDARD": "Standard",
+    "INFREQUENT": "Infrequent Access (WARM)",
+    "ARCHIVE": "Archive (COLD)",
+}
+
+
+def build_obs_lines(region: str, storage_gb: int, egress_gb: int | None = None,
+                    storage_class: str = "STANDARD", label: str = "",
+                    qty: int = 1) -> list[QuoteLine]:
+    """Líneas de OBS: almacenamiento + egress opcional.
+
+    El almacenamiento se factura por GB/mes; el egress (tráfico saliente a
+    internet) por GB transferidos. Son dos productos de BSS separados, igual
+    que la EIP son dos (IP + ancho de banda).
+    """
+    cls = storage_class.upper() if storage_class else "STANDARD"
+    if cls not in OBS_STORAGE_CLASSES:
+        raise QuoteError(
+            f"unknown OBS storage class '{storage_class}'. "
+            f"Options: {', '.join(sorted(OBS_STORAGE_CLASSES))}"
+        )
+    lines = [QuoteLine(
+        kind="obs_storage", spec=cls, region=region, qty=qty, size=storage_gb,
+        label=label or f"OBS {OBS_STORAGE_CLASSES[cls]} — {storage_gb} GB",
+    )]
+    if egress_gb is not None and egress_gb > 0:
+        lines.append(QuoteLine(
+            kind="obs_bw", spec="internet", region=region, qty=qty, size=egress_gb,
+            label=f"OBS egress to internet — {egress_gb} GB/month",
+        ))
+    return lines
+

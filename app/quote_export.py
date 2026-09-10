@@ -60,8 +60,9 @@ def _cols_for(lines) -> list[tuple[str, int]]:
 
 
 _KIND_LABEL = {"ecs": "ECS", "evs": "EVS (disk)", "eip": "EIP (IP)",
-               "eip_bw": "EIP (bandwidth)", "windows_license": "Windows license"}
-_KIND_UNIT = {"evs": "GB", "eip_bw": "Mbps"}
+               "eip_bw": "EIP (bandwidth)", "windows_license": "Windows license",
+               "obs_storage": "OBS (storage)", "obs_bw": "OBS (bandwidth)"}
+_KIND_UNIT = {"evs": "GB", "eip_bw": "Mbps", "obs_storage": "GB", "obs_bw": "GB"}
 
 _MODE_LABEL = {
     "on_demand": "Pay per use (on-demand)",
