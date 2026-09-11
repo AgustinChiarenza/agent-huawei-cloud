@@ -388,6 +388,52 @@ def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[boo
     return True, ""
 
 
+def _rate_from_catalog_db(lines: list[QuoteLine], region: str) -> list[QuoteLine]:
+    """Ratea líneas desde el catálogo local (SQLite). Devuelve las que no encontró.
+
+    Las líneas que encuentra se llenan in-place con unit_price, amount, currency.
+    Las que no encuentra se devuelven para fallback a BSS en vivo.
+    """
+    try:
+        from . import bss_catalog
+        if not bss_catalog.catalog_available(region=region):
+            return list(lines)
+        prices = bss_catalog.load_prices(region=region)
+    except Exception as e:  # noqa: BLE001 — si la DB falla, fallback a BSS
+        logger.debug("catalog DB no disponible para rating: %s", e)
+        return list(lines)
+
+    if not prices:
+        return list(lines)
+
+    restantes: list[QuoteLine] = []
+    rated = 0
+    for ln in lines:
+        # El spec de la línea es el resource_spec de BSS (ej: s6.large.2.linux, GPSSD).
+        # Para ECS, el spec puede tener sufijo de OS (.linux, .windows) — probar
+        # primero el spec completo y luego sin sufijo.
+        entry = prices.get(ln.spec)
+        if entry is None and "." in ln.spec:
+            # s6.large.2.linux → s6.large.2 (el flavor sin OS)
+            base = ln.spec.rsplit(".", 1)[0]
+            entry = prices.get(base)
+        if entry is None:
+            restantes.append(ln)
+            continue
+        hourly_unit, currency = entry
+        # El precio de la DB es por 1 unidad (1 instancia, 1 GB, 1 Mbps).
+        # El total horario incluye qty y size.
+        multiplier = ln.qty * (ln.size or 1)
+        ln.unit_price = hourly_unit * multiplier
+        ln.amount = round(ln.unit_price * HOURS_PER_MONTH, 2)
+        ln.currency = currency
+        ln.source = "catalog_db"
+        rated += 1
+    if rated:
+        logger.info("Rateadas %d líneas desde DB local", rated)
+    return restantes
+
+
 def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None) -> bool:
     """Cotiza pay-per-use. Llena las líneas in-place. True si BSS respondió.
 
@@ -402,7 +448,17 @@ def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None) -> b
     que solo tiene precios de computo. Por eso, si el lote falla, se ratea linea
     por linea: la mala queda marcada con el motivo de BSS y las demas conservan
     su precio real. Son N requests en vez de 1, pero solo en el camino de error.
+
+    Si hay catálogo local (data/bss_catalog.db), ratea de ahí — sin llamar a BSS.
+    Las líneas que no estén en la DB caen a BSS en vivo (fallback individual).
     """
+    # Intentar ratear del catálogo local primero.
+    restantes = _rate_from_catalog_db(lines, region)
+    if not restantes:
+        return any(ln.amount is not None for ln in lines)
+    # Las que no se pudieron ratear de la DB van a BSS en vivo.
+    lines = restantes
+
     try:
         from . import obs_client
 

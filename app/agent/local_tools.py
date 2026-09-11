@@ -565,6 +565,7 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
         "total_origen_usd": round(source_total, 2),
         "coverage_pct": result.coverage_pct,
         "fuente": result.source,
+        "fuentes_precio": sorted({ln.source for ln in result.lines if ln.source}),
         "avisos": result.warnings,
         "resumen_bill": summary,
     }

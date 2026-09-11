@@ -1,0 +1,625 @@
+"""Scraper del catálogo de BSS Intl + ECS: arma una base SQLite local con todos
+los specs, precios y flavors por región.
+
+El cotizador lee de esta base — no necesita credenciales ni APIs en vivo en cada
+cotización. Se scrapea una vez con `python -m app.scrape_bss --region la-south-2`
+y se actualiza cuando haga falta.
+
+Flujo del scrape:
+  list_service_types → todos los servicios
+  list_resource_types → resource types por servicio
+  list_resource_specs → specs (flavors, disk types, etc.) por service+resource+region
+  list_on_demand_resource_ratings → precio horario de cada spec
+  ECS list_flavors → vCPU/RAM/perf_type/arch de cada flavor
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "bss_catalog.db"
+
+# Medidas de BSS (constantadas en quote_pricing — acá las replicamos para no
+# importar el módulo entero y crear un ciclo).
+MEASURE_HOUR = 4
+MEASURE_GB = 17
+MEASURE_MBPS = 15
+MEASURE_UNIT = 14
+
+# Specs non-ECS que list_resource_specs NO devuelve pero sí se pueden ratear.
+# Verificado contra la cuenta real en la-south-2 (2026-09-11). NAT, ELB, RDS y
+# OBS no tienen specs rateables en esta región — el cotizador hace fallback a
+# BSS en vivo para esos servicios.
+_KNOWN_SPECS: list[dict] = [
+    # EIP son dos productos: la IP fija + el ancho de banda.
+    {"service_type_code": "hws.service.type.vpc",
+     "resource_type_code": "hws.resource.type.ip",
+     "resource_spec": "5_bgp", "size_measure_id": None},
+    {"service_type_code": "hws.service.type.vpc",
+     "resource_type_code": "hws.resource.type.bandwidth",
+     "resource_spec": "19_bgp", "size_measure_id": MEASURE_MBPS},
+    # Tipos de disco de EVS — el precio escala por GB.
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "GPSSD", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "GPSSD2.storage", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "SATA", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "SAS", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "SSD", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_spec": "ESSD", "size_measure_id": MEASURE_GB},
+]
+
+# Resource types que list_resource_types no devuelve (tiene limit=500 y quedan
+# fuera). Los agregamos manualmente para que sus specs se scrapeen.
+_EXTRA_RESOURCE_TYPES: list[dict] = [
+    {"service_type_code": "hws.service.type.ebs",
+     "resource_type_code": "hws.resource.type.volume",
+     "resource_type_name": "云硬盘"},
+]
+
+
+# --- Scrapeo ----------------------------------------------------------------
+
+def scrape_region(region: str, bss_client: Any = None,
+                  ecs_client: Any = None) -> dict:
+    """Scrapea el catálogo de BSS + ECS para una región.
+
+    Devuelve un dict con: services, resource_types, specs, prices, flavors.
+    `bss_client` y `ecs_client` son opcionales — si no se pasan, se crean con
+    las credenciales del contexto.
+
+    Sólo scrapea los servicios que usa el cotizador (PRODUCTS en quote_pricing):
+    no tiene sentido scrapear 200 servicios si cotizamos 10.
+    """
+    from . import obs_client
+    from .quote_pricing import PRODUCTS
+
+    bss = bss_client or obs_client.bss_client()
+
+    # Los service_type_codes que realmente usamos.
+    svc_codes = {p.cloud_service_type for p in PRODUCTS.values()}
+
+    # list_service_types no devuelve todos los códigos que usamos (ec2, vpc,
+    # ebs, etc. no aparecen ahí pero sí funcionan en el rating). Por eso no
+    # filtramos por lo que devuelve — usamos directamente nuestros códigos.
+    services = _scrape_service_types(bss)
+    svc_names = {s["service_type_code"]: s["service_type_name"] for s in services}
+    services = [{"service_type_code": c, "service_type_name": svc_names.get(c, c)}
+                for c in sorted(svc_codes)]
+    logger.info("BSS: %d servicios (de los que usa el cotizador)", len(services))
+
+    resource_types = _scrape_resource_types(bss, services)
+    # Agregar resource types que list_resource_types no devuelve (limit=500).
+    rt_keys = {(rt["service_type_code"], rt["resource_type_code"])
+               for rt in resource_types}
+    for extra in _EXTRA_RESOURCE_TYPES:
+        key = (extra["service_type_code"], extra["resource_type_code"])
+        if key not in rt_keys:
+            resource_types.append(extra)
+    resource_types = [rt for rt in resource_types
+                      if rt.get("service_type_code") in svc_codes]
+    logger.info("BSS: %d resource types", len(resource_types))
+
+    specs = _scrape_specs(bss, services, resource_types, region)
+    # Agregar specs conocidos (EIP, EVS) que list_resource_specs no devuelve.
+    spec_keys = {(s["service_type_code"], s["resource_spec"]) for s in specs}
+    for ks in _KNOWN_SPECS:
+        key = (ks["service_type_code"], ks["resource_spec"])
+        if key not in spec_keys:
+            specs.append({
+                "service_type_code": ks["service_type_code"],
+                "resource_type_code": ks["resource_type_code"],
+                "resource_spec": ks["resource_spec"],
+                "resource_spec_name": "",
+                "region": region,
+                "charge_mode": "1",
+            })
+            spec_keys.add(key)
+    logger.info("BSS: %d specs en %s", len(specs), region)
+
+    flavors = _scrape_flavors(region, ecs_client)
+    logger.info("ECS: %d flavors en %s", len(flavors), region)
+
+    # Precios: sólo ratear los specs que vamos a usar. No tiene sentido ratear
+    # 9600 specs si cotizamos ~500 flavors + un puñado de disk types.
+    prices = _scrape_prices(bss, specs, flavors, region)
+    logger.info("BSS: %d precios on-demand", len(prices))
+
+    return {
+        "region": region,
+        "scraped_at": datetime.now(UTC).isoformat(),
+        "services": services,
+        "resource_types": resource_types,
+        "specs": specs,
+        "prices": prices,
+        "flavors": flavors,
+    }
+
+
+def _scrape_service_types(bss: Any) -> list[dict]:
+    from huaweicloudsdkbssintl.v2 import ListServiceTypesRequest
+
+    resp = bss.list_service_types(ListServiceTypesRequest(limit=200))
+    out = []
+    for st in getattr(resp, "service_types", []) or []:
+        out.append({
+            "service_type_code": st.service_type_code,
+            "service_type_name": st.service_type_name,
+        })
+    return out
+
+
+def _scrape_resource_types(bss: Any, services: list[dict]) -> list[dict]:
+    from huaweicloudsdkbssintl.v2 import ListResourceTypesRequest
+
+    # list_resource_types no filtra por servicio — devuelve todos.
+    resp = bss.list_resource_types(ListResourceTypesRequest(limit=500))
+    out = []
+    for rt in getattr(resp, "resource_types", []) or []:
+        out.append({
+            "service_type_code": getattr(rt, "service_type_code", ""),
+            "resource_type_code": getattr(rt, "resource_type_code", ""),
+            "resource_type_name": getattr(rt, "resource_type_name", ""),
+        })
+    return out
+
+
+def _scrape_specs(bss: Any, services: list[dict],
+                  resource_types: list[dict], region: str) -> list[dict]:
+    """Scrapea los specs (flavors, disk types, etc.) por service+resource+region.
+
+    charge_mode='1' es on-demand (pay-per-use). El API lo exige y no acepta
+    'onDemand'. Pagina con marker/limit=100 (máximo del API).
+    """
+    from huaweicloudsdkbssintl.v2 import (
+        ListResourceSpecsRequest,
+        ResourceSpecsQueryReq,
+    )
+
+    out = []
+    # Agrupar resource_types por servicio para no repetir llamadas.
+    by_service: dict[str, list[dict]] = {}
+    for rt in resource_types:
+        svc = rt.get("service_type_code", "")
+        if svc:
+            by_service.setdefault(svc, []).append(rt)
+
+    for svc_code, rts in by_service.items():
+        for rt in rts:
+            rt_code = rt["resource_type_code"]
+            marker = None
+            while True:
+                try:
+                    resp = bss.list_resource_specs(ListResourceSpecsRequest(
+                        body=ResourceSpecsQueryReq(
+                            cloud_service_type=svc_code,
+                            resource_type=rt_code,
+                            region_code=region,
+                            charge_mode="1",
+                            limit=100,
+                            marker=marker,
+                        ),
+                    ))
+                except Exception as e:  # noqa: BLE001 — un resource type que falla no frena el resto
+                    logger.debug("specs(%s/%s): %s", svc_code, rt_code, e)
+                    break
+                basics = getattr(resp, "cloud_service_basics", []) or []
+                for spec in basics:
+                    out.append({
+                        "service_type_code": svc_code,
+                        "resource_type_code": rt_code,
+                        "resource_spec": getattr(spec, "resource_spec", ""),
+                        "resource_spec_name": getattr(spec, "resource_spec_name", ""),
+                        "region": region,
+                        "charge_mode": getattr(spec, "charge_mode", ""),
+                    })
+                # Paginación: next_marker indica si hay más.
+                pi = getattr(resp, "page_info", None)
+                next_marker = getattr(pi, "next_marker", None) if pi else None
+                if not next_marker:
+                    break
+                marker = next_marker
+    return out
+
+
+def _scrape_prices(bss: Any, specs: list[dict], flavors: list[dict],
+                   region: str) -> list[dict]:
+    """Ratea los specs que vamos a usar: flavors de ECS + specs de otros servicios.
+
+    No ratea los 9600 specs del catálogo — sólo los ~500 flavors (con sufijo
+    .linux) y los specs de EVS/EIP/NAT/OBS/RDS/CSE que cotizamos. BSS ratea en
+    lote de 50; si un lote falla, ratea spec por spec.
+    """
+    from huaweicloudsdkbssintl.v2 import (
+        DemandProductInfo,
+        ListOnDemandResourceRatingsRequest,
+        RateOnDemandReq,
+    )
+
+    from . import obs_client
+    from .quote_pricing import PRODUCTS
+
+    project_id = obs_client.project_id(region)
+
+    # Armar la lista de specs a ratear.
+    to_rate: list[dict] = []
+
+    # ECS flavors: uno por flavor con sufijo .linux.
+    ecs_codes = PRODUCTS["ecs"]
+    for f in flavors:
+        to_rate.append({
+            "service_type_code": ecs_codes.cloud_service_type,
+            "resource_type_code": ecs_codes.resource_type,
+            "resource_spec": f"{f['flavor_name']}.linux",
+        })
+
+    # Non-ECS specs: los del catálogo que no son flavors de ECS.
+    ecs_rt = ecs_codes.resource_type
+    for spec in specs:
+        rt = spec.get("resource_type_code", "")
+        if rt == ecs_rt or not spec.get("resource_spec"):
+            continue
+        to_rate.append({
+            "service_type_code": spec["service_type_code"],
+            "resource_type_code": rt,
+            "resource_spec": spec["resource_spec"],
+            "size_measure_id": _size_measure_for(rt),
+        })
+
+    # Specs conocidos que list_resource_specs no devuelve (EIP, EVS).
+    seen_specs = {(s["service_type_code"], s["resource_spec"]) for s in to_rate}
+    for ks in _KNOWN_SPECS:
+        key = (ks["service_type_code"], ks["resource_spec"])
+        if key not in seen_specs:
+            to_rate.append({
+                "service_type_code": ks["service_type_code"],
+                "resource_type_code": ks["resource_type_code"],
+                "resource_spec": ks["resource_spec"],
+                "size_measure_id": ks.get("size_measure_id"),
+            })
+            seen_specs.add(key)
+
+    logger.info("Rateando %d specs (%d flavors + %d otros)...",
+                len(to_rate), len(flavors), len(to_rate) - len(flavors))
+
+    out = []
+
+    def _infos_for(batch):
+        infos = []
+        for j, spec in enumerate(batch):
+            rt = spec["resource_type_code"]
+            size_measure = spec.get("size_measure_id", _size_measure_for(rt))
+            infos.append(DemandProductInfo(
+                id=str(j),
+                cloud_service_type=spec["service_type_code"],
+                resource_type=rt,
+                resource_spec=spec["resource_spec"],
+                region=region,
+                resource_size=1 if size_measure else None,
+                size_measure_id=size_measure,
+                usage_factor="Duration",
+                usage_value=1,
+                usage_measure_id=MEASURE_HOUR,
+                subscription_num=1,
+            ))
+        return infos
+
+    def _rate_batch(batch):
+        try:
+            resp = bss.list_on_demand_resource_ratings(
+                ListOnDemandResourceRatingsRequest(
+                    body=RateOnDemandReq(project_id=project_id,
+                                         product_infos=_infos_for(batch)),
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        currency = getattr(resp, "currency", None)
+        results = getattr(resp, "product_rating_results", []) or []
+        priced = []
+        for r in results:
+            amount = _as_float(getattr(r, "amount", None))
+            if amount is None:
+                continue
+            spec_idx = int(getattr(r, "id", -1))
+            if 0 <= spec_idx < len(batch):
+                priced.append((spec_idx, amount, currency or "USD"))
+        return priced
+
+    BATCH = 50
+    for i in range(0, len(to_rate), BATCH):
+        batch = to_rate[i:i + BATCH]
+        priced = _rate_batch(batch)
+        if priced is None and len(batch) > 1:
+            # Lote falló — ratear spec por spec.
+            for spec in batch:
+                priced_one = _rate_batch([spec])
+                if priced_one:
+                    _, amount, currency = priced_one[0]
+                    out.append({
+                        "resource_spec": spec["resource_spec"],
+                        "service_type_code": spec["service_type_code"],
+                        "resource_type_code": spec["resource_type_code"],
+                        "region": region,
+                        "hourly_price": amount,
+                        "currency": currency,
+                        "billing_mode": "on_demand",
+                    })
+            continue
+        if priced is None:
+            continue
+        for idx, amount, currency in priced:
+            out.append({
+                "resource_spec": batch[idx]["resource_spec"],
+                "service_type_code": batch[idx]["service_type_code"],
+                "resource_type_code": batch[idx]["resource_type_code"],
+                "region": region,
+                "hourly_price": amount,
+                "currency": currency,
+                "billing_mode": "on_demand",
+            })
+        if i % 500 == 0 and i > 0:
+            logger.info("  %d/%d rateados", i, len(to_rate))
+    return out
+
+
+def _scrape_flavors(region: str, ecs_client: Any = None) -> list[dict]:
+    """Scrapea los flavors de ECS con vCPU/RAM/perf_type/arch."""
+    from .flavor_resolver import _arch, _perf_type
+
+    c = ecs_client
+    if c is None:
+        from .flavor_resolver import _ecs_client
+        c = _ecs_client(region)
+
+    from huaweicloudsdkecs.v2 import ListFlavorsRequest
+
+    resp = c.list_flavors(ListFlavorsRequest())
+    out = []
+    for f in getattr(resp, "flavors", []) or []:
+        try:
+            out.append({
+                "flavor_name": f.name,
+                "region": region,
+                "vcpus": int(f.vcpus),
+                "ram_gb": int(f.ram) / 1024.0,
+                "perf_type": _perf_type(f) or "",
+                "arch": _arch(f),
+            })
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _size_measure_for(resource_type: str) -> int | None:
+    """Devuelve el size_measure_id según el resource_type, o None si no lleva tamaño."""
+    if "volume" in resource_type or "bucket" in resource_type or "storage" in resource_type:
+        return MEASURE_GB
+    if "bandwidth" in resource_type:
+        return MEASURE_MBPS
+    if "natdata" in resource_type or "data" in resource_type:
+        return MEASURE_GB
+    return None
+
+
+def _as_float(v: Any) -> float | None:
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# --- Persistencia en SQLite --------------------------------------------------
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS services (
+    service_type_code TEXT PRIMARY KEY,
+    service_type_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS resource_types (
+    service_type_code TEXT,
+    resource_type_code TEXT,
+    resource_type_name TEXT,
+    PRIMARY KEY (service_type_code, resource_type_code)
+);
+
+CREATE TABLE IF NOT EXISTS specs (
+    service_type_code TEXT,
+    resource_type_code TEXT,
+    resource_spec TEXT,
+    resource_spec_name TEXT,
+    region TEXT,
+    charge_mode TEXT,
+    PRIMARY KEY (resource_spec, region)
+);
+
+CREATE TABLE IF NOT EXISTS prices (
+    resource_spec TEXT,
+    region TEXT,
+    hourly_price REAL,
+    currency TEXT,
+    billing_mode TEXT,
+    service_type_code TEXT,
+    resource_type_code TEXT,
+    scraped_at TEXT,
+    PRIMARY KEY (resource_spec, region, billing_mode)
+);
+
+CREATE TABLE IF NOT EXISTS flavors (
+    flavor_name TEXT,
+    region TEXT,
+    vcpus INTEGER,
+    ram_gb REAL,
+    perf_type TEXT,
+    arch TEXT,
+    PRIMARY KEY (flavor_name, region)
+);
+"""
+
+
+def save_catalog(catalog: dict, db_path: str | Path | None = None) -> Path:
+    """Guarda el catálogo scrapeado en SQLite. Devuelve la ruta del archivo."""
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript(_SCHEMA)
+        scraped_at = catalog.get("scraped_at", datetime.now(UTC).isoformat())
+
+        # Services
+        for s in catalog.get("services", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO services VALUES (?, ?)",
+                (s["service_type_code"], s["service_type_name"]),
+            )
+
+        # Resource types
+        for rt in catalog.get("resource_types", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO resource_types VALUES (?, ?, ?)",
+                (rt["service_type_code"], rt["resource_type_code"],
+                 rt["resource_type_name"]),
+            )
+
+        # Specs
+        for spec in catalog.get("specs", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO specs VALUES (?, ?, ?, ?, ?, ?)",
+                (spec["service_type_code"], spec["resource_type_code"],
+                 spec["resource_spec"], spec["resource_spec_name"],
+                 spec["region"], spec["charge_mode"]),
+            )
+
+        # Prices
+        for p in catalog.get("prices", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO prices VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (p["resource_spec"], p["region"], p["hourly_price"],
+                 p["currency"], p["billing_mode"],
+                 p.get("service_type_code", ""),
+                 p.get("resource_type_code", ""),
+                 scraped_at),
+            )
+
+        # Flavors
+        for f in catalog.get("flavors", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO flavors VALUES (?, ?, ?, ?, ?, ?)",
+                (f["flavor_name"], f["region"], f["vcpus"],
+                 f["ram_gb"], f["perf_type"], f["arch"]),
+            )
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    logger.info("Catálogo guardado en %s", path)
+    return path
+
+
+# --- Lectura desde SQLite ----------------------------------------------------
+
+def load_prices(db_path: str | Path | None = None,
+                region: str = "") -> dict[str, tuple[float, str]]:
+    """Devuelve {resource_spec: (hourly_price, currency)} para una región."""
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        return {}
+    conn = sqlite3.connect(str(path))
+    try:
+        rows = conn.execute(
+            "SELECT resource_spec, hourly_price, currency FROM prices WHERE region = ?",
+            (region,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {spec: (price, cur) for spec, price, cur in rows if price is not None}
+
+
+def load_flavors(db_path: str | Path | None = None,
+                 region: str = "") -> list:
+    """Devuelve flavors con vCPU/RAM/perf_type/arch para una región.
+
+    Los devuelve como FlavorSpec del flavor_resolver para que el caller no tenga
+    que adaptarlos.
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        return []
+    from .flavor_resolver import FlavorSpec
+
+    conn = sqlite3.connect(str(path))
+    try:
+        rows = conn.execute(
+            "SELECT flavor_name, vcpus, ram_gb, perf_type, arch "
+            "FROM flavors WHERE region = ?",
+            (region,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [
+        FlavorSpec(name=name, vcpus=vcpus, ram_gb=ram_gb,
+                   perf_type=perf or None, arch=arch or "x86_64")
+        for name, vcpus, ram_gb, perf, arch in rows
+    ]
+
+
+def catalog_available(db_path: str | Path | None = None,
+                      region: str = "") -> bool:
+    """True si hay flavors Y precios para la región en la DB."""
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        return False
+    conn = sqlite3.connect(str(path))
+    try:
+        n_flavors = conn.execute(
+            "SELECT COUNT(*) FROM flavors WHERE region = ?", (region,),
+        ).fetchone()[0]
+        n_prices = conn.execute(
+            "SELECT COUNT(*) FROM prices WHERE region = ?", (region,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    return n_flavors > 0 and n_prices > 0
+
+
+def catalog_stats(db_path: str | Path | None = None) -> dict:
+    """Estadísticas del catálogo para mostrar al usuario."""
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        return {"exists": False}
+    conn = sqlite3.connect(str(path))
+    try:
+        stats = {"exists": True}
+        for table in ("services", "resource_types", "specs", "prices", "flavors"):
+            stats[table] = conn.execute(
+                f"SELECT COUNT(*) FROM {table}",  # noqa: S608 — tabla hardcoded
+            ).fetchone()[0]
+        # Regiones cubiertas.
+        stats["regions"] = [
+            r[0] for r in conn.execute(
+                "SELECT DISTINCT region FROM prices ORDER BY region",
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    return stats

@@ -174,11 +174,26 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
 
     La lista no cambia seguido y son ~470 entradas por región: pedirla en cada
     cotización sería una llamada de más por cada pregunta del agente.
+
+    Si hay catálogo local (data/bss_catalog.db), lee de ahí — sin llamar a la
+    API de ECS. Fallback a la API si la DB no existe o está vacía.
     """
     ahora = time.monotonic()
     hit = _cache.get(region)
     if hit and ahora - hit[0] < _TTL_SEGUNDOS:
         return hit[1]
+
+    # Intentar leer del catálogo local primero.
+    try:
+        from . import bss_catalog
+        if bss_catalog.catalog_available(region=region):
+            out = bss_catalog.load_flavors(region=region)
+            if out:
+                logger.info("Flavors desde DB local (%d)", len(out))
+                _cache[region] = (ahora, out)
+                return out
+    except Exception as e:  # noqa: BLE001 — si la DB falla, fallback a la API
+        logger.debug("catalog DB no disponible: %s", e)
 
     c = client or _ecs_client(region)
 
