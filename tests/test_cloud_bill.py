@@ -103,7 +103,7 @@ def test_build_lines_eip():
 
 
 def test_build_lines_eip_bw():
-    """EIP bandwidth va a cotizables con size en GB."""
+    """EIP bandwidth va a cotizables con size en Mbps."""
     items = [BillItem(kind="eip_bw", label="data transfer", size=62937)]
     cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "eip_bw"
@@ -123,6 +123,34 @@ def test_build_lines_obs_storage():
     cotizables, _, _ = build_quote_lines(items, "la-south-2")
     assert cotizables[0].kind == "obs_storage"
     assert cotizables[0].spec == "STANDARD"
+
+
+def test_build_lines_obs_bw():
+    """OBS egress (data transfer) va a cotizables con spec='internet' y size en GB.
+
+    Antes S3 egress se mapeaba como eip_bw (Mbps) y cotizaba 530 GB como si
+    fueran 530 Mbps de ancho de banda — $6.461 en vez de $26.50. obs_bw cotiza
+    por GB transferido, que es la unidad correcta para egress de object storage.
+    """
+    items = [BillItem(kind="obs_bw", label="S3 egress", size=530)]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
+    assert len(cotizables) == 1
+    assert cotizables[0].kind == "obs_bw"
+    assert cotizables[0].spec == "internet"
+    assert cotizables[0].size == 530
+
+
+def test_obs_bw_no_es_eip_bw():
+    """obs_bw y eip_bw son kinds distintos: uno es por GB, el otro por Mbps."""
+    items = [
+        BillItem(kind="obs_bw", label="S3 egress", size=530),
+        BillItem(kind="eip_bw", label="EIP bandwidth", size=100),
+    ]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2")
+    obs = next(ln for ln in cotizables if ln.kind == "obs_bw")
+    eip = next(ln for ln in cotizables if ln.kind == "eip_bw")
+    assert obs.spec == "internet"
+    assert eip.spec == "19_bgp"
 
 
 def test_build_lines_passthrough_lleva_costo_origen():

@@ -190,3 +190,56 @@ def test_save_no_duplica_reemplaza():
         assert n == 2  # no se duplicó
     finally:
         os.unlink(path)
+
+
+# --- OBS prices (BSS no las ratea, se cargan directo) -----------------------
+
+
+def test_known_prices_tiene_obs_storage_y_egress():
+    """_KNOWN_PRICES tiene los dos productos de OBS: storage y egress.
+
+    BSS no devuelve specs rateables para OBS en la-south-2. Sin estos precios
+    el cotizador deja OBS como passthrough y el storage de S3 nunca se cotiza.
+    """
+    from app.bss_catalog import _KNOWN_PRICES
+
+    specs = {p["resource_spec"] for p in _KNOWN_PRICES}
+    assert "STANDARD" in specs  # storage
+    assert "internet" in specs  # egress
+
+    storage = next(p for p in _KNOWN_PRICES if p["resource_spec"] == "STANDARD")
+    assert storage["service_type_code"] == "hws.service.type.obs"
+    assert storage["resource_type_code"] == "hws.resource.type.bucket"
+    # $0.023/GB/mes → hourly = 0.023/730
+    assert abs(storage["hourly_price"] - 0.023 / 730) < 1e-10
+
+    egress = next(p for p in _KNOWN_PRICES if p["resource_spec"] == "internet")
+    assert egress["resource_type_code"] == "hws.resource.type.bandwidth"
+    # $0.05/GB → hourly = 0.05/730
+    assert abs(egress["hourly_price"] - 0.05 / 730) < 1e-10
+
+
+def test_obs_prices_se_cargan_al_guardar_catalogo():
+    """Cuando el catálogo incluye precios de OBS, load_prices los encuentra.
+
+    scrape_region agrega _KNOWN_PRICES a la lista de prices antes de devolver.
+    Este test verifica que el roundtrip save→load funciona para OBS.
+    """
+    from app.bss_catalog import _KNOWN_PRICES
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
+        path = f.name
+    try:
+        cat = _sample_catalog()
+        # Simular lo que hace scrape_region: agregar _KNOWN_PRICES.
+        for kp in _KNOWN_PRICES:
+            cat["prices"].append({**kp, "region": "la-south-2"})
+        save_catalog(cat, path)
+
+        prices = load_prices(path, "la-south-2")
+        assert "STANDARD" in prices
+        assert abs(prices["STANDARD"][0] - 0.023 / 730) < 1e-10
+        assert "internet" in prices
+        assert abs(prices["internet"][0] - 0.05 / 730) < 1e-10
+    finally:
+        os.unlink(path)

@@ -136,6 +136,15 @@ def build_quote_lines(items: list[BillItem], region: str,
                 size=int(item.size or 0), label=item.label,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
+        elif item.kind == "obs_bw":
+            # Egress de OBS (tráfico saliente a internet) — se cotiza por GB
+            # transferido, NO por Mbps de ancho de banda. Es distinto de eip_bw
+            # (que es la IP elástica con banda asignada). S3 egress → obs_bw.
+            cotizables.append(QuoteLine(
+                kind="obs_bw", spec="internet", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
         elif item.kind == "rds":
             cotizables.append(QuoteLine(
                 kind="rds", spec=item.spec or "rds", region=region,

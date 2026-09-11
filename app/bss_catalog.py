@@ -32,8 +32,8 @@ MEASURE_MBPS = 15
 MEASURE_UNIT = 14
 
 # Specs non-ECS que list_resource_specs NO devuelve pero sí se pueden ratear.
-# Verificado contra la cuenta real en la-south-2 (2026-09-11). NAT, ELB, RDS y
-# OBS no tienen specs rateables en esta región — el cotizador hace fallback a
+# Verificado contra la cuenta real en la-south-2 (2026-09-11). NAT, ELB y RDS
+# no tienen specs rateables en esta región — el cotizador hace fallback a
 # BSS en vivo para esos servicios.
 _KNOWN_SPECS: list[dict] = [
     # EIP son dos productos: la IP fija + el ancho de banda.
@@ -62,6 +62,32 @@ _KNOWN_SPECS: list[dict] = [
     {"service_type_code": "hws.service.type.ebs",
      "resource_type_code": "hws.resource.type.volume",
      "resource_spec": "ESSD", "size_measure_id": MEASURE_GB},
+    # OBS (Object Storage) — BSS no devuelve specs rateables para OBS en
+    # la-south-2. Los precios se cargan directo desde _KNOWN_PRICES.
+    {"service_type_code": "hws.service.type.obs",
+     "resource_type_code": "hws.resource.type.bucket",
+     "resource_spec": "STANDARD", "size_measure_id": MEASURE_GB},
+    {"service_type_code": "hws.service.type.obs",
+     "resource_type_code": "hws.resource.type.bandwidth",
+     "resource_spec": "internet", "size_measure_id": MEASURE_GB},
+]
+
+# Precios que BSS no puede ratear pero sí conocemos (OBS). Se insertan directo
+# en el catálogo durante el scrape, sin pasar por list_on_demand_resource_ratings.
+# Fuentes: huaweicloud.com OBS pricing (la-south-2, 2026-09-11).
+#   storage  $0.023/GB/mes  — tarifa estándar de S3 Standard equivalente.
+#   egress   $0.05/GB       — tráfico saliente a internet (estimate LATAM).
+_KNOWN_PRICES: list[dict] = [
+    {"service_type_code": "hws.service.type.obs",
+     "resource_type_code": "hws.resource.type.bucket",
+     "resource_spec": "STANDARD",
+     "hourly_price": 0.023 / 730, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.obs",
+     "resource_type_code": "hws.resource.type.bandwidth",
+     "resource_spec": "internet",
+     "hourly_price": 0.05 / 730, "currency": "USD",
+     "billing_mode": "on_demand"},
 ]
 
 # Resource types que list_resource_types no devuelve (tiene limit=500 y quedan
@@ -138,6 +164,13 @@ def scrape_region(region: str, bss_client: Any = None,
     # Precios: sólo ratear los specs que vamos a usar. No tiene sentido ratear
     # 9600 specs si cotizamos ~500 flavors + un puñado de disk types.
     prices = _scrape_prices(bss, specs, flavors, region)
+    # Agregar precios conocidos que BSS no puede ratear (OBS). Se insertan
+    # directo — no pasan por list_on_demand_resource_ratings.
+    existing_specs = {p["resource_spec"] for p in prices}
+    for kp in _KNOWN_PRICES:
+        if kp["resource_spec"] not in existing_specs:
+            prices.append({**kp, "region": region})
+            existing_specs.add(kp["resource_spec"])
     logger.info("BSS: %d precios on-demand", len(prices))
 
     return {

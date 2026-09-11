@@ -201,14 +201,17 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
         "kind": {
             "type": "string",
             "enum": ["ecs", "evs", "nat", "nat_data", "eip", "eip_bw",
-                     "vpn", "cce", "obs_storage", "rds", "rds_storage",
-                     "cbr", "passthrough"],
+                     "vpn", "cce", "obs_storage", "obs_bw",
+                     "rds", "rds_storage", "cbr", "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
-                "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda, "
-                "vpn=vpn, cce=cluster kubernetes, obs_storage=object storage, "
-                "rds=base de datos (PostgreSQL/MySQL/etc.), rds_storage=storage de RDS, "
-                "cbr=backup/snapshots, passthrough=sin equivalente directo."
+                "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda "
+                "de EIP (Mbps), vpn=vpn, cce=cluster kubernetes, "
+                "obs_storage=object storage (GB/mes), obs_bw=egress de OBS/data "
+                "transfer (GB), rds=base de datos, rds_storage=storage de RDS, "
+                "cbr=backup/snapshots, passthrough=sin equivalente directo. "
+                "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
+                "NO como eip_bw (que es Mbps de ancho de banda asignado)."
             ),
         },
         "label": {"type": "string", "description": "Descripción del item, ej. 'r5b.8xlarge Windows'."},
@@ -374,17 +377,21 @@ def definiciones() -> list[dict]:
                 "GB. Si no sabés el tipo, omití spec — se usa GPSSD.\n"
                 "3. Para bases de datos (kind=rds): mandá vcpus, ram_gb y spec "
                 "(flavor de RDS). Para el storage, kind=rds_storage con size en GB.\n"
-                "4. Para data transfer/bandwidth (kind=eip_bw): mandá size en GB.\n"
-                "5. Para storage (kind=obs_storage): mandá size en GB.\n"
-                "6. Lo que no tenga equivalente directo → kind='passthrough' con "
+                "4. Para data transfer/egress de S3 (kind=obs_bw): mandá size "
+                "en GB transferidos. NO uses eip_bw para data transfer — eip_bw "
+                "es ancho de banda de EIP en Mbps, cotiza por Mbps/mes y da un "
+                "precio totalmente distinto.\n"
+                "5. Para ancho de banda de EIP (kind=eip_bw): mandá size en Mbps.\n"
+                "6. Para storage (kind=obs_storage): mandá size en GB.\n"
+                "7. Lo que no tenga equivalente directo → kind='passthrough' con "
                 "source_cost y una note. NUNCA dejes items como 'pendiente'.\n"
-                "7. source_cost es OBLIGATORIO para todos los items — se usa para "
+                "8. source_cost es OBLIGATORIO para todos los items — se usa para "
                 "la reconciliación y el cálculo de coverage.\n"
-                "8. Si una instancia ECS tiene volúmenes EBS asociados en el bill, "
+                "9. Si una instancia ECS tiene volúmenes EBS asociados en el bill, "
                 "poné has_system_disk=false para no duplicar el disco.\n"
-                "9. Saving Plans, Reserved Instances, Marketplace y similares no "
+                "10. Saving Plans, Reserved Instances, Marketplace y similares no "
                 "son infra: no los pasés.\n"
-                "10. Si el bill tiene horas, convertí a cantidad: qty = "
+                "11. Si el bill tiene horas, convertí a cantidad: qty = "
                 "max(1, round(horas / 730)).\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
@@ -519,9 +526,14 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
     ]
 
     # El resolver de flavors llama a la API de ECS (síncrono).
-    def _resolve(region, vcpus, ram_gb, os_type):
+    # Pasa source_burstable para que el resolver sepa si el origen es burstable
+    # (t3/t4g/flex) y cotice el burstable en vez de un upgrade encubierto a vCPU
+    # dedicada. Sin este flag, _build_ecs llama con source_burstable=... y
+    # _resolve revienta con TypeError → ECS cae a passthrough sin precio.
+    def _resolve(region, vcpus, ram_gb, os_type, **kwargs):
         return flavor_resolver.resolve(
             region=region, vcpus=vcpus, ram_gb=ram_gb, os_type=os_type,
+            **kwargs,
         )
 
     try:
