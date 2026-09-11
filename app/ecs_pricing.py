@@ -72,9 +72,11 @@ def _entry_for_region(region: str | None, flavor: str | None) -> dict[str, Any] 
     cat = _catalog()
     bucket = cat.get(region or "") if region else None
     candidates = [bucket] if bucket else []
-    # Si la región no existe, probar todas (fallback).
+    # Si la región no existe, NO fallback silencioso a otra región: devolver None
+    # y que el llamador decida. Antes probaba todas las regiones y devolvía el
+    # primer match — cotizaba una región equivocada sin avisar.
     if not bucket:
-        candidates = list(cat.values())
+        return None
 
     suffixes = ["", ".linux", ".windows", ".byol"]
     for b in candidates:

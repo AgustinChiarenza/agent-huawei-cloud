@@ -346,7 +346,9 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
             success=success,
             stdout=stdout_str,
             stderr=stderr_str,
-            returncode=proc.returncode or 1,
+            # proc.returncode puede ser 0 (success) — `0 or 1` da 1 y rompe
+            # drift detection (todo plan sin drift se reporta como error).
+            returncode=proc.returncode if proc.returncode is not None else 1,
             working_dir=str(work_dir),
         )
 

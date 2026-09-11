@@ -189,11 +189,14 @@ def _build_summary_sheet(wb: Workbook, result: QuoteResult, name: str,
         ("Not covered (no mapping)", result.not_covered_totals),
     ]:
         ws.cell(row=row, column=1, value=label).font = _LABEL_FONT
-        for ci, (cur, val) in enumerate(sorted(totals.items()), start=2):
-            c = ws.cell(row=row, column=ci, value=val)
+        # Cada currency ocupa 2 columnas (valor + label). Sin el *2, la 2da
+        # currency sobreescribe el label de la 1ra.
+        for ci, (cur, val) in enumerate(sorted(totals.items())):
+            col_val = 2 + ci * 2
+            c = ws.cell(row=row, column=col_val, value=val)
             c.number_format = "#,##0.00"
             c.alignment = Alignment(horizontal="right")
-            ws.cell(row=row, column=ci + 1, value=cur).font = _MUTED
+            ws.cell(row=row, column=col_val + 1, value=cur).font = _MUTED
         row += 1
 
     # Ahorro: sólo sobre lo cotizado, nunca comparar total Excel vs total factura.
@@ -302,11 +305,13 @@ def _build_quote_sheet(wb: Workbook, result: QuoteResult, name: str,
             continue
         ws.cell(row=row, column=ix["Unit price"],
                 value=f"{label} ({_periodo(result)})").font = _TOTAL_FONT
+        # Cada currency ocupa 2 columnas (valor + label). Sin el *2, la 2da
+        # currency sobreescribe el label de la 1ra.
         for ci, (cur, val) in enumerate(sorted(totals.items())):
-            c = ws.cell(row=row, column=ix["Subtotal"] + ci, value=val)
+            c = ws.cell(row=row, column=ix["Subtotal"] + ci * 2, value=val)
             c.font, c.number_format = _TOTAL_FONT, "#,##0.00"
             c.alignment = Alignment(horizontal="right")
-            ws.cell(row=row, column=ix["Currency"] + ci, value=cur).font = _TOTAL_FONT
+            ws.cell(row=row, column=ix["Currency"] + ci * 2, value=cur).font = _TOTAL_FONT
         row += 1
 
     # Si ninguna línea tiene precio, decirlo explícito — no mostrar un total de 0.

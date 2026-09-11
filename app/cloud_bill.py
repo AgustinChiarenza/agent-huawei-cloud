@@ -152,8 +152,11 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "rds_storage":
+            # El spec defaultea a rds.storage.ssd (lo que hay en la DB). Antes
+            # era "rds.storage" que no matcheaba ninguna key del catálogo y RDS
+            # storage nunca se cotizaba.
             cotizables.append(QuoteLine(
-                kind="rds_storage", spec="rds.storage", region=region,
+                kind="rds_storage", spec=item.spec or "rds.storage.ssd", region=region,
                 size=int(item.size or 0), label=item.label,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -244,7 +247,11 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
                or not ln.label.startswith("System disk")]
     for ln in lns:
         ln.group = item.label
-        ln.source_cost = item.source_cost
+        # Solo la línea de compute lleva el source_cost del item original.
+        # Las líneas auto-generadas (system disk, windows_license) no existen
+        # en la factura de origen — ponerles el mismo source_cost infla
+        # coverage_pct (200% en vez de 100%) y duplica la reconciliación.
+        ln.source_cost = item.source_cost if ln.kind == "ecs" else 0.0
         ln.source_ref = item.source_ref
         ln.arch = getattr(r.elegido.flavor, "arch", "") or ""
     notas = []
@@ -345,7 +352,9 @@ def quote_items(items: list[BillItem], region: str, client=None,
 
     # Reconciliación: si el total de origen no aparece en ninguna categoría,
     # faltan items — avisarle al agente para que los pase.
-    priced_total = sum(v for v in result.totals.values() if isinstance(v, (int, float)))
+    # Sumar solo USD — total_source siempre está en USD. Mezclar USD+CNY
+    # da un número sin sentido y dispara warnings espurios.
+    priced_total = result.totals.get("USD", 0.0)
     if total_source > 0 and priced_total > 0:
         ratio = priced_total / total_source
         if ratio < 0.5:

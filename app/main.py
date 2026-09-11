@@ -209,9 +209,13 @@ if _LOG_FORMAT == "json":
     logging.root.handlers = [_handler]
     logging.basicConfig(level=logging.INFO, handlers=[_handler])
 else:
+    # force=True para que pise el handler de la basicConfig de línea 62.
+    # Sin force, basicConfig es no-op cuando ya hay handlers — el request_id
+    # nunca aparecía en logs text-mode.
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(name)s %(levelname)s [%(request_id)s] %(message)s",
+        force=True,
     )
     logging.root.handlers[0].addFilter(_RequestIdFilter())
 

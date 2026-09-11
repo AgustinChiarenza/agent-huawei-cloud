@@ -388,12 +388,19 @@ def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[boo
     return True, ""
 
 
-def _rate_from_catalog_db(lines: list[QuoteLine], region: str) -> list[QuoteLine]:
+def _rate_from_catalog_db(lines: list[QuoteLine], region: str,
+                          billing_mode: str = "on_demand") -> list[QuoteLine]:
     """Ratea líneas desde el catálogo local (SQLite). Devuelve las que no encontró.
 
     Las líneas que encuentra se llenan in-place con unit_price, amount, currency.
-    Las que no encuentra se devuelven para fallback a BSS en vivo.
+    Las que no encuentran se devuelven para fallback a BSS en vivo.
+
+    Sólo ratea on-demand: el catálogo DB tiene precios horarios on-demand. Para
+    reserved/prepaid, devolver todo sin ratear — `rate_from_catalog` (que sí
+    conoce el modo) se encarga después.
     """
+    if billing_mode != "on_demand":
+        return list(lines)
     try:
         from . import bss_catalog
         if not bss_catalog.catalog_available(region=region):
@@ -439,7 +446,8 @@ def _rate_from_catalog_db(lines: list[QuoteLine], region: str) -> list[QuoteLine
     return restantes
 
 
-def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None) -> bool:
+def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None,
+                   billing_mode: str = "on_demand") -> bool:
     """Cotiza pay-per-use. Llena las líneas in-place. True si BSS respondió.
 
     El `amount` que devuelve BSS es por la unidad de uso pedida (1 hora), así
@@ -458,7 +466,7 @@ def rate_on_demand(lines: list[QuoteLine], region: str, client: Any = None) -> b
     Las líneas que no estén en la DB caen a BSS en vivo (fallback individual).
     """
     # Intentar ratear del catálogo local primero.
-    restantes = _rate_from_catalog_db(lines, region)
+    restantes = _rate_from_catalog_db(lines, region, billing_mode=billing_mode)
     if not restantes:
         return any(ln.amount is not None for ln in lines)
     # Las que no se pudieron ratear de la DB van a BSS en vivo.
@@ -687,7 +695,8 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
         if billing_mode == "prepaid" and period_type is not None:
             ok = rate_on_period(lines, region, period_type, period_num, client=client)
         else:
-            ok = rate_on_demand(lines, region, client=client)
+            ok = rate_on_demand(lines, region, client=client,
+                                billing_mode=billing_mode)
 
     if not ok:
         result.source = "catalog"

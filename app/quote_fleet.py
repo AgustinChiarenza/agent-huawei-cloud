@@ -24,7 +24,13 @@ from dataclasses import dataclass, field
 
 from . import flavor_resolver
 from .flavor_resolver import FlavorError
-from .quote_pricing import QuoteLine, QuoteResult, compute_totals, price_package
+from .quote_pricing import (
+    QuoteLine,
+    QuoteResult,
+    compute_totals,
+    compute_totals_by_status,
+    price_package,
+)
 from .quote_service import (
     DEFAULT_SYSTEM_DISK_GB,
     Disk,
@@ -201,6 +207,11 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
     # el Excel busca su servidor, no la región.
     total.lines = [ln for lns in lineas_por_item for ln in lns]
     total.totals = compute_totals(total.lines)
+    # Sin esto el Excel de fleet quotes no muestra totales (las tres hojas
+    # usan quoted_totals/passthrough_totals/not_covered_totals, no totals).
+    total.quoted_totals, total.passthrough_totals, total.not_covered_totals = (
+        compute_totals_by_status(total.lines)
+    )
     # Si una región coteó con BSS y otra cayó al catálogo, la cotización entera
     # es mixta y decir "bss" a secas sería mentir sobre la mitad.
     total.source = fuentes.pop() if len(fuentes) == 1 else "mixed"
