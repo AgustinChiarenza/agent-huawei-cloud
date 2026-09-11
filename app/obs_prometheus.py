@@ -97,6 +97,7 @@ _CANONICAL: dict[str, tuple[tuple[str, str], ...]] = {
 
 # Cache: (rendered_text, meta). Meta para el endpoint /status.
 _cache: dict[str, Any] = {"key": None, "ts": 0.0, "text": "", "meta": {}}
+_cache_lock = __import__("threading").Lock()
 
 
 def _metric_prom_name(resource_type: str, metric_name: str, unit: str) -> str:
@@ -176,9 +177,10 @@ def export(force_refresh: bool = False) -> tuple[str, dict[str, Any]]:
     duration_ms, cached, error. Cachea 30s salvo force_refresh.
     """
     now = time.time()
-    if not force_refresh and _cache["text"] and now - _cache["ts"] < _CACHE_TTL:
-        meta = {**_cache["meta"], "cached": True}
-        return _cache["text"], meta
+    with _cache_lock:
+        if not force_refresh and _cache["text"] and now - _cache["ts"] < _CACHE_TTL:
+            meta = {**_cache["meta"], "cached": True}
+            return _cache["text"], meta
 
     t0 = time.monotonic()
     up = True
@@ -214,7 +216,8 @@ def export(force_refresh: bool = False) -> tuple[str, dict[str, Any]]:
         "error": error,
         "ttl_sec": _CACHE_TTL,
     }
-    _cache.update(key="default", ts=now, text=text, meta=meta)
+    with _cache_lock:
+        _cache.update(key="default", ts=now, text=text, meta=meta)
     return text, meta
 
 

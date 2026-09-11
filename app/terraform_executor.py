@@ -216,7 +216,10 @@ def parse_file_output(model_text: str) -> TFFileSet:
 
     for match in matches:
         filename = match.group(1).strip()
-        content = match.group(2).strip()
+        # NO hacer .strip() al contenido: los archivos HCL pueden tener
+        # indentación o blank lines significativos. Strip sólo el \n final
+        # que deja el patrón, no el contenido del archivo.
+        content = match.group(2).rstrip("\n")
 
         # Validate filename (mismo criterio que write_files).
         if filename not in TF_ALLOWED_FILES and not filename.lower().endswith(TF_ALLOWED_EXT):

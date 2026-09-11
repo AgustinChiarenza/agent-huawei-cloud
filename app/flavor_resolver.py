@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ _MOTIVO = {
 
 _TTL_SEGUNDOS = 900.0
 _cache: dict[str, tuple[float, list[FlavorSpec]]] = {}
+_cache_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -179,9 +181,10 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
     API de ECS. Fallback a la API si la DB no existe o está vacía.
     """
     ahora = time.monotonic()
-    hit = _cache.get(region)
-    if hit and ahora - hit[0] < _TTL_SEGUNDOS:
-        return hit[1]
+    with _cache_lock:
+        hit = _cache.get(region)
+        if hit and ahora - hit[0] < _TTL_SEGUNDOS:
+            return hit[1]
 
     # Intentar leer del catálogo local primero.
     try:
@@ -190,7 +193,8 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
             out = bss_catalog.load_flavors(region=region)
             if out:
                 logger.info("Flavors desde DB local (%d)", len(out))
-                _cache[region] = (ahora, out)
+                with _cache_lock:
+                    _cache[region] = (ahora, out)
                 return out
     except Exception as e:  # noqa: BLE001 — si la DB falla, fallback a la API
         logger.debug("catalog DB no disponible: %s", e)
@@ -209,7 +213,8 @@ def list_flavors(region: str, client: Any = None) -> list[FlavorSpec]:
                                   arch=_arch(f)))
         except (TypeError, ValueError):
             continue
-    _cache[region] = (ahora, out)
+    with _cache_lock:
+        _cache[region] = (ahora, out)
     return out
 
 

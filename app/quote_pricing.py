@@ -182,7 +182,9 @@ class QuoteLine:
 
     @property
     def line_id(self) -> str:
-        return f"{self.kind}-{self.spec}-{self.size or 0}"
+        # Incluye qty: dos líneas con mismo kind/spec/size pero distinta qty
+        # son líneas distintas y sin qty colisionan en dedup.
+        return f"{self.kind}-{self.spec}-{self.size or 0}-x{self.qty}"
 
 
 @dataclass
@@ -237,13 +239,15 @@ def period_label(billing_mode: str, period_type: int | None = None,
 
 def compute_totals(lines: list[QuoteLine]) -> dict[str, float]:
     """Total por moneda. Una línea sin precio no entra: no vale 0."""
+    # Acumular sin redondear y redondear al final: round en cada suma
+    # acumula error de redondeo (0.01 por línea, ~0.30 en 30 líneas).
     out: dict[str, float] = {}
     for ln in lines:
         if ln.amount is None:
             continue
         cur = ln.currency or "?"
-        out[cur] = round(out.get(cur, 0.0) + ln.amount, 2)
-    return out
+        out[cur] = out.get(cur, 0.0) + ln.amount
+    return {cur: round(v, 2) for cur, v in out.items()}
 
 
 def compute_totals_by_status(lines: list[QuoteLine]) -> tuple[
@@ -255,6 +259,7 @@ def compute_totals_by_status(lines: list[QuoteLine]) -> tuple[
     con passthrough — eso hacía que el total se leyera como "lo que costaría en
     Huawei" cuando el 66% era literalmente el precio de AWS.
     """
+    # Acumular sin redondear y redondear al final (mismo motivo que compute_totals).
     quoted: dict[str, float] = {}
     passthrough: dict[str, float] = {}
     not_covered: dict[str, float] = {}
@@ -263,15 +268,19 @@ def compute_totals_by_status(lines: list[QuoteLine]) -> tuple[
             continue
         cur = ln.currency or "?"
         if ln.status == "QUOTED":
-            quoted[cur] = round(quoted.get(cur, 0.0) + ln.amount, 2)
+            quoted[cur] = quoted.get(cur, 0.0) + ln.amount
         elif ln.status == "PASSTHROUGH":
-            passthrough[cur] = round(passthrough.get(cur, 0.0) + ln.amount, 2)
+            passthrough[cur] = passthrough.get(cur, 0.0) + ln.amount
         elif ln.status == "NOT_COVERED":
-            not_covered[cur] = round(not_covered.get(cur, 0.0) + ln.amount, 2)
+            not_covered[cur] = not_covered.get(cur, 0.0) + ln.amount
         else:
             # Sin status (cotización vieja o sin reconciliación): va a quoted.
-            quoted[cur] = round(quoted.get(cur, 0.0) + ln.amount, 2)
-    return quoted, passthrough, not_covered
+            quoted[cur] = quoted.get(cur, 0.0) + ln.amount
+    return (
+        {c: round(v, 2) for c, v in quoted.items()},
+        {c: round(v, 2) for c, v in passthrough.items()},
+        {c: round(v, 2) for c, v in not_covered.items()},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +597,9 @@ def _as_float(v: Any) -> float | None:
         f = float(v)
     except (TypeError, ValueError):
         return None
-    return f if f >= 0 else None
+    # Negativos son válidos: créditos, ajustes, refunds. Antes se descartaban
+    # silenciosamente (f >= 0) y se perdían líneas de la factura.
+    return f
 
 
 # ---------------------------------------------------------------------------

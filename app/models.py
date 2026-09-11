@@ -91,8 +91,12 @@ class Conversation(Base):
 
     agent = relationship("Agent", back_populates="conversations")
     user = relationship("User", back_populates="conversations")
-    messages = relationship("Message", back_populates="conversation", order_by="Message.created_at")
-    tool_logs = relationship("ToolLog", back_populates="conversation")
+    # cascade: al borrar una conversación, sus mensajes y tool_logs quedaban
+    # huérfanos en la DB (no se borraban). delete-orphan los limpia automáticamente.
+    messages = relationship("Message", back_populates="conversation",
+                            order_by="Message.created_at", cascade="all, delete-orphan")
+    tool_logs = relationship("ToolLog", back_populates="conversation",
+                             cascade="all, delete-orphan")
 
 
 class Message(Base):

@@ -102,20 +102,24 @@ def gather_snapshot() -> dict:
 
 # Histórico de costo cacheado (no cambia rápido: TTL largo para no golpear BSS cada tick).
 _cost_hist_cache: dict = {"data": None, "ts": 0.0}
+_cost_hist_lock = __import__("threading").Lock()
 _COST_HIST_TTL = 6 * 3600.0
 
 
 def _cost_history_cached(months: int = 6) -> dict | None:
     now = time.time()
-    if _cost_hist_cache["data"] is not None and now - _cost_hist_cache["ts"] < _COST_HIST_TTL:
-        return _cost_hist_cache["data"]
+    with _cost_hist_lock:
+        if _cost_hist_cache["data"] is not None and now - _cost_hist_cache["ts"] < _COST_HIST_TTL:
+            return _cost_hist_cache["data"]
     hist = observability_service.ecs_billing_history(months)
-    _cost_hist_cache.update(data=hist, ts=now)
+    with _cost_hist_lock:
+        _cost_hist_cache.update(data=hist, ts=now)
     return hist
 
 
 # Baseline de IPs vistas en los últimos CTS_BASELINE_DAYS días (cacheada 1h).
 _ip_baseline_cache: dict = {"ips": None, "ts": 0.0}
+_ip_baseline_lock = __import__("threading").Lock()
 _IP_BASELINE_TTL = 3600.0
 
 
@@ -123,8 +127,9 @@ def _ip_baseline() -> set[str]:
     """IPs de origen vistas en los últimos CTS_BASELINE_DAYS días (CTS). Set para
     membership test rápido. Cacheada 1h."""
     now = time.time()
-    if _ip_baseline_cache["ips"] is not None and now - _ip_baseline_cache["ts"] < _IP_BASELINE_TTL:
-        return _ip_baseline_cache["ips"]
+    with _ip_baseline_lock:
+        if _ip_baseline_cache["ips"] is not None and now - _ip_baseline_cache["ts"] < _IP_BASELINE_TTL:
+            return _ip_baseline_cache["ips"]
     days = CTS_BASELINE_DAYS
     seen: set[str] = set()
     # Traer eventos de cada día en paralelo sería ideal; CTS limita a 200 por call.
@@ -135,7 +140,8 @@ def _ip_baseline() -> set[str]:
         seen = {ip for ip in (ev or {}).get("ips", []) if ip}
     except Exception as e:  # noqa: BLE001
         logger.debug("insights: ip baseline falló: %s", e)
-    _ip_baseline_cache.update(ips=seen, ts=now)
+    with _ip_baseline_lock:
+        _ip_baseline_cache.update(ips=seen, ts=now)
     return seen
 
 

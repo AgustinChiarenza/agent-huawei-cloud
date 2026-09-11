@@ -64,10 +64,13 @@ async def contexto_para(
     textuales: int = MENSAJES_TEXTUALES,
 ) -> list[dict]:
     """Mensajes para mandarle al modelo: system + resumen (si hace falta) + recientes."""
+    # Cargar sólo los últimos N mensajes para no traer todo el historial
+    # a memoria en conversaciones largas. N = textuales + margen de resumen.
     mensajes = (
         db.query(Message)
         .filter(Message.conversation_id == conv.id)
         .order_by(Message.created_at)
+        .limit(textuales + 80)
         .all()
     )
 

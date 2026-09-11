@@ -230,6 +230,7 @@ def _acct() -> str:
 
 
 _bss_cache: dict[str, Any] = {"key": None, "ts": 0.0, "data": None}
+_bss_cache_lock = __import__("threading").Lock()
 _BSS_CACHE_TTL = 300.0  # 5 min
 
 
@@ -241,15 +242,17 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
     cycle = cycle or now.strftime("%Y-%m")
     acct = _acct()
     mem_key = (acct, cycle)
-    if _bss_cache["key"] == mem_key and _bss_cache["data"] is not None \
-            and time.time() - _bss_cache["ts"] < _BSS_CACHE_TTL:
-        return _bss_cache["data"]
+    with _bss_cache_lock:
+        if _bss_cache["key"] == mem_key and _bss_cache["data"] is not None \
+                and time.time() - _bss_cache["ts"] < _BSS_CACHE_TTL:
+            return _bss_cache["data"]
     # Mes cerrado → cache en disco permanente (la facturación no cambia).
     disk_key = f"ecs_{acct}_{cycle}"
     if _is_closed_cycle(cycle):
         cached = _bss_disk_get(disk_key)
         if cached is not None:
-            _bss_cache.update(key=mem_key, ts=time.time(), data=cached)
+            with _bss_cache_lock:
+                _bss_cache.update(key=mem_key, ts=time.time(), data=cached)
             return cached
     try:
         from huaweicloudsdkbssintl.v2 import ListCustomerselfResourceRecordsRequest
@@ -277,7 +280,12 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
             if len(page) < 100:
                 break
             off += 100
-        _bss_cache.update(key=mem_key, ts=time.time(), data=by_id)
+        else:
+            # Se llegó al tope de 50 páginas (5000 records) — avisar que
+            # puede haber más records que no se incluyeron.
+            logger.warning("bss_ecs_usage: tope de 5000 records en %s — puede haber más", cycle)
+        with _bss_cache_lock:
+            _bss_cache.update(key=mem_key, ts=time.time(), data=by_id)
         if _is_closed_cycle(cycle):
             _bss_disk_set(disk_key, by_id)
         return by_id

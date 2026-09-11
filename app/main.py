@@ -648,10 +648,12 @@ async def chat_stream(req: ChatRequest, db: Session = Depends(get_db), user: Use
 
 @app.get("/api/conversations", response_model=list[ConversationOut])
 def list_conversations(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # Sin limit, un usuario con muchas conversaciones las carga todas en memoria.
     convs = (
         db.query(Conversation)
         .filter(Conversation.user_id == user.id)
         .order_by(Conversation.updated_at.desc())
+        .limit(100)
         .all()
     )
     return convs

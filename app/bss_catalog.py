@@ -579,8 +579,12 @@ def load_prices(db_path: str | Path | None = None,
         return {}
     conn = sqlite3.connect(str(path))
     try:
+        # Filtrar por billing_mode='on_demand': la tabla prices tiene
+        # múltiples modos por spec/region y sin este filter se devuelve
+        # el último que aparece (podría ser reserved en vez de on-demand).
         rows = conn.execute(
-            "SELECT resource_spec, hourly_price, currency FROM prices WHERE region = ?",
+            "SELECT resource_spec, hourly_price, currency FROM prices "
+            "WHERE region = ? AND billing_mode = 'on_demand'",
             (region,),
         ).fetchall()
     finally:
