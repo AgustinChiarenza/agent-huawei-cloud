@@ -139,6 +139,11 @@ async def chat_completion_stream(
         "stream": True,
     }
     logger.info("MaaS stream request model=%s messages=%d", payload["model"], len(messages))
+    # Fallback de reasoning_content: si el modelo pone toda su respuesta en
+    # reasoning_content y nunca emite content, el stream sale vacío. Acumulamos
+    # reasoning_content y, si no hubo content, lo cedemos al final.
+    _reasoning_buf: list[str] = []
+    _got_content = False
     async with httpx.AsyncClient(timeout=480.0) as client:
         async with client.stream("POST", url, headers=headers, json=payload) as resp:
             resp.raise_for_status()
@@ -164,4 +169,12 @@ async def chat_completion_stream(
                 # tomamos recién al final como fallback (ver abajo).
                 token = delta.get("content") or ""
                 if token and isinstance(token, str):
+                    _got_content = True
                     yield token
+                rc = delta.get("reasoning_content") or ""
+                if rc and isinstance(rc, str):
+                    _reasoning_buf.append(rc)
+            # Fallback: si el stream terminó sin nunca emitir content, ceder
+            # el reasoning_content acumulado para que el chat no quede vacío.
+            if not _got_content and _reasoning_buf:
+                yield "".join(_reasoning_buf)

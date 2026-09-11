@@ -162,10 +162,13 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
         # El MCP de terraform a veces devuelve status:"success" con un texto
         # que en realidad es un error de argumento requerido (p. ej. el
         # servidor invoca get_latest_module_version sin module_publisher).
+        # "not found" es demasiado broad — matchea resultados legítimos
+        # (p. ej. "module version not found" es un resultado válido, no un
+        # error de argumento). Sólo los errores de argumento faltante
+        # convierten success en error.
         is_arg_error = isinstance(tool_result_str, str) and (
             "required argument" in tool_result_str
             or "required input" in tool_result_str
-            or "not found" in tool_result_str
         )
         if is_arg_error:
             tool_used = False
@@ -673,10 +676,13 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             if tool_used else call_result["result"]
         )
 
+        # "not found" es demasiado broad — matchea resultados legítimos
+        # (p. ej. "module version not found" es un resultado válido, no un
+        # error de argumento). Sólo los errores de argumento faltante
+        # convierten success en error.
         is_arg_error = isinstance(tool_result_str, str) and (
             "required argument" in tool_result_str
             or "required input" in tool_result_str
-            or "not found" in tool_result_str
         )
         if is_arg_error:
             tool_used = False

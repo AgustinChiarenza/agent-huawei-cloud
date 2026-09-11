@@ -326,7 +326,11 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
     # dedicado va como alternativa_dedicada (upgrade con vCPU dedicada).
     if source_burstable and burstable_cands:
         res.elegido = burstable_cands[0]
-        res.exacto = True
+        # exacto sólo si el burstable matchea exacto los vCPU/RAM pedidos.
+        # Un t3.medium (2 vCPU, 4 GB) cubre un pedido de 1 vCPU 2 GB pero no
+        # es exacto — marcarlo como exacto es mentir y confunde al usuario.
+        f = res.elegido.flavor
+        res.exacto = (f.vcpus == vcpus and abs(f.ram_gb - ram_gb) < 0.01)
         res.notas.append(
             f"Source instance is burstable — quoted the burstable equivalent "
             f"{res.elegido.flavor.name} ({res.elegido.hourly}/h). A dedicated "

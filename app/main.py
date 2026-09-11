@@ -283,22 +283,30 @@ async def request_id_middleware(request, call_next):
     t0 = _time.monotonic()
     try:
         resp = await call_next(request)
+        dt_ms = int((_time.monotonic() - t0) * 1000)
+        resp.headers["x-request-id"] = rid
+        logger.info("req %s %s -> %s %dms", request.method, request.url.path, resp.status_code, dt_ms)
+        # Métricas Prometheus: normalizamos el path para evitar cardinalidad explosiva
+        # (ids numéricos → :id).
+        _path = request.url.path
+        import re as _re
+        _path = _re.sub(r"/\d+", "/:id", _path)
+        metrics.HTTP_REQUESTS.labels(request.method, _path, str(resp.status_code)).inc()
+        metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)
+        return resp
     except Exception:
+        # Log y métricas ANTES de resetear el request_id — si no, el filter
+        # del log no tiene rid y las métricas pierden los errores (el raise
+        # del except saltaba el código de abajo del try/finally).
         logger.exception("request error %s %s", request.method, request.url.path)
+        _path = request.url.path
+        import re as _re
+        _path = _re.sub(r"/\d+", "/:id", _path)
+        metrics.HTTP_REQUESTS.labels(request.method, _path, "500").inc()
+        metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)
         raise
     finally:
         request_id_ctx.reset(token)
-    dt_ms = int((_time.monotonic() - t0) * 1000)
-    resp.headers["x-request-id"] = rid
-    logger.info("req %s %s -> %s %dms", request.method, request.url.path, resp.status_code, dt_ms)
-    # Métricas Prometheus: normalizamos el path para evitar cardinalidad explosiva
-    # (ids numéricos → :id).
-    _path = request.url.path
-    import re as _re
-    _path = _re.sub(r"/\d+", "/:id", _path)
-    metrics.HTTP_REQUESTS.labels(request.method, _path, str(resp.status_code)).inc()
-    metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)
-    return resp
 
 
 # Security headers + CSP nonce (registrado último → ejecuta primero, más externo).
@@ -396,7 +404,10 @@ def obs_prometheus_export(request: Request):
         )
 
     # Sin usuario en el contexto (scrape de Prometheus), usar la cred del operador.
-    if credentials.get_request_creds() is None:
+    # Si hay un usuario autenticado (uid no None), NO cargar las creds del operador
+    # — eso pisaría las creds del usuario y exportaría métricas con la cuenta
+    # equivocada.
+    if uid is None:
         try:
             with SessionLocal() as db:
                 op_creds = credential_store.load_operator_creds(db)
@@ -610,7 +621,9 @@ def list_agents(db: Session = Depends(get_db)):
 async def chat(req: ChatRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Chat endpoint. Uses enhanced Terraform handler for Terraform agents."""
     agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
-    if agent and seed.is_copilot_agent(agent.name):
+    if agent is None:
+        raise HTTPException(status_code=404, detail=f"Agent {req.agent_id} not found.")
+    if seed.is_copilot_agent(agent.name):
         return await chat_service.handle_chat_with_terraform(db, req, user_id=user.id)
     return await chat_service.handle_chat(db, req, user_id=user.id)
 
@@ -729,10 +742,17 @@ async def agent_run_start(req: dict, user: User = Depends(current_user), db: Ses
 
     conv_id = (req or {}).get("conversation_id")
     if conv_id is not None:
+        # Validar que conv_id sea un entero antes de pasarlo a int() —
+        # un string como "abc" o un float crashea con ValueError/TypeError
+        # y devuelve 500 en vez de 400.
+        if not isinstance(conv_id, (int, str)) or (
+            isinstance(conv_id, str) and not conv_id.strip().lstrip("-").isdigit()
+        ):
+            raise HTTPException(status_code=400, detail="conversation_id debe ser un entero.")
         from .deps import require_owned_conversation
         require_owned_conversation(db, int(conv_id), user.id)
 
-    run_id = runs.lanzar(user.id, conv_id, goal)
+    run_id = runs.lanzar(user.id, int(conv_id) if conv_id is not None else None, goal)
     return {"id": run_id, "status": "running"}
 
 

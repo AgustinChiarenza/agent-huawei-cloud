@@ -113,14 +113,14 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "vpn":
-            cotizables.append(QuoteLine(
+            # VPN no tiene equivalente directo en Huawei Cloud que se ratee en
+            # BSS — va como passthrough con el costo de origen. Antes se agregaba
+            # una línea a `cotizables` con kind="passthrough", lo que la mandaba
+            # a BSS (que no sabe ratearla) y quedaba como línea sin precio.
+            passthrough.append(QuoteLine(
                 kind="passthrough", spec="vpn", region=region,
                 qty=item.qty, label=item.label, note=item.note or
                 "VPN → Huawei Cloud VPN Gateway",
-            ))
-            passthrough.append(QuoteLine(
-                kind="passthrough", spec="vpn_ref", region=region,
-                qty=item.qty, label=f"{item.label} — source cost reference",
                 amount=item.source_cost, currency="USD", source="cloud_bill",
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -301,6 +301,26 @@ def quote_items(items: list[BillItem], region: str, client=None,
     result.lines.extend(passthrough)
     result.lines.extend(not_covered)
 
+    # Windows license: si BSS no la rateó (amount=None), la licencia va
+    # incluida en el precio del ECS en Huawei Cloud — sacar la línea suelta
+    # para que no aparezca como passthrough sin precio en el Excel.
+    win_unpriced = [
+        ln for ln in result.lines
+        if ln.kind == "windows_license" and ln.amount is None
+    ]
+    if win_unpriced:
+        result.lines = [ln for ln in result.lines if ln not in win_unpriced]
+        for ln in win_unpriced:
+            ecs = next(
+                (e for e in result.lines
+                 if e.kind == "ecs" and e.group == ln.group),
+                None,
+            )
+            if ecs is not None:
+                ecs.note = (ecs.note + " · " if ecs.note else "") + (
+                    "Windows license included in instance price"
+                )
+
     # --- Reconciliación: clasificar cada línea con status -------------------
     # Las cotizables que obtuvieron precio → QUOTED; las que no → PASSTHROUGH
     # (BSS no respondió, cae al catálogo o queda sin precio).
@@ -368,6 +388,17 @@ def quote_items(items: list[BillItem], region: str, client=None,
     for ln in result.lines:
         if ln.amount is None and ln.error:
             result.warnings.append(f"{ln.label or ln.spec}: {ln.error}")
+
+    # Deduplicar warnings — el mismo motivo puede aparecer varias veces
+    # (una por línea sin precio) y satura el bloque Notes del Excel.
+    if result.warnings:
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for w in result.warnings:
+            if w not in seen:
+                seen.add(w)
+                deduped.append(w)
+        result.warnings = deduped
 
     return result
 

@@ -92,7 +92,10 @@ def gather_snapshot() -> dict:
     snap["health"] = results.get("health") or []
 
     # overview/billing/resources son las críticas: si alguna falló, parcial.
-    if snap["overview"] is None or snap["billing"] is None or not snap["resources"]:
+    # Ojo: `not snap["resources"]` trata una lista vacía como parcial, pero
+    # una cuenta sin recursos es un estado válido (cuenta nueva, sólo OBS,
+    # etc.). Sólo es parcial si resources es None (falló el fetch).
+    if snap["overview"] is None or snap["billing"] is None or snap["resources"] is None:
         snap["partial"] = True
     return snap
 

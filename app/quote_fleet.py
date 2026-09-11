@@ -93,6 +93,9 @@ def a_request(raw: dict, region_default: str = "", billing_mode: str = "on_deman
         billing_mode=bm,
         period_type=pt,
         period_num=pn,
+        # Sin esto, el AZ del renglón se pierde y la cotización no lo pasa
+        # a build_lines — el ECS se crea sin AZ preferido.
+        availability_zone=raw.get("availability_zone"),
     )
 
 

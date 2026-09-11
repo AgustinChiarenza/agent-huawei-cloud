@@ -258,12 +258,40 @@ def _eval_flavor_minimum(plan_json: dict, files: dict[str, str]) -> list[dict]:
             continue
         after = _after(ch)
         flavor = after.get("flavor_id") or after.get("flavor_name")
-        if flavor and str(flavor) < minimum:
+        # Comparación lexicográfica de flavor names es incorrecta: "s7.micro.2"
+        # no es < "s7.large.2" lexicográficamente (m > l) pero micro IS menor.
+        # Comparar por el componente de tamaño con un orden conocido.
+        if flavor and _flavor_size_rank(str(flavor)) < _flavor_size_rank(minimum):
             violations.append({
                 "address": ch.get("address"),
                 "message": f"Flavor {flavor} es menor al mínimo {minimum}.",
             })
     return violations
+
+
+# Orden de tamaños de flavor de menor a mayor. Los que no están se tratan
+# como desconocido (rank 0 — se asume que cumple el mínimo).
+_FLAVOR_SIZE_ORDER = {
+    "micro": 1, "tiny": 2, "small": 3, "medium": 4,
+    "large": 5, "xlarge": 6, "xlarge1": 6, "2xlarge": 7, "xlarge2": 7,
+    "2xlarge1": 7, "3xlarge": 8, "xlarge3": 8, "4xlarge": 9, "xlarge4": 9,
+    "6xlarge": 10, "xlarge6": 10, "8xlarge": 11, "xlarge8": 11,
+    "16xlarge": 12, "xlarge16": 12,
+}
+
+
+def _flavor_size_rank(flavor: str) -> int:
+    """Extrae el componente de tamaño del flavor y devuelve su rank.
+
+    Flavor Huawei: familia.tamaño.memoria (ej: s7.large.2). El tamaño
+    determina el vCPU — large=2, xlarge=4, 2xlarge=8, etc.
+    """
+    if not flavor:
+        return 0
+    parts = flavor.split(".")
+    if len(parts) < 2:
+        return 0
+    return _FLAVOR_SIZE_ORDER.get(parts[1].lower(), 0)
 
 
 def _eval_no_public_eip_on_rds(plan_json: dict, files: dict[str, str]) -> list[dict]:

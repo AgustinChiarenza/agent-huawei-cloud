@@ -158,6 +158,11 @@ def estimate_plan_delta(plan_json: dict | None) -> dict[str, Any]:
             priced_total += delta
         else:
             unpriced_count += 1
+            # Si es un update y el flavor nuevo no se pudo pricear, el viejo
+            # igual se va — restar before_monthly del total para que no
+            # quede como si el flavor anterior siguiera cotizado.
+            if action == "update" and before_monthly is not None:
+                priced_total -= before_monthly
 
         items.append({
             "address": ch.get("address"),

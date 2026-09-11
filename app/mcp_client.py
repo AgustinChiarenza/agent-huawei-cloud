@@ -478,8 +478,11 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
         from .agent import tools as agent_tools
 
         catalogo_mcp = [] if solo_local else await agent_tools.tools_disponibles()
+        # Si el MCP está caído (no solo_local pero catalogo_mcp vacío), NO
+        # retornar None — las herramientas locales (cotizar, facturar) siguen
+        # siendo útiles sin el MCP. Antes se perdían todas las locales.
         if not catalogo_mcp and not solo_local:
-            return None
+            logger.warning("MCP no respondió — usando sólo herramientas locales")
         # Cotizar no es una consulta a Huawei: es lógica de esta app. Va sumado
         # al catálogo del MCP —el guard de arriba sigue mirando sólo el del MCP,
         # porque las locales nunca están vacías y taparían un MCP caído—.

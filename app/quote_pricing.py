@@ -435,7 +435,9 @@ def _rate_from_catalog_db(lines: list[QuoteLine], region: str,
         hourly_unit, currency = entry
         # El precio de la DB es por 1 unidad (1 instancia, 1 GB, 1 Mbps).
         # El total horario incluye qty y size.
-        multiplier = ln.qty * (ln.size or 1)
+        # size=0 es válido (p. ej. un disco de 0 GB). `0 or 1` da 1 y cotiza
+        # como si tuviera size=1 — infla el precio. Distinguir None de 0.
+        multiplier = ln.qty * (ln.size if ln.size is not None else 1)
         ln.unit_price = hourly_unit * multiplier
         ln.amount = round(ln.unit_price * HOURS_PER_MONTH, 2)
         ln.currency = currency

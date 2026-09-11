@@ -507,25 +507,34 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
     region = _region(args)
 
     # Convertir los items del JSON a BillItems del cotizador.
-    items = [
-        cloud_bill.BillItem(
-            kind=str(it.get("kind") or "passthrough"),
-            label=str(it.get("label") or ""),
-            spec=str(it.get("spec") or ""),
-            qty=int(it.get("qty") or 1),
-            size=float(it["size"]) if it.get("size") is not None else None,
-            source_cost=float(it.get("source_cost") or 0.0),
-            os_type=str(it.get("os_type") or "linux"),
-            note=str(it.get("note") or ""),
-            vcpus=int(it["vcpus"]) if it.get("vcpus") is not None else None,
-            ram_gb=float(it["ram_gb"]) if it.get("ram_gb") is not None else None,
-            is_passthrough=(it.get("kind") == "passthrough"),
-            source_ref=str(it.get("source_ref") or ""),
-            arch=str(it.get("arch") or ""),
-            has_system_disk=bool(it.get("has_system_disk", True)),
-        )
-        for it in raw_items
-    ]
+    # Cada item se construye en try/except: un item con datos inválidos
+    # (p. ej. size="abc") no debe tirar todo el cotizador — se devuelve
+    # un error claro indicando qué item falló.
+    items = []
+    for idx, it in enumerate(raw_items):
+        try:
+            items.append(cloud_bill.BillItem(
+                kind=str(it.get("kind") or "passthrough"),
+                label=str(it.get("label") or ""),
+                spec=str(it.get("spec") or ""),
+                qty=int(it.get("qty") or 1),
+                size=float(it["size"]) if it.get("size") is not None else None,
+                source_cost=float(it.get("source_cost") or 0.0),
+                os_type=str(it.get("os_type") or "linux"),
+                note=str(it.get("note") or ""),
+                vcpus=int(it["vcpus"]) if it.get("vcpus") is not None else None,
+                ram_gb=float(it["ram_gb"]) if it.get("ram_gb") is not None else None,
+                is_passthrough=(it.get("kind") == "passthrough"),
+                source_ref=str(it.get("source_ref") or ""),
+                arch=str(it.get("arch") or ""),
+                has_system_disk=bool(it.get("has_system_disk", True)),
+            ))
+        except (TypeError, ValueError, KeyError) as e:
+            return {
+                "ok": False,
+                "error": f"item #{idx + 1} inválido: {e}. "
+                         f"Revisá kind, qty, size, source_cost, vcpus, ram_gb.",
+            }
 
     # El resolver de flavors llama a la API de ECS (síncrono).
     # Pasa source_burstable para que el resolver sepa si el origen es burstable

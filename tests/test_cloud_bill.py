@@ -168,13 +168,18 @@ def test_build_lines_passthrough_lleva_costo_origen():
 
 
 def test_build_lines_vpn_genera_passthrough_y_referencia():
-    """VPN va como passthrough + una línea de referencia con el costo de origen."""
+    """VPN va como passthrough con el costo de origen — no a cotizables (BSS
+    no sabe ratear VPN). Antes iban dos líneas: una en cotizables que se
+    mandaba a BSS sin precio, y una de referencia. Ahora es una sola en
+    passthrough con el monto de origen."""
     items = [BillItem(kind="vpn", label="VPN connection", qty=1, source_cost=36.00)]
     cotizables, passthrough, _ = build_quote_lines(items, "la-south-2")
-    # Una línea en cotizables (VPN → passthrough) + una de referencia.
-    assert len(cotizables) == 1
+    # Nada en cotizables — VPN no se ratea en BSS.
+    assert len(cotizables) == 0
+    # Una línea en passthrough con el costo de origen.
     assert len(passthrough) == 1
     assert passthrough[0].amount == 36.00
+    assert passthrough[0].source_cost == 36.00
 
 
 def test_build_lines_kind_desconocido_va_a_not_covered():
