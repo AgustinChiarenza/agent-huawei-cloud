@@ -334,7 +334,7 @@ def build_network_lines(region: str, nat: bool = False, nat_data_gb: int | None 
             kind="nat", spec="nat", region=region, qty=qty,
             label="NAT gateway",
         ))
-        if nat_data_gb and nat_data_gb > 0:
+        if nat_data_gb is not None and nat_data_gb > 0:
             lines.append(QuoteLine(
                 kind="nat_data", spec="nat", region=region, qty=qty, size=nat_data_gb,
                 label=f"NAT data processed — {nat_data_gb} GB/month",
@@ -344,7 +344,7 @@ def build_network_lines(region: str, nat: bool = False, nat_data_gb: int | None 
             kind="vpcep", spec="vpcep", region=region, qty=vpcep,
             label=f"VPC endpoint ×{vpcep}",
         ))
-        if vpcep_data_gb and vpcep_data_gb > 0:
+        if vpcep_data_gb is not None and vpcep_data_gb > 0:
             lines.append(QuoteLine(
                 kind="vpcep_data", spec="vpcep", region=region, qty=vpcep,
                 size=vpcep_data_gb,
@@ -355,7 +355,7 @@ def build_network_lines(region: str, nat: bool = False, nat_data_gb: int | None 
             kind="er", spec="er", region=region, qty=qty,
             label="Enterprise router",
         ))
-        if er_data_gb and er_data_gb > 0:
+        if er_data_gb is not None and er_data_gb > 0:
             lines.append(QuoteLine(
                 kind="er_data", spec="er", region=region, qty=qty, size=er_data_gb,
                 label=f"Enterprise router data — {er_data_gb} GB/month",
@@ -386,7 +386,7 @@ def build_managed_lines(region: str, rds_flavor: str = "", rds_storage_gb: int |
             kind="rds", spec=spec, region=region, qty=rds_qty,
             label=f"RDS {rds_engine} — {rds_flavor} ×{rds_qty}",
         ))
-        if rds_storage_gb and rds_storage_gb > 0:
+        if rds_storage_gb is not None and rds_storage_gb > 0:
             lines.append(QuoteLine(
                 kind="rds_storage", spec="high", region=region, qty=rds_qty,
                 size=rds_storage_gb,
@@ -397,7 +397,7 @@ def build_managed_lines(region: str, rds_flavor: str = "", rds_storage_gb: int |
             kind="elb", spec="elb", region=region, qty=qty,
             label="Elastic Load Balancer",
         ))
-        if elb_data_gb and elb_data_gb > 0:
+        if elb_data_gb is not None and elb_data_gb > 0:
             lines.append(QuoteLine(
                 kind="elb_data", spec="elb", region=region, qty=qty, size=elb_data_gb,
                 label=f"ELB data processed — {elb_data_gb} GB/month",

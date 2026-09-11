@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # Load .env for local development (Docker injects vars directly)
 
-from fastapi import Depends, FastAPI, File, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
@@ -176,6 +176,7 @@ from . import tracing as _tracing
 _tracing.instrument_app(app)
 
 # --- Logging estructurado + request ID -------------------------------------
+import re as _re
 import time as _time
 import uuid as _uuid
 from contextvars import ContextVar
@@ -289,7 +290,6 @@ async def request_id_middleware(request, call_next):
         # Métricas Prometheus: normalizamos el path para evitar cardinalidad explosiva
         # (ids numéricos → :id).
         _path = request.url.path
-        import re as _re
         _path = _re.sub(r"/\d+", "/:id", _path)
         metrics.HTTP_REQUESTS.labels(request.method, _path, str(resp.status_code)).inc()
         metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)
@@ -300,7 +300,6 @@ async def request_id_middleware(request, call_next):
         # del except saltaba el código de abajo del try/finally).
         logger.exception("request error %s %s", request.method, request.url.path)
         _path = request.url.path
-        import re as _re
         _path = _re.sub(r"/\d+", "/:id", _path)
         metrics.HTTP_REQUESTS.labels(request.method, _path, "500").inc()
         metrics.HTTP_DURATION.labels(request.method, _path).observe(_time.monotonic() - t0)

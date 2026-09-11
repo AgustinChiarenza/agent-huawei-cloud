@@ -697,8 +697,8 @@ def _a_request(args: dict, flavor: str | None = None) -> EcsQuoteRequest:
                          int(sd.get("size_gb") or DEFAULT_SYSTEM_DISK_GB)),
         qty=int(args.get("qty") or 1),
         os_type=args.get("os_type") or "linux",
-        data_disks=[Disk(d.get("type") or "", int(d["size_gb"]))
-                    for d in (args.get("data_disks") or [])],
+        data_disks=[Disk(d.get("type") or "", int(d.get("size_gb", 0)))
+                    for d in (args.get("data_disks") or []) if d.get("size_gb")],
         eip_mbps=args.get("eip_mbps"),
         eip_type=args.get("eip_type") or "5_bgp",
         billing_mode=args.get("billing_mode") or "on_demand",

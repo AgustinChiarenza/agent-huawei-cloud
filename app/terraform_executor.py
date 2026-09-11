@@ -278,7 +278,7 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
     # Command-specific defaults
     if command == "plan":
         args.extend(["-input=false", "-no-color"])
-    elif command == "apply" or command == "destroy":
+    elif command in ("apply", "destroy"):
         args.extend(["-input=false", "-no-color", "-auto-approve"])
     elif command == "validate":
         args.append("-no-color")
@@ -557,11 +557,12 @@ async def tf_apply_with_healing(conversation_id: int, max_tries: int = 5) -> TFR
 def extract_error_summary(result: TFResult) -> str:
     """Extract a concise error summary from a failed TFResult for the model to fix."""
     output = (result.stdout or "") + (("\n" + result.stderr) if result.stderr else "")
-    # Truncate very long outputs but keep the error lines
+    # Truncate very long outputs but keep the error lines. El corte final es a
+    # 3000 chars para que el prompt no explote el contexto del modelo.
     if len(output) > 3000:
         lines = output.split("\n")
         # Keep first 20 and last 40 lines (errors are usually at the end)
         if len(lines) > 60:
             kept = lines[:20] + ["... [truncated] ..."] + lines[-40:]
             output = "\n".join(kept)
-    return output
+    return output[:3000]

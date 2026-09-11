@@ -18,8 +18,10 @@ from . import ecs_pricing, terraform_executor
 
 logger = logging.getLogger(__name__)
 
-# Horas/mes estándar de cloud (730 = 365*24/12). Usado cuando solo hay precio on-demand hourly.
-_HOURS_PER_MONTH = 730
+# Horas/mes estándar de cloud (730 = 365*24/12). Importado de quote_pricing para
+# que no haya dos constantes con el mismo valor que pueden divergir si alguien
+# cambia una y no la otra.
+from .quote_pricing import HOURS_PER_MONTH as _HOURS_PER_MONTH
 
 # Resource types que sabemos mapear a precio. v1: solo ECS compute instance.
 _PRICED_TYPES = {
@@ -192,7 +194,7 @@ def format_estimate(delta: dict[str, Any]) -> str:
     created = delta.get("created_count", 0)
     deleted = delta.get("deleted_count", 0)
     monthly_delta = delta.get("monthly_delta", 0.0)
-    if monthly_delta == 0 and not created and not deleted:
+    if abs(monthly_delta) < 0.01 and not created and not deleted:
         return ""
 
     parts: list[str] = []

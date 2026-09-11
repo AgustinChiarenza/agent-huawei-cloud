@@ -55,13 +55,15 @@ async def chat_completion(
         ValueError: If MaaS is not configured.
         httpx.HTTPStatusError: If the API returns a non-2xx status.
     """
-    msg, _ = await chat_completion_message(messages, model=model, temperature=temperature)
+    msg, usage = await chat_completion_message(messages, model=model, temperature=temperature)
     # Algunos modelos (p. ej. reasoning) devuelven content: null y ponen el texto
     # en reasoning_content; toleramos ambos para no romper el pipeline.
     answer = msg.get("content") or msg.get("reasoning_content") or ""
     if not isinstance(answer, str):
         answer = str(answer)
-    logger.info("MaaS response length=%d", len(answer))
+    used_model = model or MAAS_DEFAULT_MODEL
+    tokens = usage.get("total_tokens", "?") if usage else "?"
+    logger.info("MaaS response model=%s length=%d tokens=%s", used_model, len(answer), tokens)
     return answer
 
 

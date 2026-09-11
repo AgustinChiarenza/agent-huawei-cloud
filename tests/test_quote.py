@@ -230,9 +230,10 @@ def test_flavor_inexistente_no_rompe_deja_la_linea_sin_precio():
 
 
 def test_la_moneda_del_catalogo_queda_marcada_como_inferida():
-    """El export no trae campo de moneda: no se puede afirmar que sea USD."""
+    """El export no trae campo de moneda: se marca USD con nota de inferencia."""
     r = quote_ecs(_req(), allow_bss=False)
-    assert r.lines[0].currency == "USD?"
+    assert r.lines[0].currency == "USD"
+    assert "inferred" in (r.lines[0].note or "")
 
 
 # --- Rating de BSS con cliente falso ---------------------------------------

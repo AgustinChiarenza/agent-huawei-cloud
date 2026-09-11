@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 TF_HEAL_MAX_ATTEMPTS = int(os.getenv("TF_HEAL_MAX_ATTEMPTS", "5"))
 TF_HEAL_RETRY_DELAY = float(os.getenv("TF_HEAL_RETRY_DELAY", "3.0"))
 
+# Líneas del plan que se muestran en el resumen del pipeline (las últimas).
+_PLAN_TAIL_LINES = 15
+
 # Errores que no se pueden arreglar regenerando archivos .tf: son de
 # credenciales/auth/region del provider. Auto-curarlos solo dispara llamadas
 # lentas al modelo que terminan en timeout sin resolver nada.
@@ -570,7 +573,7 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         summary_parts.append(f"\n⚠️ {pipeline_result.error}")
     if pipeline_result.plan_result and pipeline_result.plan_result.success and pipeline_result.plan_result.stdout:
         plan_lines = pipeline_result.plan_result.stdout.strip().split("\n")
-        tail = plan_lines[-15:] if len(plan_lines) > 15 else plan_lines
+        tail = plan_lines[-_PLAN_TAIL_LINES:] if len(plan_lines) > _PLAN_TAIL_LINES else plan_lines
         summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
     pipeline_summary = "\n".join(summary_parts)
 
@@ -609,10 +612,13 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     else:
         title = req.message[:60] + ("..." if len(req.message) > 60 else "")
         conv = Conversation(title=title, agent_id=agent.id, user_id=user_id)
-        db.add(conv); db.commit(); db.refresh(conv)
+        db.add(conv)
+        db.commit()
+        db.refresh(conv)
 
     user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
-    db.add(user_msg); db.commit()
+    db.add(user_msg)
+    db.commit()
 
     from .agent import compaction
 
@@ -792,7 +798,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             summary_parts.append(f"\n⚠️ {pipeline_result.error}")
         if pipeline_result.plan_result and pipeline_result.plan_result.success and pipeline_result.plan_result.stdout:
             plan_lines = pipeline_result.plan_result.stdout.strip().split("\n")
-            tail = plan_lines[-15:] if len(plan_lines) > 15 else plan_lines
+            tail = plan_lines[-_PLAN_TAIL_LINES:] if len(plan_lines) > _PLAN_TAIL_LINES else plan_lines
             summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
         pipeline_summary = "\n".join(summary_parts)
         answer = answer + pipeline_summary

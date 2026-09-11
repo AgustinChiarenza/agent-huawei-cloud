@@ -354,7 +354,8 @@ def _bss_error(e: Exception) -> str:
     if m:
         return m.group(1)
     m = re.search(r"error_msg:([^,}]+)", str(e))
-    return (m.group(1).strip() if m else f"{type(e).__name__}: {e}")[:200]
+    msg = (m.group(1).strip() if m else f"{type(e).__name__}: {e}")
+    return msg[:200] + ("…" if len(msg) > 200 else "")
 
 
 def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[bool, str]:
@@ -630,7 +631,7 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
         # sufijo de imagen (.linux/.windows/.byol) que hay que sacar.
         flavor = ln.spec
         for suf in (".linux", ".windows", ".byol"):
-            if flavor.endswith(suf):
+            if flavor.lower().endswith(suf):
                 flavor = flavor[: -len(suf)]
                 break
         price = ecs_pricing.lookup_price(ln.region, flavor)
@@ -669,8 +670,11 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
         ln.amount = round(monthly * ln.qty, 2) if monthly is not None else None
         ln.official_amount = ln.amount
         # El export no trae campo de moneda. Los valores son consistentes con
-        # USD en todas las regiones, pero es inferencia, no dato: se marca.
-        ln.currency = "USD?"
+        # USD en todas las regiones, pero es inferencia, no dato: se marca con
+        # "USD" y se deja nota en la línea para que el Excel lo aclare.
+        ln.currency = "USD"
+        if not ln.note:
+            ln.note = "currency inferred (catalog has no currency field)"
         ln.source = "catalog"
         if ln.amount is None:
             ln.error = f"{flavor} has no price for billing mode {billing_mode}"

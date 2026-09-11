@@ -87,13 +87,17 @@ def _entry_for_region(region: str | None, flavor: str | None) -> dict[str, Any] 
             e = b.get(flavor + suf)
             if e:
                 return e
-        # 2) cualquier spec que empiece con flavor + "." (prefiere .linux)
+        # 2) cualquier spec que empiece con flavor + "." (prefiere .linux, que
+        # es el compute puro; .windows incluye licencia y da otro precio)
         prefix = flavor + "."
         matches = [s for s in b if s.startswith(prefix)]
         if matches:
             for s in matches:
                 if s.endswith(".linux"):
                     return b[s]
+            # Sin .linux: devolver el primer match pero avisar que puede no ser
+            # el compute puro — el precio puede incluir licencia.
+            logger.debug("ecs_pricing: sin sufijo .linux para %s, usando %s", flavor, matches[0])
             return b[matches[0]]
     return None
 

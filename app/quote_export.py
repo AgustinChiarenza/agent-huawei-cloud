@@ -120,7 +120,7 @@ def _per_server(ws, result, row: int, ix: dict[str, int]) -> int:
             continue
         acc = porservidor.setdefault(ln.group or "—", {})
         cur = ln.currency or "?"
-        acc[cur] = round(acc.get(cur, 0.0) + ln.amount, 2)
+        acc[cur] = acc.get(cur, 0.0) + ln.amount
     if not porservidor:
         return row
 
@@ -129,6 +129,7 @@ def _per_server(ws, result, row: int, ix: dict[str, int]) -> int:
     row += 1
     for nombre, totales in porservidor.items():
         for currency, total in sorted(totales.items()):
+            total = round(total, 2)
             ws.cell(row=row, column=1, value=nombre)
             c = ws.cell(row=row, column=ix["Subtotal"], value=total)
             c.number_format = "#,##0.00"
@@ -204,7 +205,7 @@ def _build_summary_sheet(wb: Workbook, result: QuoteResult, name: str,
     quoted_source = sum(ln.source_cost for ln in result.lines if ln.status == "QUOTED")
     if quoted_source > 0 and quoted_usd > 0:
         savings = round(quoted_source - quoted_usd, 2)
-        pct = round(savings / quoted_source * 100, 1) if quoted_source else 0
+        pct = round(savings / quoted_source * 100, 1)
         row += 1
         ws.cell(row=row, column=1, value="Savings (quoted lines only)").font = _LABEL_FONT
         c = ws.cell(row=row, column=2, value=savings)
@@ -284,7 +285,9 @@ def _build_quote_sheet(wb: Workbook, result: QuoteResult, name: str,
                 c.alignment = Alignment(horizontal="right")
             elif i in (ix["Quantity"], ix["Size"]):
                 c.alignment = Alignment(horizontal="right")
-            elif ("AWS cost" in ix and i == ix["AWS cost"]) or ("Delta" in ix and i == ix["Delta"] and isinstance(v, (int, float))):
+            elif ("AWS cost" in ix and i == ix["AWS cost"]) or (
+                "Delta" in ix and i == ix["Delta"] and isinstance(v, (int, float))
+            ):
                 c.number_format = "#,##0.00"
                 c.alignment = Alignment(horizontal="right")
         if ln.amount is None:

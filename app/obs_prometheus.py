@@ -197,7 +197,7 @@ def export(force_refresh: bool = False) -> tuple[str, dict[str, Any]]:
     if resources:
         bound = [credentials.bind_creds(_fetch_resource_metrics) for _ in resources]
         with ThreadPoolExecutor(max_workers=min(8, len(resources))) as ex:
-            results = list(ex.map(lambda fn, r: fn(r), bound, resources))
+            results = list(ex.map(lambda fn, r: fn(r), bound, resources))  # noqa: E731 — bind_creds devuelve un partial, map necesita el dispatch
     else:
         results = []
 

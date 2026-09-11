@@ -176,7 +176,7 @@ def _add_passthrough(out: list[QuoteLine], item: BillItem, region: str) -> None:
     """Una línea que no se puede ratear en BSS: lleva el costo de origen directo."""
     out.append(QuoteLine(
         kind="passthrough", spec=item.spec or "n/a", region=region,
-        qty=item.qty, size=int(item.size) if item.size else None,
+        qty=item.qty, size=int(item.size) if item.size is not None else None,
         label=item.label,
         amount=item.source_cost, currency="USD", source="cloud_bill",
         note=item.note,
@@ -193,7 +193,7 @@ def _add_not_covered(out: list[QuoteLine], item: BillItem, region: str) -> None:
     """
     out.append(QuoteLine(
         kind="passthrough", spec=item.spec or "n/a", region=region,
-        qty=item.qty, size=int(item.size) if item.size else None,
+        qty=item.qty, size=int(item.size) if item.size is not None else None,
         label=item.label,
         amount=item.source_cost, currency="USD", source="cloud_bill",
         note=item.note or "no mapping defined — review manually",

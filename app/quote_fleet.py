@@ -78,16 +78,16 @@ def a_request(raw: dict, region_default: str = "", billing_mode: str = "on_deman
     # El modo del renglón, o el de la cotización entera.
     bm = str(raw.get("billing_mode") or billing_mode)
     pt = raw.get("period_type", period_type)
-    pn = int(raw.get("period_num") or period_num)
+    pn = int(raw.get("period_num")) if raw.get("period_num") is not None else period_num
     return EcsQuoteRequest(
         region=str(raw.get("region") or region_default or ""),
         flavor=str(raw.get("flavor") or ""),
         system_disk=Disk(sd.get("type") or "",
                          int(sd.get("size_gb") or DEFAULT_SYSTEM_DISK_GB)),
-        qty=int(raw.get("qty") or 1),
+        qty=int(raw.get("qty")) if raw.get("qty") is not None else 1,
         os_type=str(raw.get("os_type") or "linux"),
-        data_disks=[Disk(d.get("type") or "", int(d["size_gb"]))
-                    for d in (raw.get("data_disks") or [])],
+        data_disks=[Disk(d.get("type") or "", int(d.get("size_gb", 0)))
+                    for d in (raw.get("data_disks") or []) if d.get("size_gb")],
         eip_mbps=raw.get("eip_mbps"),
         eip_type=str(raw.get("eip_type") or "5_bgp"),
         billing_mode=bm,
