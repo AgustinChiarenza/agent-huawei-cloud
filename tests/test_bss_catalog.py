@@ -243,3 +243,27 @@ def test_obs_prices_se_cargan_al_guardar_catalogo():
         assert abs(prices["internet"][0] - 0.05 / 730) < 1e-10
     finally:
         os.unlink(path)
+
+
+def test_rate_catalog_db_windows_falla_a_linux(tmp_path, monkeypatch):
+    """Un flavor .windows se pricea desde el catálogo aunque la DB sólo tenga .linux.
+
+    El catálogo se scrapea con sufijo .linux (compute only). Windows es el mismo
+    compute + una licencia separada, así que el precio horario es el mismo.
+    Sin este fallback, las ECS Windows caen a passthrough aunque el flavor exista.
+    """
+    import app.bss_catalog as bc
+    from app.quote_pricing import QuoteLine, _rate_from_catalog_db
+
+    db = tmp_path / "test.db"
+    cat = _sample_catalog()
+    save_catalog(cat, str(db))
+    monkeypatch.setattr(bc, "_DEFAULT_DB", db)
+
+    # La DB tiene s6.large.2.linux pero no s6.large.2.windows.
+    ln_win = QuoteLine(kind="ecs", spec="s6.large.2.windows",
+                       region="la-south-2", qty=1)
+    rest = _rate_from_catalog_db([ln_win], "la-south-2")
+    assert len(rest) == 0  # se priceó, no quedó como restante
+    assert ln_win.amount is not None
+    assert ln_win.source == "catalog_db"

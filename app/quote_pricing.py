@@ -417,6 +417,11 @@ def _rate_from_catalog_db(lines: list[QuoteLine], region: str) -> list[QuoteLine
             # s6.large.2.linux → s6.large.2 (el flavor sin OS)
             base = ln.spec.rsplit(".", 1)[0]
             entry = prices.get(base)
+            if entry is None:
+                # El precio del compute es el mismo independientemente del OS —
+                # la licencia de Windows va como línea separada. Si la DB sólo
+                # tiene .linux (lo normal), usar ese precio para .windows también.
+                entry = prices.get(f"{base}.linux")
         if entry is None:
             restantes.append(ln)
             continue
