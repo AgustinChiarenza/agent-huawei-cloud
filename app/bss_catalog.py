@@ -22,7 +22,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "bss_catalog.db"
+_DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "bss_catalog" / "bss_catalog.db"
 
 # Medidas de BSS (constantadas en quote_pricing — acá las replicamos para no
 # importar el módulo entero y crear un ciclo).
@@ -571,7 +571,7 @@ def load_flavors(db_path: str | Path | None = None,
     try:
         rows = conn.execute(
             "SELECT flavor_name, vcpus, ram_gb, perf_type, arch "
-            "FROM flavors WHERE region = ?",
+            "FROM flavors WHERE region = ? AND perf_type != 'rds'",
             (region,),
         ).fetchall()
     finally:

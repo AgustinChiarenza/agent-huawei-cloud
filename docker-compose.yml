@@ -22,6 +22,7 @@ services:
     volumes:
       - bsscache:/app/data/bss_cache
       - tfwork:/app/data/tf_workdirs
+      - bsscatalog:/app/data/bss_catalog
       # TLS certs reales (opcional). Sin esto, el entrypoint genera self-signed
       # efímero al arrancar (suficiente para review vía EIP; rotar para prod).
       # - ./certs/cert.pem:/app/cert.pem:ro
@@ -151,6 +152,7 @@ services:
 volumes:
   pgdata:
   bsscache:
+  bsscatalog:
   tfwork:
   promdata:
   grafanadata:
