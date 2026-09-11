@@ -598,6 +598,9 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
                       period_type: int | None = None, period_num: int = 1) -> None:
     """Cotiza con `ecs_pricing`. Llena in-place. Nunca falla: marca lo que no puede."""
     for ln in lines:
+        # Si catalog_db o BSS ya priceó esta línea, no pisar el precio.
+        if ln.amount is not None:
+            continue
         if ln.kind != "ecs":
             ln.error = _CATALOG_ONLY_COMPUTE
             ln.source = "catalog"
