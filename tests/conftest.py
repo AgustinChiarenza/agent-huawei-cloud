@@ -75,6 +75,21 @@ def sin_cache_de_recursos():
 
 
 @pytest.fixture(autouse=True)
+def sin_pool_de_sesiones_mcp():
+    """El pool de sesiones MCP vive en el módulo y su key lleva la huella de
+    cuenta, la misma en toda la suite: una sesión (con un cliente falso) que
+    dejó un test la agarraría el siguiente. Se vacía sin cerrar: los clientes
+    de test son dobles y no hay event loop entre tests para un aclose."""
+    from app import mcp_client
+
+    mcp_client._pool.clear()
+    mcp_client._pool_lock = None
+    yield
+    mcp_client._pool.clear()
+    mcp_client._pool_lock = None
+
+
+@pytest.fixture(autouse=True)
 def sin_cache_de_ratings():
     """Mismo problema que arriba pero con el caché de ratings de BSS de
     `quote_pricing`: la huella de cuenta es la misma en toda la suite, así que

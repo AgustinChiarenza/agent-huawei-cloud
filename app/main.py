@@ -166,6 +166,9 @@ async def lifespan(app: FastAPI):
     yield
     _janitor_task.cancel()
     await insights_service.stop_proactive_loop()
+    # Las sesiones MCP del pool quedan abiertas contra los contenedores: se
+    # cierran acá para que el shutdown no deje conexiones colgadas.
+    await mcp_client.cerrar_pool()
 
 
 app = FastAPI(title="Huawei Cloud Copilot", lifespan=lifespan)

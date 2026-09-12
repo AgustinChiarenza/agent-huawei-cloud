@@ -22,11 +22,14 @@ Transporte: Streamable HTTP (JSON-RPC 2.0 sobre POST a /mcp).
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
+import time
 import uuid
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -206,6 +209,117 @@ async def _mcp_session(url: str, timeout: float = 30.0):
     return client, mcp_endpoint, headers
 
 
+# --- Pool de sesiones MCP ---------------------------------------------------
+#
+# Cada tool call abría una sesión nueva: `initialize` + `notifications/initialized`
+# (dos round-trips) antes del `tools/call` que importa. Con el loop del agente
+# encadenando 3-5 tools por turno, eso era la mitad de los requests al MCP.
+# Acá las sesiones se guardan por (url, cuenta) y se reusan mientras estén
+# vivas. La cuenta va en la key porque los headers de la sesión al MCP hwc-ops
+# llevan las credenciales del request: una sesión de la cuenta A no puede
+# atender un request de la cuenta B. El MCP de terraform no lleva creds y usa
+# la key con cuenta vacía.
+#
+# Si el server dio de baja la sesión (404 / "session not found") el caller la
+# descarta con `liberar(ok=False)` y reintenta con una fresca.
+MCP_SESSION_TTL_SEC = float(os.getenv("MCP_SESSION_TTL_SEC", "300"))
+MCP_POOL_MAX_IDLE = int(os.getenv("MCP_POOL_MAX_IDLE", "4"))
+
+
+@dataclass
+class _Sesion:
+    client: httpx.AsyncClient
+    endpoint: str
+    headers: dict[str, str]
+    key: tuple[str, str]
+    creada: float = field(default_factory=time.monotonic)
+    usada: float = field(default_factory=time.monotonic)
+
+    def vencida(self, ahora: float | None = None) -> bool:
+        ahora = time.monotonic() if ahora is None else ahora
+        return ahora - self.usada > MCP_SESSION_TTL_SEC
+
+
+_pool: dict[tuple[str, str], list[_Sesion]] = {}
+_pool_lock: asyncio.Lock | None = None
+
+
+def _pool_key(url: str) -> tuple[str, str]:
+    """(url, huella de cuenta). Huella vacía para MCPs que no llevan creds."""
+    if MCP_HUAWEI_PER_REQUEST_CREDS and MCP_HUAWEI_URL and url == MCP_HUAWEI_URL:
+        from . import credentials
+
+        creds = credentials.resolve_creds()
+        if creds is not None:
+            return (url, hashlib.sha256(creds.access_key.encode("utf-8")).hexdigest()[:16])
+    return (url, "")
+
+
+def _lock() -> asyncio.Lock:
+    # El Lock se crea perezoso: instanciarlo a nivel de módulo lo ata al event
+    # loop que exista al importar, y los tests crean uno por test.
+    global _pool_lock
+    if _pool_lock is None:
+        _pool_lock = asyncio.Lock()
+    return _pool_lock
+
+
+async def adquirir_sesion(url: str, timeout: float = 30.0) -> _Sesion:
+    """Una sesión viva para `url` y la cuenta del request: del pool si hay,
+    nueva si no. Devolverla con `liberar_sesion`."""
+    key = _pool_key(url)
+    async with _lock():
+        libres = _pool.get(key) or []
+        while libres:
+            ses = libres.pop()
+            if ses.vencida():
+                await _cerrar(ses)
+                continue
+            ses.usada = time.monotonic()
+            return ses
+    client, endpoint, headers = await _mcp_session(url, timeout=timeout)
+    return _Sesion(client=client, endpoint=endpoint, headers=headers, key=key)
+
+
+async def liberar_sesion(ses: _Sesion, ok: bool = True) -> None:
+    """Devuelve la sesión al pool. `ok=False` la cierra: el server la dio de
+    baja o la conexión quedó en un estado que no vale la pena reusar."""
+    if not ok:
+        await _cerrar(ses)
+        return
+    ses.usada = time.monotonic()
+    async with _lock():
+        libres = _pool.setdefault(ses.key, [])
+        if len(libres) >= MCP_POOL_MAX_IDLE:
+            await _cerrar(ses)
+            return
+        libres.append(ses)
+
+
+async def _cerrar(ses: _Sesion) -> None:
+    try:
+        await ses.client.aclose()
+    except Exception as e:  # noqa: BLE001 — cerrar una sesión rota no puede fallar
+        logger.debug("mcp pool: aclose falló: %s", e)
+
+
+async def cerrar_pool() -> None:
+    """Cierra todas las sesiones (shutdown de la app y tests)."""
+    async with _lock():
+        todas = [s for lst in _pool.values() for s in lst]
+        _pool.clear()
+    for s in todas:
+        await _cerrar(s)
+
+
+def _sesion_caida(resp: httpx.Response) -> bool:
+    """El server no reconoce la sesión: 404 (Streamable HTTP) o 400 con el
+    mensaje de sesión inválida que dan algunos servers."""
+    if resp.status_code == 404:
+        return True
+    return resp.status_code == 400 and "session" in resp.text.lower()
+
+
 def _parse_response(resp: httpx.Response) -> dict:
     content_type = resp.headers.get("content-type", "")
     if "text/event-stream" in content_type:
@@ -247,19 +361,24 @@ async def list_tools(url: str) -> list[dict]:
     if not url:
         return []
     try:
-        client, endpoint, headers = await _mcp_session(url)
-        try:
-            msg = _jsonrpc("tools/list")
-            resp = await client.post(endpoint, json=msg, headers=headers)
-            if resp.status_code != 200:
-                logger.warning("tools/list failed: HTTP %d", resp.status_code)
+        for reintento in (False, True):
+            ses = await adquirir_sesion(url)
+            ok = False
+            try:
+                resp = await ses.client.post(ses.endpoint, json=_jsonrpc("tools/list"), headers=ses.headers)
+                if _sesion_caida(resp) and not reintento:
+                    continue            # sesión vieja: se descarta y se pide otra
+                if resp.status_code != 200:
+                    logger.warning("tools/list failed: HTTP %d", resp.status_code)
+                    return []
+                ok = True
+                data = _parse_response(resp)
+                if isinstance(data, dict) and "result" in data:
+                    return data["result"].get("tools", [])
                 return []
-            data = _parse_response(resp)
-            if isinstance(data, dict) and "result" in data:
-                return data["result"].get("tools", [])
-            return []
-        finally:
-            await client.aclose()
+            finally:
+                await liberar_sesion(ses, ok=ok)
+        return []
     except Exception as e:
         logger.error("list_tools failed for %s: %s", url, e)
         return []
@@ -739,32 +858,47 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None,
     from . import tracing
     with tracing.span("mcp.call_tool", tool=tool_name, url=url):
         try:
-            client, endpoint, headers = await _mcp_session(url, timeout=call_timeout)
-            try:
-                call_msg = _jsonrpc("tools/call", {"name": tool_name, "arguments": arguments})
-                resp = await client.post(endpoint, json=call_msg, headers=headers)
-
-                if resp.status_code != 200:
-                    return {"status": "error", "result": f"HTTP {resp.status_code}: {resp.text[:300]}"}
-
-                data = _parse_response(resp)
-                if isinstance(data, dict) and "error" in data:
-                    err = data["error"]
-                    return {"status": "error", "result": f"Tool error: {err.get('message', err)}"}
-
-                if isinstance(data, dict) and "result" in data:
-                    result = data["result"]
-                    if isinstance(result, dict) and "content" in result:
-                        texts = [item["text"] for item in result["content"] if item.get("type") == "text"]
-                        return {"status": "success", "result": "\n".join(texts) if texts else result}
-                    return {"status": "success", "result": result}
-
-                return {"status": "success", "result": data}
-            finally:
-                await client.aclose()
+            return await _llamar_con_pool(url, tool_name, arguments, call_timeout)
         except Exception as e:
             logger.error("MCP call_tool failed: %s", e)
             return {"status": "error", "result": str(e)}
+
+
+async def _llamar_con_pool(url: str, tool_name: str, arguments: dict, call_timeout: float) -> dict:
+    """`tools/call` sobre una sesión del pool. Si el server dio de baja la
+    sesión, se descarta y se reintenta UNA vez con una nueva."""
+    call_msg = _jsonrpc("tools/call", {"name": tool_name, "arguments": arguments})
+    for reintento in (False, True):
+        ses = await adquirir_sesion(url, timeout=call_timeout)
+        ok = False
+        try:
+            # El timeout va por request: la sesión se comparte entre tools con
+            # distinto presupuesto (BSS pagina y tarda; el resto no).
+            resp = await ses.client.post(ses.endpoint, json=call_msg, headers=ses.headers,
+                                         timeout=call_timeout)
+            if _sesion_caida(resp) and not reintento:
+                logger.info("mcp pool: sesión caída para %s; se reintenta con una nueva", url)
+                continue
+            if resp.status_code != 200:
+                return {"status": "error", "result": f"HTTP {resp.status_code}: {resp.text[:300]}"}
+
+            ok = True
+            data = _parse_response(resp)
+            if isinstance(data, dict) and "error" in data:
+                err = data["error"]
+                return {"status": "error", "result": f"Tool error: {err.get('message', err)}"}
+
+            if isinstance(data, dict) and "result" in data:
+                result = data["result"]
+                if isinstance(result, dict) and "content" in result:
+                    texts = [item["text"] for item in result["content"] if item.get("type") == "text"]
+                    return {"status": "success", "result": "\n".join(texts) if texts else result}
+                return {"status": "success", "result": result}
+
+            return {"status": "success", "result": data}
+        finally:
+            await liberar_sesion(ses, ok=ok)
+    return {"status": "error", "result": "la sesión MCP no se pudo restablecer"}
 
 
 async def check_all() -> dict:
