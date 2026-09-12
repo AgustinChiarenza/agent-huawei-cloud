@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from . import maas_client, mcp_client, region_validator, terraform_executor, tracing
+from . import maas_client, mcp_client, region_validator, terraform_executor, tf_hcl_check, tracing
 from .models import Agent, Conversation, Message, ToolLog
 from .schemas import (
     ChatRequest,
@@ -300,6 +300,28 @@ async def run_terraform_pipeline(
             except Exception as e:  # noqa: BLE001 — un observador roto no corta el pipeline
                 logger.warning("pipeline: on_progress falló: %s", e)
 
+    heal_attempts = 0
+    healed = False
+
+    # Step 0: sintaxis en memoria. `terraform init` parsea la configuración y
+    # con una llave sin cerrar FALLA, y el init fallido cortaba el pipeline sin
+    # self-heal (la curación recién arrancaba en validate). Acá se cura antes.
+    for intento in range(TF_HEAL_MAX_ATTEMPTS):
+        errores = tf_hcl_check.sanity_check(terraform_executor.read_files(conversation_id))
+        if not errores:
+            break
+        logger.info("HCL con errores de sintaxis (intento %d): %s", intento + 1, errores)
+        _avisar(step="heal", attempt=heal_attempts + 1,
+                label=f"Sintaxis HCL inválida, corrigiendo (intento {heal_attempts + 1})…")
+        fixed = await _self_heal(
+            db, agent, conversation_id,
+            "Error de sintaxis HCL (detectado antes de terraform init):\n" + "\n".join(errores),
+        )
+        if not fixed:
+            break
+        heal_attempts += 1
+        healed = True
+
     # Step 1: terraform init
     _avisar(step="init", pending=True)
     with tracing.span("tf.init", conversation_id=conversation_id):
@@ -312,11 +334,10 @@ async def run_terraform_pipeline(
 
     _avisar(step="init", ok=init_result.success)
     if init_result.is_error:
-        return TFSelfHealResult(init=init_tf, error=f"terraform init failed: {init_result.stderr[:500]}")
+        return TFSelfHealResult(init=init_tf, heal_attempts=heal_attempts, healed=healed,
+                                error=f"terraform init failed: {init_result.stderr[:500]}")
 
     # Step 2: validate + plan with self-healing loop
-    heal_attempts = 0
-    healed = False
     validate_tf: TFCommandResult | None = None
     plan_tf: TFCommandResult | None = None
 
