@@ -20,8 +20,11 @@ adivinados: salen de los docstrings del propio SDK (`DemandProductInfo`,
 from __future__ import annotations
 
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any
 
 from . import ecs_pricing
@@ -290,6 +293,94 @@ def compute_totals_by_status(lines: list[QuoteLine]) -> tuple[
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Caché de ratings de BSS
+# ---------------------------------------------------------------------------
+#
+# El rating de BSS es lento (~1-2 s por request) y tiene rate limit por cuenta.
+# Cotizar dos veces la misma infra —o cotizar 20 máquinas que comparten flavor,
+# disco y EIP— repetía exactamente los mismos productos contra BSS. Acá se
+# guarda el precio por producto rateado con éxito, así la segunda vez ni se
+# arma el request. Mismo patrón que el caché de flavors de `flavor_resolver`:
+# dict de módulo + Lock + TTL.
+#
+# La key lleva la huella de la cuenta: `amount` incluye descuentos comerciales
+# del tenant, así que el precio de una cuenta no sirve para otra (sólo
+# `official_website_amount` sería compartible, y no vale la pena la
+# distinción). Un rating fallido NO se cachea: el error puede ser transitorio.
+_RATING_TTL_SEGUNDOS = float(os.getenv("BSS_RATING_CACHE_TTL", str(6 * 3600)))
+_rating_cache: dict[tuple, tuple[float, dict[str, Any]]] = {}
+_rating_lock = Lock()
+# Los campos que llena el pricer y que hay que restaurar desde el caché.
+_CAMPOS_RATING = ("unit_price", "amount", "official_amount", "currency", "source")
+
+
+def _rating_key(ln: QuoteLine, modo: str, period_type: int | None = None,
+                period_num: int | None = None) -> tuple | None:
+    """Key del caché para una línea. None si no se puede identificar la cuenta:
+    sin huella el caché mezclaría precios de tenants distintos, mejor no cachear."""
+    try:
+        from . import obs_client
+
+        huella = obs_client.account_fingerprint()
+    except Exception:  # noqa: BLE001 — sin cuenta no hay caché, no es un error
+        return None
+    return (huella, modo, period_type, period_num, ln.kind, ln.spec, ln.region,
+            ln.availability_zone, ln.size, ln.qty)
+
+
+def _rating_desde_cache(key: tuple | None) -> dict[str, Any] | None:
+    if key is None:
+        return None
+    with _rating_lock:
+        hit = _rating_cache.get(key)
+        if hit is None:
+            return None
+        ts, valores = hit
+        if time.monotonic() - ts >= _RATING_TTL_SEGUNDOS:
+            _rating_cache.pop(key, None)
+            return None
+        return valores
+
+
+def _rating_guardar(key: tuple | None, ln: QuoteLine) -> None:
+    """Guarda el rating de una línea. Sólo si BSS devolvió un importe."""
+    if key is None or ln.amount is None or ln.error:
+        return
+    with _rating_lock:
+        _rating_cache[key] = (time.monotonic(), {c: getattr(ln, c) for c in _CAMPOS_RATING})
+
+
+def _aplicar_rating(ln: QuoteLine, valores: dict[str, Any]) -> None:
+    for c, v in valores.items():
+        setattr(ln, c, v)
+
+
+def clear_rating_cache() -> None:
+    """Para tests y para forzar un re-rating (p. ej. tras un cambio de cuenta)."""
+    with _rating_lock:
+        _rating_cache.clear()
+
+
+def _separar_cacheadas(lines: list[QuoteLine], modo: str, period_type: int | None = None,
+                       period_num: int | None = None) -> tuple[list[QuoteLine], list[tuple | None]]:
+    """Llena desde el caché las líneas que ya tienen precio y devuelve las que
+    hay que ratear en vivo, junto con su key (para guardarlas después)."""
+    a_ratear: list[QuoteLine] = []
+    keys: list[tuple | None] = []
+    for ln in lines:
+        key = _rating_key(ln, modo, period_type, period_num)
+        valores = _rating_desde_cache(key)
+        if valores is not None:
+            _aplicar_rating(ln, valores)
+            continue
+        a_ratear.append(ln)
+        keys.append(key)
+    if len(a_ratear) < len(lines):
+        logger.info("quote: %d líneas rateadas desde el caché de BSS", len(lines) - len(a_ratear))
+    return a_ratear, keys
+
+
 def _demand_product_infos(lines: list[QuoteLine]) -> list[Any]:
     """Arma los DemandProductInfo. El `id` es la clave de correlación: la
     respuesta devuelve un rating por producto y se machea por ese id."""
@@ -367,6 +458,10 @@ def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[boo
 
     from . import obs_client
 
+    # Lo que ya está en caché no viaja a BSS. Si no queda nada, no hay request.
+    lines, keys = _separar_cacheadas(lines, "on_demand")
+    if not lines:
+        return True, ""
     infos = _demand_product_infos(lines)
     if not infos:
         return False, "no rateable items"
@@ -395,6 +490,7 @@ def _rate_demand_batch(c: Any, region: str, lines: list[QuoteLine]) -> tuple[boo
         ln.source = "bss"
         if ln.amount is None:
             ln.error = "BSS returned an empty price"
+        _rating_guardar(keys[i], ln)
     return True, ""
 
 
@@ -524,6 +620,9 @@ def _rate_period_batch(c: Any, region: str, lines: list[QuoteLine],
 
     from . import obs_client
 
+    lines, keys = _separar_cacheadas(lines, "period", period_type, period_num)
+    if not lines:
+        return True, ""
     infos = _period_product_infos(lines, period_type, period_num)
     if not infos:
         return False, "no rateable items"
@@ -553,6 +652,7 @@ def _rate_period_batch(c: Any, region: str, lines: list[QuoteLine],
         ln.source = "bss"
         if ln.amount is None:
             ln.error = "BSS returned an empty price"
+        _rating_guardar(keys[i], ln)
     return True, ""
 
 

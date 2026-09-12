@@ -75,6 +75,19 @@ def sin_cache_de_recursos():
 
 
 @pytest.fixture(autouse=True)
+def sin_cache_de_ratings():
+    """Mismo problema que arriba pero con el caché de ratings de BSS de
+    `quote_pricing`: la huella de cuenta es la misma en toda la suite, así que
+    un test que rateó `s6.large.2` a 0.10/h le dejaría ese precio al siguiente
+    y su cliente falso nunca llegaría a ser llamado."""
+    from app import quote_pricing
+
+    quote_pricing.clear_rating_cache()
+    yield
+    quote_pricing.clear_rating_cache()
+
+
+@pytest.fixture(autouse=True)
 def sin_descubrir_regiones_por_red(monkeypatch):
     """El descubrimiento de regiones (RMS → IAM) sale a internet con las
     credenciales de juguete de `logged_in`: cada test de inventario hacía un
