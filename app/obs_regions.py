@@ -46,20 +46,22 @@ _REGION_ZH_TO_ES: dict[str, str] = {
     "非洲-约翰内斯堡一": "Johannesburg", "中东-迪拜一": "Dubai",
     "俄罗斯-莫斯科一": "Moscow",
 }
-# Códigos de región → español (más estables que el nombre chino).
+# Códigos de región → español (más estables que el nombre chino). Son los
+# códigos del registro del SDK: `la-south-2` es Santiago (no São Paulo, que es
+# `sa-brazil-1`), y los que parecen de AWS (`sa-east-1`, `eu-west-1`…) no
+# existen en Huawei Cloud.
 _REGION_CODE_TO_ES: dict[str, str] = {
-    "la-south-2": "São Paulo", "sa-brazil-1": "São Paulo",
-    "sa-chile-1": "Santiago", "la-east-2": "Buenos Aires", "sa-east-1": "Buenos Aires",
-    "la-north-2": "Mexico City", "na-mexico-1": "Mexico City", "sa-mexico-1": "Mexico City",
-    "la-south-1": "Lima",
-    "ap-east-1": "Hong Kong", "cn-east-3": "Shanghai 1", "cn-east-2": "Shanghai 2",
+    "la-south-2": "Santiago", "sa-brazil-1": "São Paulo",
+    "na-mexico-1": "Mexico City", "la-north-2": "Mexico City 2",
+    "ap-southeast-1": "Hong Kong", "ap-southeast-2": "Bangkok",
+    "ap-southeast-3": "Singapore", "ap-southeast-4": "Jakarta",
+    "my-kualalumpur-1": "Kuala Lumpur",
+    "cn-east-3": "Shanghai 1", "cn-east-2": "Shanghai 2",
     "cn-north-4": "Beijing 4", "cn-north-1": "Beijing 1", "cn-north-2": "Beijing 2",
     "cn-south-1": "Guangzhou", "cn-southwest-2": "Guiyang 1", "cn-north-9": "Ulanqab",
-    "ap-southeast-1": "Singapore", "ap-southeast-2": "Singapore 2",
-    "ap-southeast-3": "Jakarta", "ap-southeast-4": "Kuala Lumpur", "ap-southeast-5": "Bangkok",
-    "ap-south-1": "Mumbai", "ap-northeast-1": "Tokyo", "ap-northeast-2": "Osaka",
-    "eu-west-1": "Dublin", "eu-west-101": "Amsterdam", "eu-central-1": "Frankfurt",
-    "af-south-1": "Johannesburg", "me-east-1": "Dubai", "ru-northwest-1": "Moscow",
+    "eu-west-101": "Dublin", "eu-west-0": "Paris", "tr-west-1": "Istanbul",
+    "af-south-1": "Johannesburg", "af-north-1": "Cairo",
+    "me-east-1": "Riyadh", "ae-ad-1": "Abu Dhabi", "ru-moscow-1": "Moscow",
 }
 
 

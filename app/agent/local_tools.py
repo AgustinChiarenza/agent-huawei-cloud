@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .. import cloud_bill, flavor_resolver, quote_fleet, quote_store, user_ctx
+from .. import cloud_bill, flavor_resolver, quote_fleet, quote_store, region_validator, user_ctx
 from ..database import SessionLocal
 from ..flavor_resolver import FlavorError
 from ..quote_pricing import PERIOD_MONTH, PERIOD_YEAR, VOLUME_TYPES
@@ -35,6 +35,7 @@ from ..quote_service import (
     QuoteError,
     quote_ecs,
 )
+from ..region_validator import RegionInvalida
 
 logger = logging.getLogger(__name__)
 
@@ -415,12 +416,19 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
     usa para mostrar el botón de descarga sin depender de que el modelo copie
     bien la URL en su respuesta.
     """
-    if nombre == COTIZAR_ECS:
-        return await _ejecutar_ecs(args, on_artifact)
-    if nombre == COTIZAR_INFRA:
-        return await _ejecutar_infra(args, on_artifact)
-    if nombre == COTIZAR_FACTURA:
-        return await _ejecutar_factura(args, on_artifact)
+    try:
+        if nombre == COTIZAR_ECS:
+            return await _ejecutar_ecs(args, on_artifact)
+        if nombre == COTIZAR_INFRA:
+            return await _ejecutar_infra(args, on_artifact)
+        if nombre == COTIZAR_FACTURA:
+            return await _ejecutar_factura(args, on_artifact)
+    except RegionInvalida as e:
+        # Se corta ANTES de resolver flavors o llamar a BSS: una región
+        # inventada (`sa-east-1` es de AWS) terminaba en un 400 críptico de BSS
+        # o, peor, en una cotización contra otra región. El mensaje trae la
+        # sugerencia para que el modelo reintente con la correcta.
+        return {"ok": False, "error": str(e), "regiones_sugeridas": e.sugerencias}
     return {"ok": False, "error": f"tool local desconocida: {nombre}"}
 
 
@@ -675,7 +683,7 @@ def _region(args: dict) -> str:
     que no es la suya da otro precio y no se nota.
     """
     if args.get("region"):
-        return str(args["region"])
+        return region_validator.validar(str(args["region"]))
     from .. import credentials
     creds = credentials.resolve_creds()
     return getattr(creds, "region", "") or ""

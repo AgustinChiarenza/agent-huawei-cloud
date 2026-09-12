@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from . import maas_client, mcp_client, terraform_executor, tracing
+from . import maas_client, mcp_client, region_validator, terraform_executor, tracing
 from .models import Agent, Conversation, Message, ToolLog
 from .schemas import (
     ChatRequest,
@@ -244,6 +244,25 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
 
 
 # --- Terraform Pipeline with Self-Healing ---
+
+
+def _nota_region_invalida(files: dict[str, str]) -> str | None:
+    """Texto para el usuario si algún .tf trae una región que no existe.
+
+    Región inventada en el provider (`sa-east-1` es de AWS): `terraform init`
+    tarda 40 s en fallar contra el provider y el error no dice cuál es la
+    buena. Se corta antes de escribir nada a disco y se dice qué corregir.
+    None si las regiones están bien (o no hay literales: `var.region` la
+    resuelve Terraform).
+    """
+    errores = region_validator.validar_hcl(files)
+    if not errores:
+        return None
+    return (
+        "\n\n--- **Pipeline Terraform** ---\n⛔ No se ejecutó: "
+        + " ".join(errores)
+        + "\nPedime que regenere los archivos con la región correcta."
+    )
 
 
 async def run_terraform_pipeline(
@@ -520,6 +539,26 @@ async def _self_heal(
     return True
 
 
+def _anexar_al_ultimo_mensaje(db: Session, conversation_id: int, texto: str) -> None:
+    """Le pega `texto` al último mensaje del asistente de la conversación.
+
+    Se busca por id y no por índice de la lista: si el usuario mandó otro
+    mensaje mientras el pipeline corría, conv.messages[-1] ya no es el nuestro
+    y le appendaríamos el summary a un mensaje que no corresponde.
+    """
+    last_msg = (
+        db.query(Message)
+        .filter(Message.conversation_id == conversation_id,
+                Message.role == "assistant")
+        .order_by(Message.created_at.desc())
+        .limit(1)
+        .first()
+    )
+    if last_msg:
+        last_msg.content = last_msg.content + texto
+        db.commit()
+
+
 async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int | None = None) -> ChatResponse:
     """Enhanced chat handler for the Terraform agent.
 
@@ -539,6 +578,11 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
     file_set = terraform_executor.parse_file_output(response.answer)
     if not file_set.files:
         return response
+
+    nota_region = _nota_region_invalida(file_set.files)
+    if nota_region:
+        _anexar_al_ultimo_mensaje(db, response.conversation_id, nota_region)
+        return response.model_copy(update={"answer": response.answer + nota_region})
 
     terraform_executor.write_files(response.conversation_id, file_set.files)
     logger.info(
@@ -581,23 +625,7 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         tail = plan_lines[-_PLAN_TAIL_LINES:] if len(plan_lines) > _PLAN_TAIL_LINES else plan_lines
         summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
     pipeline_summary = "\n".join(summary_parts)
-
-    # Buscar el último mensaje del asistente por id en vez de por índice de
-    # la lista: si el usuario mandó otro mensaje mientras el pipeline corría,
-    # conv.messages[-1] ya no es el nuestro y le appendaríamos el summary a
-    # un mensaje que no corresponde.
-    from .models import Message as _Msg
-    last_msg = (
-        db.query(_Msg)
-        .filter(_Msg.conversation_id == response.conversation_id,
-                _Msg.role == "assistant")
-        .order_by(_Msg.created_at.desc())
-        .limit(1)
-        .first()
-    )
-    if last_msg:
-        last_msg.content = last_msg.content + pipeline_summary
-        db.commit()
+    _anexar_al_ultimo_mensaje(db, response.conversation_id, pipeline_summary)
 
     return ChatResponse(
         conversation_id=response.conversation_id,
@@ -762,7 +790,11 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     answer = "".join(answer_parts)
 
     file_set = terraform_executor.parse_file_output(answer)
-    if file_set.files:
+    nota_region = _nota_region_invalida(file_set.files) if file_set.files else None
+    if nota_region:
+        yield {"type": "stage", "stage": "pipeline", "label": "Región inválida — pipeline no ejecutado"}
+        answer = answer + nota_region
+    elif file_set.files:
         for name in file_set.files:
             yield {"type": "file", "name": name}
         terraform_executor.write_files(conv.id, file_set.files)

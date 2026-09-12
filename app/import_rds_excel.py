@@ -27,26 +27,25 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Mapeo de nombres de región en el Excel → códigos nuestros.
-# Sólo Santiago se usa por ahora; el resto queda declarado para el día que
-# se importen otras regiones.
+# Mapeo de nombres de región en el Excel → códigos de Huawei Cloud.
+# Sólo Santiago se usa por ahora. Los demás códigos son los del registro del
+# SDK (`EcsRegion.static_fields`); las hojas cuya región no tiene código
+# verificado (Buenos Aires, Lima, Manila, Kuala Lumpur) NO se mapean: un
+# código inventado importaría precios a una región que no existe.
 REGION_MAP: dict[str, str] = {
     "Santiago": "la-south-2",
-    "Mexico City1": "la-north-1",
+    "Mexico City1": "na-mexico-1",
     "Mexico City2": "la-north-2",
-    "Sao Paulo1": "sa-east-1",
-    "Buenos Aires1": "ar-sa-east-1",
-    "Lima1": "la-east-1",
-    "Singapore": "ap-southeast-1",
-    "Hong Kong": "ap-southeast-2",
+    "Sao Paulo1": "sa-brazil-1",
+    "Singapore": "ap-southeast-3",
+    "Hong Kong": "ap-southeast-1",
     "Bangkok": "ap-southeast-2",
-    "Jakarta": "ap-southeast-3",
-    "Manila": "ap-southeast-3",
+    "Jakarta": "ap-southeast-4",
     "Johannesburg": "af-south-1",
     "Riyadh": "me-east-1",
-    "Cairo": "me-east-1",
-    "Istanbul": "eu-west-1",
-    "Dublin": "eu-west-0",
+    "Cairo": "af-north-1",
+    "Istanbul": "tr-west-1",
+    "Dublin": "eu-west-101",
 }
 
 # Excel por defecto — relativo a la raíz del proyecto.

@@ -26,3 +26,18 @@ def test_los_tf_siguen_entrando_y_el_csv_queda_afuera():
     )
     fs = tf.parse_file_output(texto)
     assert set(fs.files) == {"main.tf", "prod.tfvars"}
+
+
+# --- El pipeline no corre con una región inventada ---------------------------
+
+
+def test_la_nota_de_region_invalida_corta_el_pipeline():
+    """`terraform init` tardaba 40 s en fallar contra el provider y el error
+    no decía cuál era la región buena."""
+    from app import chat_service
+    nota = chat_service._nota_region_invalida(
+        {"main.tf": 'provider "huaweicloud" {\n  region = "sa-east-1"\n}'})
+    assert nota and "No se ejecutó" in nota and "sa-brazil-1" in nota
+    # Con `var.region` no hay literal que validar: Terraform la resuelve.
+    assert chat_service._nota_region_invalida(
+        {"main.tf": 'provider "huaweicloud" {\n  region = var.region\n}'}) is None
