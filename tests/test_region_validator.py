@@ -119,3 +119,30 @@ async def test_cotizar_factura_con_region_inventada_tampoco():
         "items": [{"kind": "ecs", "label": "web", "vcpus": 2, "ram_gb": 4, "source_cost": 30}],
     })
     assert r["ok"] is False and r["regiones_sugeridas"] == ["sa-brazil-1"]
+
+
+# --- Lo que falta se pide, no se inventa --------------------------------------
+
+
+def test_la_region_no_es_obligatoria_en_el_schema():
+    """Con `region` requerida el modelo la inventaba (sa-east-1) para poder
+    llamar la tool. Ahora se omite y cae a la de la cuenta."""
+    por_nombre = {d["function"]["name"]: d["function"]["parameters"] for d in local_tools.definiciones()}
+    assert "region" not in por_nombre["cotizar_ecs"]["required"]
+    assert "region" not in por_nombre["cotizar_infra"]["required"]
+    assert "region" not in por_nombre["cotizar_factura"]["required"]
+
+
+@pytest.mark.asyncio
+async def test_sin_cuenta_ni_region_la_tool_pide_la_region():
+    from app import credentials
+    credentials.clear()
+    r = await local_tools.ejecutar("cotizar_ecs", {"flavor": "s6.large.2"})
+    assert r["ok"] is False and "preguntale al usuario" in r["error"]
+
+
+def test_el_prompt_dice_que_preguntar_y_que_no():
+    from app import mcp_client
+    p = mcp_client._PROMPT_AGENTE
+    assert "preguntá UNA sola vez" in p
+    assert "GPSSD" in p and "on-demand" in p

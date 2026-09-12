@@ -64,7 +64,11 @@ _DISK_SCHEMA = {
 _SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "region": {"type": "string", "description": "Región de Huawei, ej. la-south-2"},
+        "region": {"type": "string", "description": (
+            "Región de Huawei Cloud, ej. la-south-2 (Santiago). Si el usuario no "
+            "la nombró, OMITILA: se usa la de la cuenta conectada. No la inventes "
+            "ni uses códigos de AWS (sa-east-1 no existe en Huawei)."
+        )},
         "flavor": {
             "type": "string",
             "description": (
@@ -117,9 +121,11 @@ _SCHEMA: dict[str, Any] = {
             "nombró al cliente o el proyecto, usalo."
         )},
     },
-    # Ni `flavor` ni `system_disk` son obligatorios: se puede pedir por vCPU/RAM,
-    # y el disco tiene tipo por defecto. Lo único sin default es la región.
-    "required": ["region"],
+    # Nada es obligatorio a nivel schema: se puede pedir por vCPU/RAM en vez de
+    # flavor, el disco tiene tipo por defecto y la región cae a la de la cuenta.
+    # Con `region` requerida el modelo la INVENTABA (sa-east-1, de AWS) para
+    # poder llamar; lo que falta de verdad lo reporta la tool con el motivo.
+    "required": [],
 }
 
 
@@ -184,7 +190,9 @@ _INFRA_SCHEMA: dict[str, Any] = {
             "nombró al cliente, usalo ('Migración ACME')."
         )},
     },
-    "required": ["region", "items"],
+    # `region` opcional por el mismo motivo que en cotizar_ecs: requerida, el
+    # modelo la inventaba.
+    "required": ["items"],
 }
 
 
@@ -686,7 +694,16 @@ def _region(args: dict) -> str:
         return region_validator.validar(str(args["region"]))
     from .. import credentials
     creds = credentials.resolve_creds()
-    return getattr(creds, "region", "") or ""
+    region = getattr(creds, "region", "") or ""
+    if not region:
+        # Sin cuenta conectada no hay región que suponer. El mensaje le dice al
+        # modelo que es un dato que tiene que PEDIR, no adivinar.
+        raise RegionInvalida(
+            "", [], "No hay cuenta conectada de la que tomar la región: "
+                    "preguntale al usuario en qué región cotizar (p. ej. "
+                    "`la-south-2` para Santiago).",
+        )
+    return region
 
 
 def _specs_de(it) -> str:
