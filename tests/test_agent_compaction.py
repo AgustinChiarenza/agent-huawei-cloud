@@ -5,6 +5,7 @@ El corte duro en 50 mensajes se llevaba puesto lo primero que pidió el usuario
 verifican que sobreviva, que el resumen se calcule una sola vez, y que si el
 modelo falla la conversación siga andando.
 """
+import json
 import os
 import sys
 from pathlib import Path
@@ -154,3 +155,54 @@ async def test_sin_compactar_no_hay_resumen_de_sesion(conv):
     with SessionLocal() as db:
         c = db.query(Conversation).filter(Conversation.id == conv).first()
         assert compaction.resumen_de_sesion(c) is None
+
+
+# --- El resumen es estructurado ---------------------------------------------
+
+
+_JSON_RESUMEN = (
+    '{"objetivo": "migrar ACME a Huawei", "restricciones": ["región la-south-2"], '
+    '"entidades": [{"tipo": "vpc", "nombre": "vpc-acme", "id": "a1b2", "detalle": "10.0.0.0/16"}], '
+    '"costos": [{"que": "ECS x3", "monto": 214.5, "moneda": "USD", "fuente": "bss"}], '
+    '"hecho": ["cotización guardada #12"], "pendiente": ["EIP"], '
+    '"decisiones": [{"que": "s6.large.2", "por_que": "el más barato dedicado"}]}'
+)
+
+
+def test_el_json_del_modelo_se_guarda_compacto_y_se_renderiza_con_los_datos():
+    """Lo que importa —ids, montos, región— tiene que sobrevivir al render."""
+    guardado = json.dumps(compaction._parsear_resumen(_JSON_RESUMEN), ensure_ascii=False)
+    texto = compaction.renderizar(guardado)
+    assert "Objetivo: migrar ACME a Huawei" in texto
+    assert "a1b2" in texto and "214.5" in texto and "la-south-2" in texto
+    assert "Pendiente:" in texto and "- EIP" in texto
+    assert "el más barato dedicado" in texto
+
+
+def test_un_bloque_markdown_alrededor_del_json_no_lo_rompe():
+    data = compaction._parsear_resumen("```json\n" + _JSON_RESUMEN + "\n```")
+    assert data and data["objetivo"] == "migrar ACME a Huawei"
+
+
+def test_prosa_libre_se_conserva_tal_cual():
+    """Resúmenes viejos (o un modelo que no devolvió JSON) no se pierden."""
+    assert compaction._parsear_resumen("RESUMEN: el usuario pidió una VPC.") is None
+    assert compaction.renderizar("RESUMEN: el usuario pidió una VPC.") == "RESUMEN: el usuario pidió una VPC."
+
+
+async def test_con_json_el_contexto_lleva_el_render_no_el_json(conv, monkeypatch):
+    _mensajes(conv, 60)
+
+    async def fake(messages, model=None, temperature=0.7):
+        assert "JSON" in messages[0]["content"]
+        return _JSON_RESUMEN
+
+    import app.maas_client as mc
+    monkeypatch.setattr(mc, "chat_completion", fake)
+    ctx = await _contexto(conv)
+    assert "Objetivo: migrar ACME" in ctx[1]["content"]
+    assert '"objetivo"' not in ctx[1]["content"]
+    with SessionLocal() as db:
+        c = db.query(Conversation).filter(Conversation.id == conv).first()
+        assert json.loads(c.summary)["objetivo"] == "migrar ACME a Huawei"
+        assert "a1b2" in compaction.resumen_de_sesion(c)

@@ -12,11 +12,19 @@ cada turno). Se recalcula sólo cuando quedaron demasiados mensajes nuevos afuer
 El resumen persistido es además el "resumen de sesión": al retomar una
 conversación vieja, es lo que dice qué se hizo y qué quedó pendiente.
 
+El resumen es ESTRUCTURADO: un JSON con objetivo, restricciones, entidades,
+costos, hecho, pendiente y decisiones. En prosa libre el modelo "redondeaba":
+se perdía el id de la VPC o el monto exacto de la cotización, y dos turnos
+después el copiloto lo volvía a preguntar. Con campos con nombre, lo que
+importa tiene un lugar donde ir. Se guarda el JSON y se renderiza a texto al
+armar el contexto.
+
 Si el modelo falla al resumir, se cae al truncado de siempre. Perder contexto es
 malo; no poder chatear es peor.
 """
 from __future__ import annotations
 
+import json
 import logging
 
 from sqlalchemy.orm import Session
@@ -37,24 +45,102 @@ _PROMPT_RESUMEN = (
     "Resumí esta parte de una conversación entre un usuario y un copiloto de "
     "Huawei Cloud, para que el copiloto no pierda el hilo cuando estos mensajes "
     "salgan de su contexto.\n"
-    "Conservá, en este orden de prioridad:\n"
-    "1. Qué pidió el usuario y con qué restricciones (región, tamaños, nombres).\n"
-    "2. Qué se hizo: recursos generados o consultados, con sus identificadores.\n"
-    "3. Qué quedó pendiente o sin resolver.\n"
-    "4. Decisiones tomadas y por qué.\n"
-    "Escribí en español, en prosa corta. No inventes nada que no esté."
+    "Respondé SOLO con un JSON válido (sin markdown, sin texto alrededor) con "
+    "exactamente estas claves:\n"
+    "{\n"
+    '  "objetivo": "qué quiere lograr el usuario, en una frase",\n'
+    '  "restricciones": ["región, tamaños, nombres, presupuesto: lo que el usuario fijó"],\n'
+    '  "entidades": [{"tipo": "ecs|vpc|rds|quote|archivo|…", "nombre": "…", '
+    '"id": "identificador si lo hay", "detalle": "specs u otro dato clave"}],\n'
+    '  "costos": [{"que": "…", "monto": 0.0, "moneda": "USD", "fuente": "bss|catálogo|origen"}],\n'
+    '  "hecho": ["qué se generó, consultó o cotizó"],\n'
+    '  "pendiente": ["qué quedó sin resolver o el usuario pidió y no se hizo"],\n'
+    '  "decisiones": [{"que": "…", "por_que": "…"}]\n'
+    "}\n"
+    "Las listas pueden ir vacías. Conservá TODOS los identificadores, specs, "
+    "regiones y montos que aparezcan: son lo que el copiloto necesita para no "
+    "volver a preguntar. Escribí en español. No inventes nada que no esté."
 )
+
+# Claves del resumen estructurado, en el orden en que se renderizan.
+_CLAVES = ("objetivo", "restricciones", "entidades", "costos", "hecho", "pendiente", "decisiones")
+
+
+def _parsear_resumen(texto: str) -> dict | None:
+    """El JSON del modelo, o None si no lo es. Tolera un bloque ```json``` y
+    texto alrededor: se queda con el primer `{…}` balanceado."""
+    t = (texto or "").strip()
+    if t.startswith("```"):
+        t = t.strip("`")
+        if t.lower().startswith("json"):
+            t = t[4:]
+    ini, fin = t.find("{"), t.rfind("}")
+    if ini < 0 or fin <= ini:
+        return None
+    try:
+        data = json.loads(t[ini:fin + 1])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or "objetivo" not in data:
+        return None
+    return {k: data.get(k) for k in _CLAVES}
+
+
+def _fmt_item(x: object) -> str:
+    """Un elemento de lista, sea string o dict, como una línea legible."""
+    if isinstance(x, dict):
+        partes = []
+        for k in ("tipo", "nombre", "id", "que", "monto", "moneda", "fuente", "detalle", "por_que"):
+            v = x.get(k)
+            if v in (None, "", []):
+                continue
+            partes.append(f"{v}" if k in ("tipo", "nombre", "que") else f"{k}={v}")
+        return " · ".join(partes) if partes else json.dumps(x, ensure_ascii=False)
+    return str(x)
+
+
+def renderizar(resumen: str) -> str:
+    """El resumen como prosa para el contexto del modelo (y para el humano).
+
+    Si lo guardado es el JSON estructurado, se arma sección por sección; si es
+    texto libre (resúmenes viejos, o el modelo no devolvió JSON) va tal cual.
+    """
+    data = _parsear_resumen(resumen)
+    if data is None:
+        return resumen
+    titulos = {
+        "objetivo": "Objetivo", "restricciones": "Restricciones", "entidades": "Entidades",
+        "costos": "Costos", "hecho": "Hecho", "pendiente": "Pendiente", "decisiones": "Decisiones",
+    }
+    lineas: list[str] = []
+    for k in _CLAVES:
+        v = data.get(k)
+        if v in (None, "", []):
+            continue
+        if isinstance(v, list):
+            lineas.append(f"{titulos[k]}:")
+            lineas.extend(f"- {_fmt_item(x)}" for x in v)
+        else:
+            lineas.append(f"{titulos[k]}: {v}")
+    return "\n".join(lineas) or resumen
 
 
 async def _resumir(textos: list[str]) -> str:
+    """Devuelve el resumen a guardar: el JSON compacto si el modelo lo dio bien
+    formado, o su texto crudo si no (mejor un resumen en prosa que ninguno)."""
     from .. import maas_client
 
     cuerpo = "\n\n".join(textos)[:24000]
-    return await maas_client.chat_completion(
+    crudo = await maas_client.chat_completion(
         [{"role": "system", "content": _PROMPT_RESUMEN},
          {"role": "user", "content": cuerpo}],
         temperature=0.2,
     )
+    data = _parsear_resumen(crudo)
+    if data is None:
+        logger.warning("compaction: el modelo no devolvió JSON; se guarda el texto crudo")
+        return crudo
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 async def contexto_para(
@@ -112,7 +198,7 @@ async def contexto_para(
             "role": "system",
             "content": (
                 "Resumen de lo anterior en esta conversación (los mensajes ya no "
-                f"están en el contexto):\n{resumen}"
+                f"están en el contexto):\n{renderizar(resumen)}"
             ),
         })
     contexto += [{"role": m.role, "content": m.content} for m in recientes]
@@ -120,5 +206,5 @@ async def contexto_para(
 
 
 def resumen_de_sesion(conv: Conversation) -> str | None:
-    """Qué se hizo en esta conversación. None si nunca se compactó."""
-    return conv.summary or None
+    """Qué se hizo en esta conversación, legible. None si nunca se compactó."""
+    return renderizar(conv.summary) if conv.summary else None
