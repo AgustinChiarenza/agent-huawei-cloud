@@ -216,3 +216,27 @@ def test_un_formato_que_no_se_soporta_lo_dice_con_las_opciones():
     with pytest.raises(ValueError) as e:
         file_extractor.extract_text(b"\x00\x01", "image/png", "diagrama.png")
     assert "csv" in str(e.value)
+
+
+# --- Los ejemplos del prompt son válidos contra los schemas -------------------
+
+
+def test_los_ejemplos_del_prompt_usan_campos_que_existen():
+    """Un ejemplo con un campo que no está en el schema le enseña al modelo a
+    llamar mal la tool. Se parsea cada ejemplo y se chequea contra el schema."""
+    import json
+    import re
+    defs = {d["function"]["name"]: d["function"]["parameters"] for d in local_tools.definiciones()}
+    ejemplos = re.findall(r"(cotizar_\w+)\((\{.*?\})\)\.", mcp_client._PROMPT_AGENTE, re.S)
+    assert len(ejemplos) >= 4
+    for nombre, js in ejemplos:
+        args = json.loads(js)
+        props = defs[nombre]["properties"]
+        assert not [k for k in args if k not in props], (nombre, args)
+        for it in args.get("items", []):
+            ip = props["items"]["items"]["properties"]
+            assert not [k for k in it if k not in ip], (nombre, it)
+    # El ejemplo de la factura lleva source_cost en TODOS los items: es lo que
+    # hace posible la reconciliación.
+    factura = next(json.loads(js) for n, js in ejemplos if n == "cotizar_factura")
+    assert all("source_cost" in it for it in factura["items"])
