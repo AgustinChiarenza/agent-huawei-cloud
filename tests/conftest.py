@@ -15,6 +15,17 @@ import pytest
 # importa antes que cualquier módulo de test, así que alcanza con setearlo acá.
 os.environ.setdefault("HWC_ALLOW_INSECURE_SECRETS", "1")
 
+# La suite SIEMPRE corre contra un SQLite propio. Los módulos de test hacen
+# `os.environ.setdefault("DATABASE_URL", sqlite)` y `Base.metadata.drop_all()`
+# en su teardown: si DATABASE_URL ya venía seteada (shell con el .env del
+# stack, o pytest corrido adentro del container), el setdefault no hace nada
+# y el drop_all borra las tablas de la base VIVA. Pasó el 2026-09-11 16:31
+# -0300: usuarios, credenciales, conversaciones y cotizaciones perdidos.
+# conftest se importa antes que cualquier módulo de test, así que pisar acá
+# gana; y `_no_es_sqlite` corta si igual llegara a apuntar a otra cosa.
+_DB_TESTS = Path(os.environ.get("PYTEST_DB_DIR", "/tmp")) / "hwc_tests_conftest.db"
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_TESTS}"
+
 # El .env de la raíz está pensado para los containers (app/main.py lo carga con
 # load_dotenv). Un `MCP_HUAWEI_URL=http://hwc-ops-mcp:8080` no resuelve en el
 # host, y peor: como cada módulo lee el env al importarse, el resultado dependía
@@ -24,7 +35,13 @@ for _var in ("MCP_HUAWEI_URL", "MCP_TERRAFORM_URL", "MCP_HUAWEI_PER_REQUEST_CRED
              "MCP_HUAWEI_ACCOUNT_AK", "TF_WORK_DIR"):
     os.environ.pop(_var, None)
 
-from app import credentials
+from app import credentials, database
+
+if not database.DATABASE_URL.startswith("sqlite"):
+    raise SystemExit(
+        f"tests contra una base que no es SQLite ({database.DATABASE_URL.split('@')[-1]}): "
+        "el teardown hace drop_all. Abortado."
+    )
 
 
 @pytest.fixture(autouse=True)
