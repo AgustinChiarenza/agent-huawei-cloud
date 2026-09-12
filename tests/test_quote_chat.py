@@ -58,9 +58,9 @@ def usuario():
 # --- El catálogo que ve el modelo -------------------------------------------
 
 
-def test_las_tres_tools_de_cotizar_existen():
+def test_las_tools_locales_existen():
     nombres = {d["function"]["name"] for d in local_tools.definiciones()}
-    assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura"}
+    assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura", "estimar_costo_plan"}
     for n in nombres:
         assert local_tools.es_local(n)
 
@@ -240,3 +240,30 @@ def test_los_ejemplos_del_prompt_usan_campos_que_existen():
     # hace posible la reconciliación.
     factura = next(json.loads(js) for n, js in ejemplos if n == "cotizar_factura")
     assert all("source_cost" in it for it in factura["items"])
+
+
+# --- estimar_costo_plan usa la conversación del contexto -----------------------
+
+
+@pytest.mark.asyncio
+async def test_estimar_costo_plan_no_acepta_conversacion_ajena(monkeypatch):
+    """Sin conversación en contexto no estima; y aunque el modelo pase un id,
+    se ignora: planificar sobre el work dir de otro usuario no es opción."""
+    user_ctx.set_conversation_id(None)
+    r = await local_tools.ejecutar("estimar_costo_plan", {"conversation_id": 1})
+    assert r["ok"] is False and "conversación" in r["error"]
+
+
+@pytest.mark.asyncio
+async def test_estimar_costo_plan_delega_en_cost_estimate(monkeypatch):
+    from app import cost_estimate
+    vistos = []
+
+    async def fake(cid):
+        vistos.append(cid)
+        return {"ok": True, "result": {"items": [], "monthly_delta_usd": 0.0, "resumen": "nada"}}
+
+    monkeypatch.setattr(cost_estimate, "estimar_conversacion", fake)
+    user_ctx.set_conversation_id(41)
+    r = await local_tools.ejecutar("estimar_costo_plan", {"conversation_id": 999})
+    assert r["ok"] and vistos == [41]

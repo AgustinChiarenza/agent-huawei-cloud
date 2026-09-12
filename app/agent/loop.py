@@ -120,6 +120,7 @@ _CAMPOS_ESPERADOS: dict[str, tuple[str, ...]] = {
     "cotizar_ecs": ("lines", "totales_por_moneda"),
     "cotizar_infra": ("servidores", "totales_por_moneda"),
     "cotizar_factura": ("lines", "totales_por_moneda", "coverage_pct"),
+    "estimar_costo_plan": ("items", "monthly_delta_usd", "resumen"),
 }
 
 

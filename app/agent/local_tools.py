@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 COTIZAR_ECS = "cotizar_ecs"
 COTIZAR_INFRA = "cotizar_infra"
 COTIZAR_FACTURA = "cotizar_factura"
+ESTIMAR_COSTO_PLAN = "estimar_costo_plan"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -410,11 +411,29 @@ def definiciones() -> list[dict]:
             ),
             "parameters": _FACTURA_SCHEMA,
         },
+    }, {
+        "type": "function",
+        "function": {
+            "name": ESTIMAR_COSTO_PLAN,
+            "description": (
+                "Estima cuánto va a costar POR MES el Terraform generado en esta "
+                "conversación: corre `terraform plan`, toma los recursos que el plan "
+                "crea/elimina (ECS con su disco de sistema, volúmenes EVS, EIP con su "
+                "ancho de banda) y los cotiza con el mismo cotizador que las tools de "
+                "cotización. Devuelve el Δ mensual, los items con precio, los que "
+                "quedaron sin precio y si excede el presupuesto configurado.\n\n"
+                "Usala cuando el usuario pregunte cuánto va a costar lo que se generó, "
+                "si entra en el presupuesto, o antes de un apply grande. No sirve para "
+                "cotizar algo que todavía no está en Terraform: para eso están "
+                "cotizar_ecs / cotizar_infra. Sin argumentos."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
     }]
 
 
 def es_local(nombre: str) -> bool:
-    return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA)
+    return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA, ESTIMAR_COSTO_PLAN)
 
 
 async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
@@ -431,6 +450,8 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
             return await _ejecutar_infra(args, on_artifact)
         if nombre == COTIZAR_FACTURA:
             return await _ejecutar_factura(args, on_artifact)
+        if nombre == ESTIMAR_COSTO_PLAN:
+            return await _ejecutar_estimar_plan()
     except RegionInvalida as e:
         # Se corta ANTES de resolver flavors o llamar a BSS: una región
         # inventada (`sa-east-1` es de AWS) terminaba en un 400 críptico de BSS
@@ -438,6 +459,21 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
         # sugerencia para que el modelo reintente con la correcta.
         return {"ok": False, "error": str(e), "regiones_sugeridas": e.sugerencias}
     return {"ok": False, "error": f"tool local desconocida: {nombre}"}
+
+
+async def _ejecutar_estimar_plan() -> dict:
+    """Δ costo mensual del Terraform de ESTA conversación (plan + cotizador).
+
+    No recibe argumentos: la conversación viene del contexto del request. Un
+    modelo que pudiera pasar un id ajeno estimaría —y planificaría— sobre el
+    work dir de otro usuario.
+    """
+    from .. import cost_estimate
+
+    cid = user_ctx.get_conversation_id()
+    if cid is None:
+        return {"ok": False, "error": "no hay conversación en contexto para estimar"}
+    return await cost_estimate.estimar_conversacion(cid)
 
 
 async def _ejecutar_ecs(args: dict, on_artifact=None) -> dict:

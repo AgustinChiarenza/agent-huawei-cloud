@@ -4,17 +4,26 @@ Parsea el JSON de un plan binario (`terraform show -json plan.tfplan`), mapea lo
 `resource_changes` de tipo `huaweicloud_compute_instance` al catálogo de precios
 (`ecs_pricing.lookup_price`) y estima el delta mensual que el apply introduciría.
 
-Solo ECS en v1 (es el catálogo que tenemos). Defensivo: recursos sin precio →
-`monthly: None`, no rompe el aggregate. Otros resource types se ignoran (no catálogo).
+ECS se cotiza por `ecs_pricing.lookup_price` (catálogo estático) y, si ahí no
+está, por el cotizador (`quote_pricing`: catálogo local con precios reales de
+la región y BSS si hay credenciales). Los discos (`huaweicloud_evs_volume` y
+el disco de sistema de la ECS) y las EIP (`huaweicloud_vpc_eip`, IP + ancho de
+banda) van también por el cotizador. Defensivo: recursos sin precio →
+`monthly: None`, no rompe el aggregate. Otros resource types se ignoran.
+
+Presupuesto: con `TF_BUDGET_MONTHLY_USD` seteado, el resumen avisa cuando el
+Δ del plan lo excede. Avisa, no bloquea: bloquear es de los guardrails.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 from . import ecs_pricing, terraform_executor
+from .quote_pricing import QuoteLine
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +32,109 @@ logger = logging.getLogger(__name__)
 # cambia una y no la otra.
 from .quote_pricing import HOURS_PER_MONTH as _HOURS_PER_MONTH
 
-# Resource types que sabemos mapear a precio. v1: solo ECS compute instance.
+# Resource types que sabemos mapear a precio.
 _PRICED_TYPES = {
     "huaweicloud_compute_instance": "ecs",
+    "huaweicloud_evs_volume": "evs",
+    "huaweicloud_vpc_eip": "eip",
 }
+
+# Tope mensual en USD para avisar. 0 o vacío = sin presupuesto.
+def presupuesto_mensual() -> float:
+    try:
+        return float(os.getenv("TF_BUDGET_MONTHLY_USD", "0") or 0)
+    except ValueError:
+        return 0.0
+
+
+def _lineas_de(rtype: str, values: dict[str, Any], region: str | None) -> list[QuoteLine]:
+    """Las QuoteLine que representan un resource del plan, para el cotizador.
+
+    Un compute_instance es la ECS más su disco de sistema (y sus data_disks
+    inline, si los declaró así); un evs_volume es un disco; una vpc_eip son
+    dos productos (IP + ancho de banda), igual que en el cotizador.
+    """
+    region = region or ""
+    out: list[QuoteLine] = []
+    if rtype == "huaweicloud_compute_instance":
+        sd_size = values.get("system_disk_size")
+        sd_type = values.get("system_disk_type") or "GPSSD"
+        if isinstance(sd_size, (int, float)) and sd_size > 0:
+            out.append(QuoteLine(kind="evs", spec=str(sd_type), region=region, size=int(sd_size),
+                                 label=f"system disk {sd_type} {int(sd_size)} GB"))
+        for i, d in enumerate(values.get("data_disks") or [], 1):
+            if not isinstance(d, dict):
+                continue
+            size, vtype = d.get("size"), d.get("type") or "GPSSD"
+            if isinstance(size, (int, float)) and size > 0:
+                out.append(QuoteLine(kind="evs", spec=str(vtype), region=region, size=int(size),
+                                     label=f"data disk {i} {vtype} {int(size)} GB"))
+    elif rtype == "huaweicloud_evs_volume":
+        size, vtype = values.get("size"), values.get("volume_type") or "GPSSD"
+        if isinstance(size, (int, float)) and size > 0:
+            out.append(QuoteLine(kind="evs", spec=str(vtype), region=region, size=int(size),
+                                 label=f"EVS {vtype} {int(size)} GB"))
+    elif rtype == "huaweicloud_vpc_eip":
+        pub = (values.get("publicip") or [{}])
+        pub = pub[0] if isinstance(pub, list) and pub else (pub if isinstance(pub, dict) else {})
+        ip_type = pub.get("type") or "5_bgp"
+        bw = (values.get("bandwidth") or [{}])
+        bw = bw[0] if isinstance(bw, list) and bw else (bw if isinstance(bw, dict) else {})
+        out.append(QuoteLine(kind="eip", spec=str(ip_type), region=region, label=f"EIP {ip_type}"))
+        mbps = bw.get("size")
+        if isinstance(mbps, (int, float)) and mbps > 0:
+            bw_spec = "19_sbgp" if str(ip_type).endswith("sbgp") else "19_bgp"
+            out.append(QuoteLine(kind="eip_bw", spec=bw_spec, region=region, size=int(mbps),
+                                 label=f"bandwidth {int(mbps)} Mbps"))
+    return out
+
+
+def _ratear(lines: list[QuoteLine], region: str | None) -> None:
+    """Llena `amount` de las líneas con el cotizador: catálogo local primero,
+    BSS si hay credenciales, catálogo estático como último recurso. Nunca
+    levanta: un plan sin precio sigue siendo un plan."""
+    if not lines or not region:
+        return
+    from . import quote_pricing
+
+    try:
+        quote_pricing.rate_on_demand(lines, region)
+    except Exception as e:  # noqa: BLE001 — sin BSS ni DB, se sigue con el estático
+        logger.debug("cost_estimate: rate_on_demand falló: %s", e)
+    faltan = [ln for ln in lines if ln.amount is None]
+    if faltan:
+        try:
+            quote_pricing.rate_from_catalog(faltan)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("cost_estimate: rate_from_catalog falló: %s", e)
+
+
+def _mensual_por_cotizador(rtype: str, values: dict[str, Any], region: str | None) -> float | None:
+    """Mensual del resource (sin el compute de la ECS, que va por ecs_pricing).
+    None si ninguna línea obtuvo precio."""
+    lines = _lineas_de(rtype, values, region)
+    _ratear(lines, region)
+    con_precio = [ln.amount for ln in lines if ln.amount is not None]
+    if not con_precio:
+        return None
+    return round(sum(con_precio), 2)
+
+
+def _mensual_de(rtype: str, values: dict[str, Any], region: str | None) -> float | None:
+    """Mensual de un resource del plan. ECS = compute (ecs_pricing, y si no
+    está ahí el cotizador) + disco de sistema; el resto, por el cotizador."""
+    total: float | None = None
+    if rtype == "huaweicloud_compute_instance":
+        flavor = _flavor_from_values(values)
+        total = _monthly_from_price(ecs_pricing.lookup_price(region, flavor))
+        if total is None and flavor and region:
+            ln = QuoteLine(kind="ecs", spec=f"{flavor}.linux", region=region, label=f"ECS {flavor}")
+            _ratear([ln], region)
+            total = ln.amount
+    extra = _mensual_por_cotizador(rtype, values, region)
+    if extra is not None:
+        total = round((total or 0.0) + extra, 2)
+    return total
 
 
 def _monthly_from_price(price: dict[str, Any] | None) -> float | None:
@@ -138,19 +246,14 @@ def estimate_plan_delta(plan_json: dict | None) -> dict[str, Any]:
 
         flavor = _flavor_from_values(values)
         region = _region_from_values(values)
-        price = ecs_pricing.lookup_price(region, flavor)
-        monthly = _monthly_from_price(price)
+        monthly = _mensual_de(rtype, values, region)
 
         # Para delete, el delta es negativo. Para update, restar before.
         if action == "delete":
             delta = -(monthly or 0.0)
         elif action == "update":
-            before_monthly = _monthly_from_price(
-                ecs_pricing.lookup_price(
-                    _region_from_values(change.get("before") or {}),
-                    _flavor_from_values(change.get("before") or {}),
-                )
-            )
+            before = change.get("before") or {}
+            before_monthly = _mensual_de(rtype, before, _region_from_values(before))
             delta = (monthly or 0.0) - (before_monthly or 0.0)
         else:
             delta = monthly or 0.0
@@ -207,7 +310,7 @@ def format_estimate(delta: dict[str, Any]) -> str:
 
     detail: list[str] = []
     if created:
-        detail.append(f"{created} ECS creado{'s' if created != 1 else ''}")
+        detail.append(f"{created} recurso{'s' if created != 1 else ''} creado{'s' if created != 1 else ''}")
     if deleted:
         detail.append(f"{deleted} eliminado{'s' if deleted != 1 else ''}")
     if detail:
@@ -217,4 +320,52 @@ def format_estimate(delta: dict[str, Any]) -> str:
     if unpriced:
         parts.append(f"[{unpriced} sin precio en catálogo]")
 
-    return " ".join(parts)
+    texto = " ".join(parts)
+    presupuesto = presupuesto_mensual()
+    if presupuesto > 0 and monthly_delta > presupuesto:
+        texto += (
+            f"\n⚠️ **Excede el presupuesto** de ${presupuesto:.2f}/mes "
+            f"por ${monthly_delta - presupuesto:.2f}. Revisá flavors y discos antes del apply."
+        )
+    return texto
+
+
+def excede_presupuesto(delta: dict[str, Any] | None) -> bool:
+    presupuesto = presupuesto_mensual()
+    return bool(presupuesto > 0 and delta and (delta.get("monthly_delta") or 0.0) > presupuesto)
+
+
+async def estimar_conversacion(conversation_id: int) -> dict[str, Any]:
+    """Plan + estimación para la tool del agente. Corre `terraform init` si el
+    work dir no fue inicializado, `plan -out`, `show -json` y estima.
+
+    Devuelve un dict listo para el modelo: items, Δ mensual, presupuesto y el
+    mismo texto que ve el usuario en el pipeline. `error` si no hay Terraform.
+    """
+    files = terraform_executor.read_files(conversation_id)
+    if not files:
+        return {"ok": False, "error": "No hay archivos Terraform en esta conversación: "
+                                      "primero pedí que se genere la infra."}
+    work_dir = terraform_executor.get_work_dir(conversation_id)
+    if not (work_dir / ".terraform").is_dir():
+        init = await terraform_executor.tf_init(conversation_id)
+        if not init.success:
+            return {"ok": False, "error": f"terraform init falló: {init.stderr[:400]}"}
+    plan = await terraform_executor.tf_plan_out(conversation_id)
+    if not plan.success:
+        return {"ok": False, "error": f"terraform plan falló: {terraform_executor.extract_error_summary(plan)[:600]}"}
+    delta = estimate_plan_delta(await parse_plan_json(work_dir))
+    presupuesto = presupuesto_mensual()
+    return {
+        "ok": True,
+        "result": {
+            "items": delta["items"],
+            "monthly_delta_usd": delta["monthly_delta"],
+            "recursos_creados": delta["created_count"],
+            "recursos_eliminados": delta["deleted_count"],
+            "sin_precio": delta["unpriced_count"],
+            "presupuesto_mensual_usd": presupuesto or None,
+            "excede_presupuesto": excede_presupuesto(delta),
+            "resumen": format_estimate(delta) or "El plan no crea ni elimina recursos con precio.",
+        },
+    }
