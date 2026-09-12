@@ -153,3 +153,20 @@ def test_compara_entre_pasos_y_elige_el_mas_barato_aun_de_especializada(monkeypa
     assert any("cheaper than the general-computing" in n for n in r.notas)
     assert any("asked 16 vCPU / 122 GB — quoted 16 vCPU / 128 GB" in n
                for n in r.notas)
+
+
+def test_ac8_es_amd_x86_no_kunpeng():
+    """`ac7`/`ac8` son General computing-plus con AMD EPYC. Sólo `k*` es ARM."""
+    from app import bss_catalog
+
+    class F:
+        def __init__(self, name):
+            self.name = name
+            self.os_extra_specs = {}
+
+    assert flavor_resolver._arch(F("ac8.8xlarge.4")) == "x86_64"
+    assert flavor_resolver._arch(F("kc1.large.2")) == "aarch64"
+    assert flavor_resolver._arch(F("c6.large.2")) == "x86_64"
+    # Catálogo viejo con el dato mal guardado: se corrige al leer.
+    assert bss_catalog._arch_guardado("ac8.8xlarge.4", "aarch64") == "x86_64"
+    assert bss_catalog._arch_guardado("kc1.large.2", "aarch64") == "aarch64"

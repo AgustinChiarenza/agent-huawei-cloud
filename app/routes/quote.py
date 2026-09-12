@@ -35,6 +35,7 @@ from ..quote_pricing import (
     PERIOD_YEAR,
     VOLUME_TYPES,
     QuoteResult,
+    compute_totals_by_status,
     period_label,
 )
 from ..quote_service import (
@@ -355,14 +356,27 @@ async def export_quote(quote_id: int, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
     """Excel de una cotización guardada — el snapshot, no un precio de hoy."""
     q = _get_owned(db, user, quote_id)
+    lines = [quote_store.line_from_dict(d) for d in json.loads(q.lines_json)]
     result = QuoteResult(
-        lines=[quote_store.line_from_dict(d) for d in json.loads(q.lines_json)],
+        lines=lines,
         totals=json.loads(q.totals_json or "{}"),
         billing_mode=q.billing_mode,
         period_type=q.period_type,
         period_num=q.period_num or 1,
         source=q.source,
     )
+    # El snapshot guarda las líneas, no los totales por status ni el coverage:
+    # se recomputan de las líneas. Sin esto la hoja Summary salía con
+    # "Quoted in Huawei" vacío y "Coverage n/a" en toda cotización exportada
+    # desde el historial, que es justamente la que se le manda al cliente.
+    result.quoted_totals, result.passthrough_totals, result.not_covered_totals = (
+        compute_totals_by_status(lines)
+    )
+    total_origen = sum(ln.source_cost for ln in lines if ln.source_cost)
+    if total_origen > 0:
+        cotizado = sum(ln.source_cost for ln in lines
+                       if ln.status == "QUOTED" and ln.source_cost)
+        result.coverage_pct = round(cotizado / total_origen * 100, 1)
     data = await run_sync(quote_export.to_bytes, result, q.name, q.region,
                           q.created_at or datetime.now(UTC))
     fname = f"{_safe_filename(q.name)}.xlsx"

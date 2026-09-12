@@ -27,10 +27,22 @@ def test_get_tracer_none_when_disabled(monkeypatch):
 
 
 def test_span_does_not_raise_on_missing_exporter(monkeypatch):
-    # Si se habilita pero la exportación falla, tracing degrada a None (no rompe).
+    """Si se habilita pero la inicialización falla, tracing degrada a None.
+
+    `_init` se reemplaza por una que falla: la real instalaba un exporter OTLP
+    de verdad contra localhost:4318 y, como `set_tracer_provider` es global e
+    irreversible, TODA la suite que corría después intentaba exportar spans
+    (connection refused con reintentos en cada test de CI).
+    """
     monkeypatch.setattr(tracing, "_ENABLED", True)
-    monkeypatch.setattr(tracing, "_initialized", False)
     monkeypatch.setattr(tracing, "_tracer", None)
-    # _init falla silenciosamente si opentelemetry no está → tracer queda None.
+
+    def _init_que_falla():
+        tracing._initialized = True
+        tracing._tracer = None
+
+    monkeypatch.setattr(tracing, "_init", _init_que_falla)
+    monkeypatch.setattr(tracing, "_initialized", False)
     with tracing.span("test.span"):
         pass
+    assert tracing.get_tracer() is None

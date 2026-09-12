@@ -86,6 +86,33 @@ def _url_inventada(texto: str, pasos: list[Paso]) -> bool:
     return any(not _RE_URL_REAL.match(u) for u in urls)
 
 
+# Frases con las que el modelo afirma haber hecho algo que sólo una tool puede
+# hacer. Medido en producción: ante "tenés las credenciales, probá" contestó
+# "Acabo de usar tus credenciales para consultar en tiempo real la tarifa de
+# BSS… 0,797 USD/h" sin ninguna tool en el turno, y después "el Excel ya está
+# generado" tres veces seguidas, también sin tools. Si no hubo pasos, esas
+# afirmaciones son falsas por construcción.
+_RE_AFIRMA_ACCION = re.compile(
+    r"(acabo de (usar|consultar|generar|regenerar)|"
+    r"(consult[ée]|us[ée]) (tus|las) credenciales|"
+    r"(consultad[oa]|obtenid[oa]|precio[s]?) (v[ií]a|de|con) BSS|"
+    r"consult(ar|é|e) en tiempo real|"
+    r"(archivo|excel|csv) .{0,40}(ya est[áa] (generado|regenerado|listo)|"
+    r"listo para descargar))",
+    re.IGNORECASE,
+)
+_AVISO_SIN_TOOL = (
+    "\n\n⚠️ En este turno no se ejecutó ninguna herramienta: los precios y "
+    "archivos de arriba no salieron de BSS ni del cotizador. Para un precio "
+    "real, pedí que se cotice (cotizar_factura / cotizar_ecs)."
+)
+
+
+def _afirma_sin_tool(texto: str, pasos: list[Paso]) -> bool:
+    """True si el texto dice que consultó/generó algo y no corrió ninguna tool."""
+    return not pasos and bool(_RE_AFIRMA_ACCION.search(texto or ""))
+
+
 def _truncar_resultado(texto: str, limite: int = 8000) -> str:
     """Trunca el resultado de una tool sin cortar a mitad de un JSON.
 
@@ -128,11 +155,13 @@ async def correr(
     historial = list(messages)
     res = Resultado(texto="", model=model or maas_client.MAAS_DEFAULT_MODEL)
     t0 = time.monotonic()
-    # Deduplicación: si el modelo pide la misma tool con los mismos args dos
-    # veces seguidas, no se ejecuta de nuevo. Ahorra una llamada a la API de
-    # Huawei y el tiempo que tarda, sin perder el resultado (ya está en el
-    # historial del paso anterior).
-    _ejecutadas: set[str] = set()
+    # Deduplicación: si el modelo pide la misma tool con los mismos args otra
+    # vez en el turno, no se vuelve a ejecutar — se le contesta con el resultado
+    # guardado. Ahorra la llamada a la API de Huawei sin romper el protocolo:
+    # cada tool_call TIENE que recibir su mensaje `role: tool`. La versión
+    # anterior filtraba el tool_call directamente y, cuando el modelo pedía
+    # sólo repetidas, el turno terminaba vacío (texto "" y sin cierre).
+    _memo: dict[str, dict] = {}
 
     for paso_n in range(max_pasos):
         if time.monotonic() - t0 > max_segundos:
@@ -147,19 +176,6 @@ async def correr(
         res.tokens += int(uso.get("total_tokens") or 0)
 
         tool_calls = msg.get("tool_calls") or []
-        # Filtrar tool calls duplicados (mismo nombre + mismos args) que el
-        # modelo ya pidió en este turno. El resultado ya está en el historial.
-        unicos: list[dict] = []
-        for tc in tool_calls:
-            nombre_tc = (tc.get("function") or {}).get("name") or ""
-            args_tc = _args_de(tc)
-            huella = f"{nombre_tc}:{json.dumps(args_tc, sort_keys=True)}"
-            if huella in _ejecutadas:
-                logger.info("agent.loop: tool duplicada skip %s", nombre_tc)
-                continue
-            _ejecutadas.add(huella)
-            unicos.append(tc)
-        tool_calls = unicos
         if not tool_calls:
             res.texto = msg.get("content") or msg.get("reasoning_content") or ""
             # Guard: si el agente escribió una URL de quote inventada (que
@@ -172,6 +188,9 @@ async def correr(
                     "⚠️ Excel no generado — para generarlo, pedí cotizar_factura con los items.",
                     res.texto,
                 )
+            if _afirma_sin_tool(res.texto, res.pasos):
+                logger.warning("agent.loop: afirma haber consultado/generado sin tools")
+                res.texto += _AVISO_SIN_TOOL
             return res
 
         # El mensaje del asistente con los tool_calls tiene que quedar en el
@@ -191,11 +210,20 @@ async def correr(
         async def _una(tc: dict) -> tuple[dict, Paso, str]:
             nombre = (tc.get("function") or {}).get("name") or ""
             args = _args_de(tc)
+            huella = f"{nombre}:{json.dumps(args, sort_keys=True, default=str)}"
             t_paso = time.monotonic()
-            try:
-                salida = await ejecutar(nombre, args)
-            except Exception as e:  # noqa: BLE001 — un fallo de tool no corta el turno
-                salida = {"status": "error", "result": f"{type(e).__name__}: {e}"}
+            if huella in _memo:
+                logger.info("agent.loop: tool repetida %s — se responde del memo", nombre)
+                salida = _memo[huella]
+            else:
+                try:
+                    salida = await ejecutar(nombre, args)
+                except Exception as e:  # noqa: BLE001 — un fallo de tool no corta el turno
+                    salida = {"status": "error", "result": f"{type(e).__name__}: {e}"}
+                # Sólo se memoiza lo que salió bien: un error transitorio
+                # (timeout, 429) merece que el reintento vaya de verdad.
+                if salida.get("status") in ("ok", "success"):
+                    _memo[huella] = salida
             ms = int((time.monotonic() - t_paso) * 1000)
             texto = _truncar_resultado(str(salida.get("result", "")), 8000)
             ok = salida.get("status") in ("ok", "success")

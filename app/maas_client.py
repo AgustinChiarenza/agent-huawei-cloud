@@ -121,12 +121,20 @@ async def chat_completion_message(
                     resp.raise_for_status()
                     data = resp.json()
                     break
-                except httpx.HTTPStatusError as e:
-                    if e.response.status_code in _RETRY_STATUS and intento < _MAX_RETRIES - 1:
+                except (httpx.HTTPStatusError, httpx.ConnectError,
+                        httpx.RemoteProtocolError) as e:
+                    # Los cortes de conexión (reset, connect refused, respuesta
+                    # a medias) son tan transitorios como un 502; un
+                    # ReadTimeout no: 480s esperando es que el modelo no viene.
+                    es_status = isinstance(e, httpx.HTTPStatusError)
+                    transitorio = (e.response.status_code in _RETRY_STATUS
+                                   if es_status else True)
+                    if transitorio and intento < _MAX_RETRIES - 1:
                         delay = 2.0 * (2 ** intento)  # 2s, 4s, 8s
                         logger.warning(
-                            "MaaS %d (intento %d), reintentando en %.1fs",
-                            e.response.status_code, intento + 1, delay,
+                            "MaaS %s (intento %d), reintentando en %.1fs",
+                            e.response.status_code if es_status else type(e).__name__,
+                            intento + 1, delay,
                         )
                         import asyncio as _aio
                         await _aio.sleep(delay)

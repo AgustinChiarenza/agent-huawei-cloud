@@ -615,9 +615,22 @@ def load_flavors(db_path: str | Path | None = None,
         conn.close()
     return [
         FlavorSpec(name=name, vcpus=vcpus, ram_gb=ram_gb,
-                   perf_type=perf or None, arch=arch or "x86_64")
+                   perf_type=perf or None, arch=_arch_guardado(name, arch))
         for name, vcpus, ram_gb, perf, arch in rows
     ]
+
+
+def _arch_guardado(name: str, arch: str | None) -> str:
+    """Arquitectura de un flavor leído del catálogo.
+
+    Los catálogos scrapeados antes del fix de `flavor_resolver._arch` guardaron
+    `ac7`/`ac8` (AMD, x86) como aarch64. Hasta que se re-scrapee, se corrige al
+    leer: la familia `ac` nunca fue Kunpeng.
+    """
+    family = (name or "").split(".")[0].lower()
+    if arch == "aarch64" and family.startswith("ac"):
+        return "x86_64"
+    return arch or "x86_64"
 
 
 def catalog_available(db_path: str | Path | None = None,

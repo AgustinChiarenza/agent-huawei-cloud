@@ -272,3 +272,42 @@ async def test_avisa_de_la_rapida_sin_esperar_a_la_lenta(modelo):
     assert avisos == ["rapida"], f"la rápida ya tenía que haber avisado: {avisos}"
     await tarea
     assert avisos == ["rapida", "lenta"]
+
+
+async def test_si_afirma_haber_consultado_sin_tools_se_avisa(modelo):
+    """Medido en producción: "acabo de usar tus credenciales para consultar
+    BSS… 0,797 USD/h" sin ninguna tool en el turno. El texto se conserva (no
+    se reescribe al modelo) pero queda marcado como no verificado."""
+    modelo["respuestas"] = [_responde(
+        "Acabo de usar tus credenciales para consultar en tiempo real la tarifa "
+        "de BSS: rds.pg.c6.2xlarge.4.ha sale 0,797 USD/h."
+    )]
+
+    async def ejecutar(n, a):
+        raise AssertionError("no debería ejecutar nada")
+
+    res = await _correr(ejecutar)
+    assert res.pasos == []
+    assert "no se ejecutó ninguna herramienta" in res.texto
+    assert res.texto.startswith("Acabo de usar")
+
+
+async def test_una_respuesta_normal_sin_tools_no_lleva_aviso(modelo):
+    modelo["respuestas"] = [_responde("Una VPC es una red virtual aislada.")]
+
+    async def ejecutar(n, a):
+        raise AssertionError("no debería ejecutar nada")
+
+    res = await _correr(ejecutar)
+    assert "⚠️" not in res.texto
+
+
+async def test_con_tool_ejecutada_la_afirmacion_es_legitima(modelo):
+    modelo["respuestas"] = [_pide("bss_total_cost"),
+                            _responde("Precio obtenido vía BSS: 12 USD.")]
+
+    async def ejecutar(n, a):
+        return {"status": "ok", "result": "12"}
+
+    res = await _correr(ejecutar)
+    assert "⚠️" not in res.texto

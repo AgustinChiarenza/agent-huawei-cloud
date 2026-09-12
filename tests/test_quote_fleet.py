@@ -123,9 +123,11 @@ def test_el_subtotal_por_servidor_suma_las_lineas_de_ese_servidor():
 
 
 def _hoja(result, nombre="Infra"):
+    """La hoja "Quote": el Excel tiene tres (Summary, Quote, Reconciliation) y
+    la columna de servidor y el costo por servidor viven en la del detalle."""
     from openpyxl import load_workbook
     buf = io.BytesIO(quote_export.to_bytes(result, nombre, "la-south-2"))
-    return load_workbook(buf).active
+    return load_workbook(buf)["Quote"]
 
 
 def test_el_excel_de_una_infra_trae_la_columna_de_servidor_y_el_costo_de_cada_uno():

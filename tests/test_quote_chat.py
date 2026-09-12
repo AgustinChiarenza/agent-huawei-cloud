@@ -58,11 +58,11 @@ def usuario():
 # --- El catálogo que ve el modelo -------------------------------------------
 
 
-def test_las_dos_tools_de_cotizar_existen():
+def test_las_tres_tools_de_cotizar_existen():
     nombres = {d["function"]["name"] for d in local_tools.definiciones()}
-    assert nombres == {"cotizar_ecs", "cotizar_infra"}
-    assert local_tools.es_local("cotizar_ecs")
-    assert local_tools.es_local("cotizar_infra")
+    assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura"}
+    for n in nombres:
+        assert local_tools.es_local(n)
 
 
 def test_cotizar_no_se_delega_a_un_subagente():

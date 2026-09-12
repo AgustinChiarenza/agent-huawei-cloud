@@ -163,10 +163,13 @@ def _arch(f: Any) -> str:
     cpuarch = d.get("cpuarch") or d.get("hw:cpuarchitecture") or ""
     if cpuarch:
         return "aarch64" if "arm" in cpuarch.lower() or "aarch" in cpuarch.lower() else "x86_64"
-    # Inferencia por nombre: ac/ai/ah/k son Kunpeng (ARM).
+    # Inferencia por nombre. Las familias Kunpeng (ARM) de Huawei empiezan con
+    # `k` (kc1, kc2, km1, ki1, kg2, kai1s). `ac7`/`ac8` son "General
+    # computing-plus" con AMD EPYC — x86. Clasificarlas como ARM hacía que el
+    # Excel le dijera al cliente que su servidor x86 iba a un ARM.
     name = (getattr(f, "name", "") or "").lower()
     family = name.split(".")[0] if name else ""
-    if family[:2] in ("ac", "ai", "ah") or family.startswith("k"):
+    if family.startswith("k"):
         return "aarch64"
     return "x86_64"
 

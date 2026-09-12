@@ -55,3 +55,19 @@ def sin_cache_de_recursos():
     _limpiar()
     yield
     _limpiar()
+
+
+@pytest.fixture(autouse=True)
+def sin_descubrir_regiones_por_red(monkeypatch):
+    """El descubrimiento de regiones (RMS → IAM) sale a internet con las
+    credenciales de juguete de `logged_in`: cada test de inventario hacía un
+    HTTPS real a Huawei que terminaba en 401 (APIGW.0301) y, sin red, en
+    timeout. Acá se corta antes: la única región es la del login. Los tests
+    de multi-región pisan `regiones_de_la_cuenta` con la suya."""
+    from app import obs_client
+
+    def _sin_red(creds):
+        raise RuntimeError("descubrimiento de regiones deshabilitado en tests")
+
+    monkeypatch.setattr(obs_client, "_regiones_por_rms", _sin_red)
+    monkeypatch.setattr(obs_client, "_regiones_por_iam", _sin_red)

@@ -221,9 +221,14 @@ def parse_file_output(model_text: str) -> TFFileSet:
         # que deja el patrón, no el contenido del archivo.
         content = match.group(2).rstrip("\n")
 
-        # Validate filename (mismo criterio que write_files).
+        # Sólo archivos de Terraform. El modelo usa los mismos marcadores para
+        # devolver otros archivos (un CSV de cotización, por ejemplo): si eso
+        # entrara acá, handle_chat_with_terraform vería "hay archivos" y
+        # correría init/validate/plan sobre un workdir sin .tf — y el
+        # self-heal terminaba inventando un ECS para que el plan pasara.
         if filename not in TF_ALLOWED_FILES and not filename.lower().endswith(TF_ALLOWED_EXT):
             errors.append(f"Unusual filename: {filename}")
+            continue
 
         files[filename] = content
 
