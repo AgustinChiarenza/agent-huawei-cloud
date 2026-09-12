@@ -104,13 +104,34 @@ async def chat_completion_message(
         url, payload["model"], len(messages), len(tools or []),
     )
 
+    # Retry para errores transitorios (429 rate limit, 502/503 gateway). Sin
+    # esto, un 502 momentáneo de MaaS le muestra al usuario "Error al consultar
+    # el modelo" y pierde el turno. El self-heal ya tenía retry para 429; acá
+    # se cubre el camino principal del chat.
+    _RETRY_STATUS = {429, 502, 503}
+    _MAX_RETRIES = 3
+
     from . import tracing
     with tracing.span("llm.chat_completion", model=payload["model"],
                       messages=len(messages), tools=len(tools or [])):
         async with httpx.AsyncClient(timeout=480.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+            for intento in range(_MAX_RETRIES):
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code in _RETRY_STATUS and intento < _MAX_RETRIES - 1:
+                        delay = 2.0 * (2 ** intento)  # 2s, 4s, 8s
+                        logger.warning(
+                            "MaaS %d (intento %d), reintentando en %.1fs",
+                            e.response.status_code, intento + 1, delay,
+                        )
+                        import asyncio as _aio
+                        await _aio.sleep(delay)
+                        continue
+                    raise
 
     choices = data.get("choices") or []
     if not choices:

@@ -122,6 +122,11 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     db.add(user_msg)
     db.commit()
 
+    # Publicar el conversation_id para que las tools locales puedan persistir
+    # su ToolLog sin que se lo pase por parámetro todo el call stack.
+    from . import user_ctx
+    user_ctx.set_conversation_id(conv.id)
+
     # --- Build messages for MaaS ---
     # Compactación: los turnos viejos se resumen en vez de tirarse, así el
     # objetivo del usuario no se cae del contexto en una sesión larga.
@@ -577,12 +582,22 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         summary_parts.append("\n```\n" + "\n".join(tail) + "\n```")
     pipeline_summary = "\n".join(summary_parts)
 
-    conv = db.query(Conversation).filter(Conversation.id == response.conversation_id).first()
-    if conv and conv.messages:
-        last_msg = conv.messages[-1]
-        if last_msg.role == "assistant":
-            last_msg.content = last_msg.content + pipeline_summary
-            db.commit()
+    # Buscar el último mensaje del asistente por id en vez de por índice de
+    # la lista: si el usuario mandó otro mensaje mientras el pipeline corría,
+    # conv.messages[-1] ya no es el nuestro y le appendaríamos el summary a
+    # un mensaje que no corresponde.
+    from .models import Message as _Msg
+    last_msg = (
+        db.query(_Msg)
+        .filter(_Msg.conversation_id == response.conversation_id,
+                _Msg.role == "assistant")
+        .order_by(_Msg.created_at.desc())
+        .limit(1)
+        .first()
+    )
+    if last_msg:
+        last_msg.content = last_msg.content + pipeline_summary
+        db.commit()
 
     return ChatResponse(
         conversation_id=response.conversation_id,
@@ -619,6 +634,9 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
     db.add(user_msg)
     db.commit()
+
+    from . import user_ctx
+    user_ctx.set_conversation_id(conv.id)
 
     from .agent import compaction
 

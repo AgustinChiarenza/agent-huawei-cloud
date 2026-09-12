@@ -17,6 +17,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 current_user_id: ContextVar[int | None] = ContextVar("current_user_id", default=None)
+current_conversation_id: ContextVar[int | None] = ContextVar("current_conversation_id", default=None)
 
 
 def set_user_id(uid: int | None) -> None:
@@ -25,3 +26,11 @@ def set_user_id(uid: int | None) -> None:
 
 def get_user_id() -> int | None:
     return current_user_id.get()
+
+
+def set_conversation_id(cid: int | None) -> None:
+    current_conversation_id.set(cid)
+
+
+def get_conversation_id() -> int | None:
+    return current_conversation_id.get()

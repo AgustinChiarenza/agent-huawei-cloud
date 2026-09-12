@@ -98,7 +98,9 @@ def _hwc_ops_allowed() -> bool:
             _hwc_ops_denied_logged = True
         return False
     creds = credentials.resolve_creds()
-    return creds is not None and creds.access_key == MCP_HUAWEI_ACCOUNT_AK
+    # Strip del lado del request también: un copy-paste de la consola puede
+    # traer \n trailing y la comparación falla sin razón visible para el usuario.
+    return creds is not None and creds.access_key.strip() == MCP_HUAWEI_ACCOUNT_AK
 
 
 _HWC_OPS_SKIP = {
@@ -192,8 +194,14 @@ async def _mcp_session(url: str, timeout: float = 30.0):
     if session_id:
         headers["mcp-session-id"] = session_id
 
+    # Si el POST de la notificación falla (timeout de red, DNS, etc.), el
+    # client queda abierto y el caller nunca lo recibe para cerrarlo.
     notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-    await client.post(mcp_endpoint, json=notif, headers=headers)
+    try:
+        await client.post(mcp_endpoint, json=notif, headers=headers)
+    except Exception:
+        await client.aclose()
+        raise
 
     return client, mcp_endpoint, headers
 
@@ -513,7 +521,29 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
 
         async def ejecutar_tool(nombre: str, args: dict) -> dict:
             if local_tools.es_local(nombre):
-                return await local_tools.ejecutar(nombre, args, on_artifact=_artefacto)
+                salida = await local_tools.ejecutar(nombre, args, on_artifact=_artefacto)
+                # Persistir ToolLog para tools locales: sin esto una cotización
+                # hecha desde el chat no deja traza de qué tool se usó ni con
+                # qué args. Las tools del MCP se loguean en el handler del chat;
+                # las locales se ejecutan acá adentro del loop.
+                try:
+                    from .. import user_ctx
+                    from ..database import SessionLocal
+                    from ..models import ToolLog
+                    cid = user_ctx.get_conversation_id()
+                    if cid is not None:
+                        with SessionLocal() as db:
+                            db.add(ToolLog(
+                                conversation_id=cid,
+                                tool_name=nombre,
+                                request_payload=json.dumps(args, ensure_ascii=False)[:10000],
+                                response_payload=str(salida.get("result", ""))[:10000],
+                                status="success" if salida.get("ok") else "error",
+                            ))
+                            db.commit()
+                except Exception as e:  # noqa: BLE001 — la auditoría no corta el turno
+                    logger.debug("tool_log local: no se pudo persistir: %s", e)
+                return salida
             return await call_tool(MCP_HUAWEI_URL, nombre, args)
 
         # Con sub-agentes, el principal ve un especialista por dominio; sin

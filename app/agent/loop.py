@@ -86,6 +86,24 @@ def _url_inventada(texto: str, pasos: list[Paso]) -> bool:
     return any(not _RE_URL_REAL.match(u) for u in urls)
 
 
+def _truncar_resultado(texto: str, limite: int = 8000) -> str:
+    """Trunca el resultado de una tool sin cortar a mitad de un JSON.
+
+    Si el texto pasa del límite, busca el último boundary limpio (salto de
+    línea + cierre de llave/array) antes del corte. Si no encuentra, trunca
+    igual pero le appenda un marker para que el modelo sepa que está incompleto.
+    """
+    if len(texto) <= limite:
+        return texto
+    # Buscar el último `}` o `]` seguido de salto de línea antes del límite.
+    corte = texto.rfind("\n}", 0, limite)
+    corte2 = texto.rfind("\n]", 0, limite)
+    boundary = max(corte, corte2)
+    if boundary > limite * 0.5:  # si el boundary deja más de la mitad, usarlo
+        return texto[:boundary + 2] + "\n…[truncated]"
+    return texto[:limite] + "\n…[truncated]"
+
+
 async def correr(
     messages: list[dict],
     tools: list[dict],
@@ -110,6 +128,11 @@ async def correr(
     historial = list(messages)
     res = Resultado(texto="", model=model or maas_client.MAAS_DEFAULT_MODEL)
     t0 = time.monotonic()
+    # Deduplicación: si el modelo pide la misma tool con los mismos args dos
+    # veces seguidas, no se ejecuta de nuevo. Ahorra una llamada a la API de
+    # Huawei y el tiempo que tarda, sin perder el resultado (ya está en el
+    # historial del paso anterior).
+    _ejecutadas: set[str] = set()
 
     for paso_n in range(max_pasos):
         if time.monotonic() - t0 > max_segundos:
@@ -124,6 +147,19 @@ async def correr(
         res.tokens += int(uso.get("total_tokens") or 0)
 
         tool_calls = msg.get("tool_calls") or []
+        # Filtrar tool calls duplicados (mismo nombre + mismos args) que el
+        # modelo ya pidió en este turno. El resultado ya está en el historial.
+        unicos: list[dict] = []
+        for tc in tool_calls:
+            nombre_tc = (tc.get("function") or {}).get("name") or ""
+            args_tc = _args_de(tc)
+            huella = f"{nombre_tc}:{json.dumps(args_tc, sort_keys=True)}"
+            if huella in _ejecutadas:
+                logger.info("agent.loop: tool duplicada skip %s", nombre_tc)
+                continue
+            _ejecutadas.add(huella)
+            unicos.append(tc)
+        tool_calls = unicos
         if not tool_calls:
             res.texto = msg.get("content") or msg.get("reasoning_content") or ""
             # Guard: si el agente escribió una URL de quote inventada (que
@@ -161,7 +197,7 @@ async def correr(
             except Exception as e:  # noqa: BLE001 — un fallo de tool no corta el turno
                 salida = {"status": "error", "result": f"{type(e).__name__}: {e}"}
             ms = int((time.monotonic() - t_paso) * 1000)
-            texto = str(salida.get("result", ""))[:8000]
+            texto = _truncar_resultado(str(salida.get("result", "")), 8000)
             ok = salida.get("status") in ("ok", "success")
             paso = Paso(nombre, args, ok, texto[:500], ms)
             # El aviso sale acá, apenas ESTA tool termina. Si esperáramos al
