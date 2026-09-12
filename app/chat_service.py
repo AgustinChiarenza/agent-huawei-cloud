@@ -494,7 +494,23 @@ async def _self_heal(
 
     Returns True if files were successfully fixed and written, False otherwise.
     Includes retry with exponential backoff for rate limiting (429).
+
+    El prompt lleva el CONTENIDO de los .tf además del error. Antes iba sólo
+    el error y el modelo, sin ver el archivo, reescribía de memoria: cambiaba
+    cosas que estaban bien, perdía recursos y el heal terminaba en otro error
+    distinto. Con el archivo a la vista corrige la línea que Terraform señala.
     """
+    actuales = terraform_executor.read_files(conversation_id)
+    para_mostrar = terraform_executor.archivos_para_heal(error_message, actuales)
+    if para_mostrar:
+        contexto = (
+            "Estos son los archivos actuales (corregí sobre ESTOS, no los "
+            "reescribas de memoria; devolvé cada archivo que toques COMPLETO):\n\n"
+            + terraform_executor.formatear_archivos_para_heal(para_mostrar)
+            + "\n\n"
+        )
+    else:
+        contexto = ""
     heal_prompt = [
         {"role": "system", "content": agent.system_prompt},
         {
@@ -502,6 +518,7 @@ async def _self_heal(
             "content": (
                 f"El codigo Terraform que generaste tiene errores. "
                 f"Aca esta el error:\n\n{error_message}\n\n"
+                f"{contexto}"
                 f"Corregi los archivos afectados y devolve SOLO los archivos corregidos "
                 f"usando el formato <<<FILE:nombre>>> ... <<<ENDFILE>>>."
             ),

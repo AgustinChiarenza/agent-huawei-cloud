@@ -559,6 +559,64 @@ async def tf_apply_with_healing(conversation_id: int, max_tries: int = 5) -> TFR
     return result
 
 
+def read_files(conversation_id: int) -> dict[str, str]:
+    """Los .tf/.tfvars del work dir, por nombre. No entra en `.terraform/` ni
+    lee state ni planes: es lo que el modelo escribió (o el reconciliador
+    agregó) y lo único que tiene sentido pedirle que corrija."""
+    work_dir = TF_WORK_DIR / str(conversation_id)
+    if not work_dir.is_dir():
+        return {}
+    out: dict[str, str] = {}
+    for f in sorted(work_dir.iterdir()):
+        if f.is_file() and f.name.lower().endswith((".tf", ".tfvars")):
+            try:
+                out[f.name] = f.read_text(encoding="utf-8")
+            except OSError as e:
+                logger.warning("no se pudo leer %s para el self-heal: %s", f, e)
+    return out
+
+
+# Tope de HCL que viaja en el prompt de self-heal. Un módulo grande son ~10k
+# chars; más que esto y el error queda enterrado entre archivos que no son
+# el problema.
+_HEAL_MAX_CHARS = 16_000
+# Terraform nombra el archivo en cada diagnóstico: `on main.tf line 12,`.
+_RE_ARCHIVO_EN_ERROR = re.compile(r"\bon\s+([\w.\-]+\.tf(?:vars)?)\s+line\s+\d+", re.I)
+
+
+def archivos_para_heal(error_message: str, files: dict[str, str]) -> dict[str, str]:
+    """Qué archivos mostrarle al modelo junto con el error.
+
+    Primero los que el diagnóstico nombra (`on main.tf line 12`): ahí está el
+    problema. Si no nombra ninguno (fallo del provider, variable sin declarar
+    que puede estar en cualquiera) van todos. En ambos casos se corta en
+    `_HEAL_MAX_CHARS` priorizando los nombrados, para no reventar el contexto.
+    """
+    nombrados = []
+    for m in _RE_ARCHIVO_EN_ERROR.finditer(error_message or ""):
+        nombre = m.group(1)
+        if nombre in files and nombre not in nombrados:
+            nombrados.append(nombre)
+    orden = nombrados + [n for n in sorted(files) if n not in nombrados]
+    out: dict[str, str] = {}
+    usado = 0
+    for nombre in orden:
+        contenido = files[nombre]
+        if usado + len(contenido) > _HEAL_MAX_CHARS and out:
+            break
+        out[nombre] = contenido[:_HEAL_MAX_CHARS]
+        usado += len(out[nombre])
+    return out
+
+
+def formatear_archivos_para_heal(files: dict[str, str]) -> str:
+    """Los archivos en el mismo formato en que el modelo los devuelve, así el
+    ejemplo de salida está en el propio prompt."""
+    return "\n\n".join(
+        f"<<<FILE:{nombre}>>>\n{contenido}\n<<<ENDFILE>>>" for nombre, contenido in files.items()
+    )
+
+
 def extract_error_summary(result: TFResult) -> str:
     """Extract a concise error summary from a failed TFResult for the model to fix."""
     output = (result.stdout or "") + (("\n" + result.stderr) if result.stderr else "")
