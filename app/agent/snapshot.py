@@ -5,7 +5,8 @@ function calling eso empeoró: el agente encadena, así que un turno puede lista
 recursos dos o tres veces — cada una es una llamada al SDK de Huawei, y el
 usuario mira el spinner.
 
-Este snapshot se toma una vez y vive `SNAPSHOT_TTL_SEC`. La key lleva huella de
+Este snapshot se toma una vez y vive `SNAPSHOT_TTL_SEC` — menos si hubo un
+apply/destroy hace poco (ver `marcar_mutacion`). La key lleva huella de
 cuenta, igual que el resto de los caches: sin esa dimensión, el inventario de un
 tenant se le sirve al siguiente.
 
@@ -22,7 +23,47 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_TTL_SEC = 120.0
 
+# TTL adaptivo. Después de un `terraform apply`/`destroy` el inventario cambió
+# y va a seguir cambiando un rato: las ECS tardan en pasar de BUILD a ACTIVE,
+# y un apply suele venir seguido de otro. En esa ventana el snapshot de 120 s
+# le mostraba al agente la cuenta de ANTES del apply ("no veo la VPC que
+# acabás de crear"). Durante `VENTANA_MUTACION_SEC` desde la última mutación
+# el TTL baja a `TTL_TRAS_MUTACION_SEC`; al mutar, además, se invalida lo
+# cacheado para que la próxima consulta vaya a la cuenta sí o sí.
+TTL_TRAS_MUTACION_SEC = 20.0
+VENTANA_MUTACION_SEC = 600.0
+
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
+# Cuenta → monotonic de la última mutación de infra conocida.
+_mutado: dict[str, float] = {}
+
+
+def marcar_mutacion(cuenta: str | None = None) -> None:
+    """Avisar que la infra de la cuenta cambió (apply/destroy exitoso).
+
+    Sin `cuenta` se usa la del request. Sin credenciales no hay nada que
+    marcar: el snapshot tampoco existe para esa situación.
+    """
+    if cuenta is None:
+        from .. import obs_client
+
+        try:
+            cuenta = obs_client.account_fingerprint()
+        except Exception:  # noqa: BLE001 — sin creds no hay snapshot que invalidar
+            return
+    _mutado[cuenta] = time.monotonic()
+    _cache.pop(cuenta, None)
+    logger.info("snapshot: infra mutada; se invalida y se acorta el TTL por %ds",
+                int(VENTANA_MUTACION_SEC))
+
+
+def ttl_para(cuenta: str, ahora: float | None = None) -> float:
+    """TTL vigente para la cuenta: corto tras una mutación reciente, normal si no."""
+    ahora = time.monotonic() if ahora is None else ahora
+    ultima = _mutado.get(cuenta)
+    if ultima is not None and ahora - ultima < VENTANA_MUTACION_SEC:
+        return TTL_TRAS_MUTACION_SEC
+    return SNAPSHOT_TTL_SEC
 
 
 def _resumir(recursos: list[dict]) -> dict[str, Any]:
@@ -54,7 +95,7 @@ def obtener(refrescar: bool = False) -> dict[str, Any] | None:
 
     ahora = time.monotonic()
     hit = _cache.get(cuenta)
-    if hit and not refrescar and ahora - hit[0] < SNAPSHOT_TTL_SEC:
+    if hit and not refrescar and ahora - hit[0] < ttl_para(cuenta, ahora):
         return hit[1]
 
     try:
@@ -84,3 +125,4 @@ def como_texto(snap: dict[str, Any] | None) -> str:
 
 def limpiar_cache() -> None:
     _cache.clear()
+    _mutado.clear()

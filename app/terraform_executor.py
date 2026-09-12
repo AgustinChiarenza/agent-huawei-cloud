@@ -365,6 +365,12 @@ async def run_terraform(command: str, work_dir: Path, extra_args: list[str] | No
             command, success, result.returncode,
             len(stdout_str), len(stderr_str),
         )
+        if success and command in ("apply", "destroy"):
+            # La cuenta cambió: el snapshot del agente tiene que enterarse o le
+            # sigue contando al usuario el inventario de antes del apply.
+            from .agent import snapshot
+
+            snapshot.marcar_mutacion()
         return result
 
     except TimeoutError:

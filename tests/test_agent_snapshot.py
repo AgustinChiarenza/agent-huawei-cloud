@@ -123,3 +123,69 @@ def test_una_cuenta_vacia_no_agrega_ruido_al_contexto(listado):
     credentials.set_credentials("AK-A", "SK-A", "la-south-2")
     assert snapshot.como_texto(snapshot.obtener()) == ""
     assert snapshot.como_texto(None) == ""
+
+
+# --- TTL adaptivo tras un apply/destroy -------------------------------------
+
+
+def test_una_mutacion_invalida_el_snapshot(listado):
+    """Después de un apply el agente decía "no veo la VPC que acabás de crear":
+    el snapshot de 120 s era el de antes."""
+    snapshot.obtener()
+    assert listado["llamadas"] == 1
+    listado["devuelve"] = RECURSOS_A + [{"type": "vpc", "region": "la-south-2", "id": "vpc-nueva"}]
+    snapshot.marcar_mutacion()
+    snap = snapshot.obtener()
+    assert listado["llamadas"] == 2
+    assert snap["por_tipo"]["vpc"] == 2
+
+
+def test_tras_una_mutacion_el_ttl_es_corto_y_despues_vuelve_al_normal(monkeypatch):
+    cuenta = "c1"
+    ahora = 1000.0
+    assert snapshot.ttl_para(cuenta, ahora) == snapshot.SNAPSHOT_TTL_SEC
+    snapshot._mutado[cuenta] = ahora
+    assert snapshot.ttl_para(cuenta, ahora + 1) == snapshot.TTL_TRAS_MUTACION_SEC
+    assert snapshot.ttl_para(cuenta, ahora + snapshot.VENTANA_MUTACION_SEC + 1) == snapshot.SNAPSHOT_TTL_SEC
+
+
+def test_la_mutacion_de_una_cuenta_no_toca_a_la_otra(listado):
+    snapshot.obtener()
+    credentials.set_credentials("HPUAOTRACUENTA9", "otra-secret", "la-south-2")
+    listado["devuelve"] = RECURSOS_B
+    snapshot.obtener()
+    assert listado["llamadas"] == 2
+    snapshot.marcar_mutacion()          # sobre la cuenta B
+    credentials.set_credentials("HPUATEST1234", "secret-test-key", "la-south-2")
+    snapshot.obtener()                  # A sigue en caché
+    assert listado["llamadas"] == 2
+
+
+def test_marcar_mutacion_sin_credenciales_no_rompe():
+    credentials.clear()
+    snapshot.marcar_mutacion()
+    assert snapshot._mutado == {}
+
+
+@pytest.mark.asyncio
+async def test_un_apply_exitoso_marca_la_mutacion(tmp_path, monkeypatch):
+    """El hook vive en run_terraform, el único punto por donde pasan apply y
+    destroy (con o sin auto-curación)."""
+    from app import terraform_executor as tf
+    marcadas = []
+    monkeypatch.setattr(snapshot, "marcar_mutacion", lambda cuenta=None: marcadas.append(1))
+
+    class _Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"Apply complete!", b""
+
+    async def fake_exec(*a, **kw):
+        return _Proc()
+
+    monkeypatch.setattr(tf.asyncio, "create_subprocess_exec", fake_exec)
+    r = await tf.run_terraform("apply", tmp_path)
+    assert r.success and marcadas == [1]
+    await tf.run_terraform("plan", tmp_path)
+    assert marcadas == [1], "un plan no muta nada"
