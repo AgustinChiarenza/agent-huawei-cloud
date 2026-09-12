@@ -574,13 +574,7 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
             )
 
     salida = {
-        "lines": [{
-            "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
-            "cantidad": ln.qty, "tamaño": ln.size,
-            "subtotal_mensual": ln.amount, "moneda": ln.currency,
-            "fuente": ln.source, "status": ln.status,
-            "costo_origen": ln.source_cost, "nota": ln.note or ln.error or "",
-        } for ln in result.lines],
+        **_compactar_lineas_factura(result.lines),
         "totales_por_moneda": result.totals,
         "total_cotizado_usd": round(sum(v for v in result.quoted_totals.values() if isinstance(v, (int, float))), 2),
         "total_passthrough_usd": round(sum(v for v in result.passthrough_totals.values() if isinstance(v, (int, float))), 2),
@@ -598,6 +592,79 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
     nombre_cot = str(args.get("name") or "").strip() or default_name
     _publicar(salida, nombre_cot, region, args, result, on_artifact)
     return {"ok": True, "result": salida}
+
+
+# Cuántas líneas del bill van completas al modelo. Un bill real de AWS trae
+# 100-200 items; a ~150 tokens por línea eso son 30k tokens que se quemaban en
+# CADA turno posterior (el resultado de la tool queda en el historial). Con las
+# 25 más caras el modelo tiene el 90% del importe para redactar; el detalle
+# completo está en el Excel, que es lo que el usuario abre.
+_TOP_LINEAS_FACTURA = 25
+# Y cuántas líneas sin precio se listan con motivo (el resto va agregado).
+_TOP_SIN_PRECIO = 15
+
+
+def _linea_compacta(ln) -> dict:
+    """Una línea sin campos vacíos: `None`/"" no le dicen nada al modelo y
+    pesan igual que un dato."""
+    d = {
+        "servicio": ln.kind, "detalle": ln.label, "spec": ln.spec,
+        "cantidad": ln.qty, "tamaño": ln.size,
+        "subtotal_mensual": ln.amount, "moneda": ln.currency,
+        "fuente": ln.source, "status": ln.status,
+        "costo_origen": ln.source_cost, "nota": ln.note or ln.error or "",
+    }
+    return {k: v for k, v in d.items() if v not in (None, "", 0.0) or k == "costo_origen"}
+
+
+def _compactar_lineas_factura(lines: list) -> dict:
+    """Resume las líneas de una cotización de bill para el modelo.
+
+    Devuelve las `_TOP_LINEAS_FACTURA` más pesadas (por importe cotizado o de
+    origen, lo que sea mayor), el agregado de las que quedan afuera, un
+    desglose por status y las líneas sin precio con su motivo. Con eso el
+    modelo puede decir "cubrí X%, esto no se cotizó porque…" sin recorrer 150
+    renglones.
+    """
+    def _peso(ln) -> float:
+        return max(float(ln.amount or 0.0), float(ln.source_cost or 0.0))
+
+    ordenadas = sorted(lines, key=_peso, reverse=True)
+    top = ordenadas[:_TOP_LINEAS_FACTURA]
+    resto = ordenadas[_TOP_LINEAS_FACTURA:]
+
+    por_status: dict[str, dict] = {}
+    for ln in lines:
+        st = ln.status or "SIN_STATUS"
+        acc = por_status.setdefault(st, {"lineas": 0, "subtotal_mensual": 0.0, "costo_origen": 0.0})
+        acc["lineas"] += 1
+        acc["subtotal_mensual"] = round(acc["subtotal_mensual"] + float(ln.amount or 0.0), 2)
+        acc["costo_origen"] = round(acc["costo_origen"] + float(ln.source_cost or 0.0), 2)
+
+    # Sin importe = sin precio, sea cual sea el status: una ECS que BSS no supo
+    # cotizar cae a PASSTHROUGH con amount None y el usuario tiene que saberlo.
+    sin_precio = [ln for ln in lines if ln.amount is None]
+    out: dict = {
+        "lines": [_linea_compacta(ln) for ln in top],
+        "total_lineas": len(lines),
+        "por_status": por_status,
+    }
+    if resto:
+        out["lineas_omitidas"] = {
+            "cantidad": len(resto),
+            "subtotal_mensual": round(sum(float(ln.amount or 0.0) for ln in resto), 2),
+            "costo_origen": round(sum(float(ln.source_cost or 0.0) for ln in resto), 2),
+            "nota": (f"Se muestran las {len(top)} líneas más caras; las {len(resto)} "
+                     "restantes están en el Excel y ya suman en los totales."),
+        }
+    if sin_precio:
+        out["sin_precio"] = [
+            {"detalle": ln.label or ln.spec, "motivo": ln.error or ln.note or ln.status}
+            for ln in sin_precio[:_TOP_SIN_PRECIO]
+        ]
+        if len(sin_precio) > _TOP_SIN_PRECIO:
+            out["sin_precio_omitidas"] = len(sin_precio) - _TOP_SIN_PRECIO
+    return out
 
 
 def _region(args: dict) -> str:
