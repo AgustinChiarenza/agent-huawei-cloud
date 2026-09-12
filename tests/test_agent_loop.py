@@ -311,3 +311,57 @@ async def test_con_tool_ejecutada_la_afirmacion_es_legitima(modelo):
 
     res = await _correr(ejecutar)
     assert "⚠️" not in res.texto
+
+
+# --- Los resultados de las tools se normalizan y validan ---------------------
+
+
+async def test_el_error_de_una_tool_local_le_llega_al_modelo(modelo):
+    """Las tools locales devuelven `ok`/`error`; el loop leía sólo `status`/
+    `result` y el modelo recibía "(sin resultado)": no sabía qué corregir."""
+    modelo["respuestas"] = [_pide("cotizar_ecs"), _responde("Falta el flavor.")]
+
+    async def ejecutar(n, a):
+        return {"ok": False, "error": "falta el flavor", "regiones_sugeridas": ["la-south-2"]}
+
+    res = await _correr(ejecutar)
+    assert res.pasos[0].ok is False
+    tool_msg = [m for m in modelo["vistos"][-1]["messages"] if m.get("role") == "tool"][0]
+    assert "falta el flavor" in tool_msg["content"]
+    assert "la-south-2" in tool_msg["content"], "las sugerencias viajan con el error"
+
+
+async def test_un_resultado_local_exitoso_va_en_json_y_se_memoiza(modelo):
+    modelo["respuestas"] = [_pide("cotizar_ecs"), _pide("cotizar_ecs", id_="c2"), _responde("ok")]
+    llamadas = []
+
+    async def ejecutar(n, a):
+        llamadas.append(n)
+        return {"ok": True, "result": {"lines": [], "totales_por_moneda": {"USD": 1.5}, "nota": None}}
+
+    res = await _correr(ejecutar)
+    assert res.pasos[0].ok is True
+    assert len(llamadas) == 1, "la repetida sale del memo"
+    tool_msg = [m for m in modelo["vistos"][1]["messages"] if m.get("role") == "tool"][0]
+    # JSON, no repr de Python: `null` y comillas dobles.
+    assert '"nota": null' in tool_msg["content"] and "'" not in tool_msg["content"]
+
+
+def test_normalizar_salida_avisa_cuando_falta_la_forma_esperada(caplog):
+    import logging
+    with caplog.at_level(logging.WARNING, logger="app.agent.loop"):
+        out = agent_loop._normalizar_salida("cotizar_ecs", {"ok": True, "result": {"otra_cosa": 1}})
+    assert out["status"] == "success"
+    assert any("sin los campos" in r.message and "totales_por_moneda" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("salida", ["texto suelto", None, 42, {"nada": 1}, {"status": "raro", "result": "x"}])
+def test_normalizar_salida_convierte_lo_malformado_en_error(salida):
+    out = agent_loop._normalizar_salida("t", salida)
+    assert out["status"] == "error" and out["result"]
+
+
+def test_normalizar_salida_respeta_las_formas_conocidas():
+    assert agent_loop._normalizar_salida("t", {"status": "ok", "result": "r"}) == {"status": "success", "result": "r"}
+    assert agent_loop._normalizar_salida("t", {"status": "skipped", "result": "r"})["status"] == "skipped"
+    assert agent_loop._normalizar_salida("t", {"ok": False, "error": "e"}) == {"status": "error", "result": "e"}

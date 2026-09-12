@@ -113,6 +113,72 @@ def _afirma_sin_tool(texto: str, pasos: list[Paso]) -> bool:
     return not pasos and bool(_RE_AFIRMA_ACCION.search(texto or ""))
 
 
+# Campos que tiene que traer el `result` de cada tool local cuando salió bien.
+# Un resultado sin ellos es una respuesta rota (un refactor que cambió la
+# forma, una excepción tragada) y el modelo no tiene que "completarla".
+_CAMPOS_ESPERADOS: dict[str, tuple[str, ...]] = {
+    "cotizar_ecs": ("lines", "totales_por_moneda"),
+    "cotizar_infra": ("servidores", "totales_por_moneda"),
+    "cotizar_factura": ("lines", "totales_por_moneda", "coverage_pct"),
+}
+
+
+def _normalizar_salida(nombre: str, salida: object) -> dict:
+    """Lleva cualquier resultado de tool a `{"status", "result"}`.
+
+    Conviven dos formas: las tools del MCP devuelven `status`/`result` y las
+    locales `ok`/`result`|`error`. El loop sólo leía la primera, así que un
+    error de una tool local ("falta el flavor", región inválida) llegaba al
+    modelo como "(sin resultado)": no sabía qué corregir y reintentaba a
+    ciegas o inventaba. Acá se unifica y se valida la forma; lo que no
+    coincide se loguea como warning para verlo en los logs, no en el chat.
+    """
+    if not isinstance(salida, dict):
+        logger.warning("agent.loop: %s devolvió %s en vez de dict", nombre, type(salida).__name__)
+        return {"status": "error", "result": f"resultado malformado de {nombre}: {str(salida)[:200]}"}
+
+    if "status" in salida:
+        status = str(salida.get("status") or "error")
+        if status == "ok":
+            status = "success"
+        resultado = salida.get("result", "")
+    elif "ok" in salida:
+        if salida.get("ok"):
+            status, resultado = "success", salida.get("result", "")
+        else:
+            status = "error"
+            resultado = salida.get("error") or salida.get("result") or "la tool falló sin motivo"
+            # Lo que la tool sugiere (p. ej. `regiones_sugeridas`) viaja con el
+            # error: es la información con la que el modelo puede reintentar.
+            extras = {k: v for k, v in salida.items() if k not in ("ok", "error", "result")}
+            if extras:
+                resultado = {"error": resultado, **extras}
+    else:
+        logger.warning("agent.loop: %s devolvió un dict sin status ni ok: %s",
+                       nombre, sorted(salida)[:10])
+        return {"status": "error", "result": f"resultado malformado de {nombre}: sin status"}
+
+    if status == "success":
+        esperados = _CAMPOS_ESPERADOS.get(nombre)
+        if esperados:
+            faltan = [c for c in esperados
+                      if not isinstance(resultado, dict) or c not in resultado]
+            if faltan:
+                logger.warning("agent.loop: %s devolvió éxito sin los campos %s", nombre, faltan)
+    if status not in ("success", "error", "skipped"):
+        logger.warning("agent.loop: %s devolvió status desconocido %r", nombre, status)
+        status = "error"
+    return {"status": status, "result": resultado}
+
+
+def _texto_de(resultado: object) -> str:
+    """El resultado como texto para el mensaje `tool`. Los dicts/listas van en
+    JSON, no en repr de Python: `{'a': None}` no es algo que el modelo parsee."""
+    if isinstance(resultado, (dict, list)):
+        return json.dumps(resultado, ensure_ascii=False, default=str)
+    return str(resultado)
+
+
 def _truncar_resultado(texto: str, limite: int = 8000) -> str:
     """Trunca el resultado de una tool sin cortar a mitad de un JSON.
 
@@ -217,16 +283,16 @@ async def correr(
                 salida = _memo[huella]
             else:
                 try:
-                    salida = await ejecutar(nombre, args)
+                    salida = _normalizar_salida(nombre, await ejecutar(nombre, args))
                 except Exception as e:  # noqa: BLE001 — un fallo de tool no corta el turno
                     salida = {"status": "error", "result": f"{type(e).__name__}: {e}"}
                 # Sólo se memoiza lo que salió bien: un error transitorio
                 # (timeout, 429) merece que el reintento vaya de verdad.
-                if salida.get("status") in ("ok", "success"):
+                if salida["status"] == "success":
                     _memo[huella] = salida
             ms = int((time.monotonic() - t_paso) * 1000)
-            texto = _truncar_resultado(str(salida.get("result", "")), 8000)
-            ok = salida.get("status") in ("ok", "success")
+            texto = _truncar_resultado(_texto_de(salida.get("result", "")), 8000)
+            ok = salida["status"] == "success"
             paso = Paso(nombre, args, ok, texto[:500], ms)
             # El aviso sale acá, apenas ESTA tool termina. Si esperáramos al
             # gather, con dos tools en paralelo (17s y 42s) los dos avisos
