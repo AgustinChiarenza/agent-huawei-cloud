@@ -217,13 +217,15 @@ def test_rds_storage_se_cotiza():
 # --- CBR (snapshots) --------------------------------------------------------
 
 
-def test_cbr_va_a_passthrough():
-    """CBR (snapshots) va a passthrough con nota del equivalente."""
-    items = [BillItem(kind="cbr", label="EBS snapshots", source_cost=853.85,
-                      note="EBS snapshots → CBR")]
-    _, passthrough, _ = build_quote_lines(items, "la-south-2")
-    assert len(passthrough) == 1
-    assert passthrough[0].amount == 853.85
+def test_cbr_va_a_cotizables():
+    """CBR (snapshots) va a cotizables con size en GB — precio por GB almacenado."""
+    items = [BillItem(kind="cbr", label="EBS snapshots 12556 GB", size=12556,
+                      source_cost=853.85, note="EBS snapshots → CBR")]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "cbr"
+    assert cot[0].size == 12556
+    assert cot[0].spec == "vault.backup.server.normal"
 
 
 # --- quote_items ------------------------------------------------------------
@@ -504,3 +506,176 @@ def test_obs_price_es_002_por_gb_mes():
     assert len(obs) == 1
     # hourly_price = 0.02 / 730
     assert abs(obs[0]["hourly_price"] - 0.02 / 730) < 1e-10
+
+
+# --- Servicios adicionales de la calculadora pública (2026-09-14) ------------
+
+
+def test_dcs_va_a_cotizables():
+    """DCS Redis (ElastiCache) va a cotizables con spec de instancia HA."""
+    items = [BillItem(kind="dcs", label="ElastiCache Redis HA 8GB",
+                      source_cost=532.90, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dcs"
+    assert cot[0].spec == "redis.ha.xu1.large.enthp.8"
+
+
+def test_dds_va_a_cotizables():
+    """DDS MongoDB (DocumentDB) va a cotizables con spec de replica set."""
+    items = [BillItem(kind="dds", label="DocumentDB 4GB", source_cost=142.35, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dds"
+    assert cot[0].spec == "dds.mongodb.s6.medium.4.repset"
+
+
+def test_dms_kafka_va_a_cotizables():
+    """DMS Kafka (MSK) va a cotizables con spec de broker."""
+    items = [BillItem(kind="dms_kafka", label="MSK Kafka", source_cost=29.93, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dms_kafka"
+    assert cot[0].spec == "dms.platinum.c6.kafka"
+
+
+def test_dms_rabbitmq_va_a_cotizables():
+    """DMS RabbitMQ (Amazon MQ) va a cotizables con spec de broker."""
+    items = [BillItem(kind="dms_rabbitmq", label="Amazon MQ RabbitMQ",
+                      source_cost=29.20, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dms_rabbitmq"
+    assert cot[0].spec == "dms.platinum.c6.rabbitmq"
+
+
+def test_sfs_va_a_cotizables():
+    """SFS Turbo (EFS) va a cotizables con size en GB."""
+    items = [BillItem(kind="sfs", label="EFS 500 GB", size=500, source_cost=46.72)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "sfs"
+    assert cot[0].size == 500
+    assert cot[0].spec == "sfs.turbo.standard"
+
+
+def test_waf_va_a_cotizables():
+    """WAF va a cotizables con spec professional."""
+    items = [BillItem(kind="waf", label="WAF professional", source_cost=576.70, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "waf"
+    assert cot[0].spec == "waf.instance.professional"
+
+
+def test_apig_va_a_cotizables():
+    """API Gateway va a cotizables con spec professional."""
+    items = [BillItem(kind="apig", label="API Gateway", source_cost=2525.80, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "apig"
+    assert cot[0].spec == "PROFESSIONAL"
+
+
+def test_modelarts_va_a_cotizables():
+    """ModelArts (SageMaker) va a cotizables con spec de CPU."""
+    items = [BillItem(kind="modelarts", label="SageMaker CPU 8u",
+                      source_cost=416.83, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "modelarts"
+    assert cot[0].spec == "modelarts.vm.cpu.8u"
+
+
+def test_gaussdb_va_a_cotizables():
+    """GaussDB (Aurora) va a cotizables con spec de instancia HA."""
+    items = [BillItem(kind="gaussdb", label="Aurora 4vCPU HA",
+                      source_cost=251.12, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "gaussdb"
+    assert cot[0].spec == "gaussdb.bs.c6.xlarge.x864.ha"
+
+
+def test_geminidb_va_a_cotizables():
+    """GeminiDB (DynamoDB) va a cotizables con spec de instancia."""
+    items = [BillItem(kind="geminidb", label="DynamoDB 8GB",
+                      source_cost=200.02, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "geminidb"
+    assert cot[0].spec == "geminidb.redis-geminifs.large.4"
+
+
+def test_css_va_a_cotizables():
+    """Cloud Search (OpenSearch) va a cotizables con spec de instancia."""
+    items = [BillItem(kind="css", label="OpenSearch 4vCPU", source_cost=149.72, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "css"
+    assert cot[0].spec == "ess.spec-ac.xlarge.2.v2"
+
+
+def test_dis_va_a_cotizables():
+    """DIS (Kinesis) va a cotizables con spec de partition."""
+    items = [BillItem(kind="dis", label="Kinesis 2 partitions", source_cost=8.54, qty=2)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dis"
+    assert cot[0].qty == 2
+
+
+def test_dli_va_a_cotizables():
+    """DLI (Athena) va a cotizables con size en GB escaneado."""
+    items = [BillItem(kind="dli", label="Athena 10000 GB scanned",
+                      size=10000, source_cost=55.00)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "dli"
+    assert cot[0].size == 10000
+
+
+def test_lts_va_a_cotizables():
+    """LTS (CloudWatch Logs) va a cotizables con size en GB ingerido."""
+    items = [BillItem(kind="lts", label="CloudWatch Logs 200 GB",
+                      size=200, source_cost=18.25)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "lts"
+    assert cot[0].size == 200
+
+
+def test_kms_va_a_cotizables():
+    """KMS va a cotizables con spec kms."""
+    items = [BillItem(kind="kms", label="KMS 3 keys", source_cost=3.04, qty=3)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "kms"
+    assert cot[0].qty == 3
+
+
+def test_mrs_va_a_cotizables():
+    """MRS (EMR) va a cotizables con spec de nodo."""
+    items = [BillItem(kind="mrs", label="EMR 4 nodos", source_cost=128.48, qty=4)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "mrs"
+    assert cot[0].qty == 4
+
+
+def test_drs_va_a_cotizables():
+    """DRS (DMS) va a cotizables con spec de instancia sync."""
+    items = [BillItem(kind="drs", label="DMS migration", source_cost=102.20, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "drs"
+    assert cot[0].spec == "drs.mic.sync"
+
+
+def test_vpn_gateway_va_a_cotizables():
+    """VPN Gateway va a cotizables con spec vpn.s1."""
+    items = [BillItem(kind="vpn_gateway", label="VPN Gateway", source_cost=5.99, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "vpn_gateway"
+    assert cot[0].spec == "vpn.s1"

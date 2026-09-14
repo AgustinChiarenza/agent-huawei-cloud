@@ -140,6 +140,50 @@ PRODUCTS: dict[str, ProductCodes] = {
     "functiongraph": ProductCodes("hws.service.type.functionstage",
                                   "hws.resource.type.functionstage"),
     "dataarts": ProductCodes("hws.service.type.dlg", "hws.resource.type.dayu"),
+    # Servicios adicionales scrapeados de la calculadora pública (2026-09-14).
+    # BSS no los ratea — el cotizador hace fallback a _KNOWN_PRICES.
+    # DCS Redis (ElastiCache de AWS).
+    "dcs": ProductCodes("hws.service.type.dcs", "hws.resource.type.dcs3"),
+    # DDS MongoDB (DocumentDB de AWS).
+    "dds": ProductCodes("hws.service.type.dds", "hws.resource.type.dds.vm"),
+    # DMS Kafka (MSK de AWS).
+    "dms_kafka": ProductCodes("hws.service.type.dms", "hws.resource.type.kafka"),
+    # DMS RabbitMQ (Amazon MQ de AWS).
+    "dms_rabbitmq": ProductCodes("hws.service.type.dms", "hws.resource.type.rabbitmq"),
+    # SFS Turbo (EFS de AWS) — precio por GB.
+    "sfs": ProductCodes("hws.service.type.sfsturbo", "hws.resource.type.sfsturbo",
+                        size_measure_id=MEASURE_GB),
+    # WAF (Web Application Firewall).
+    "waf": ProductCodes("hws.service.type.waf", "hws.resource.type.waf"),
+    # API Gateway.
+    "apig": ProductCodes("hws.service.type.apig", "hws.resource.type.apig"),
+    # ModelArts (SageMaker de AWS).
+    "modelarts": ProductCodes("hws.service.type.modelarts", "hws.resource.type.modelarts"),
+    # GaussDB (Aurora de AWS).
+    "gaussdb": ProductCodes("hws.service.type.gaussdb", "hws.resource.type.gaussdb.vm"),
+    # GeminiDB (DynamoDB de AWS).
+    "geminidb": ProductCodes("hws.service.type.nosql", "hws.resource.type.nosql.vm"),
+    # Cloud Search (OpenSearch de AWS).
+    "css": ProductCodes("hws.service.type.cloudsearch", "hws.resource.type.cloudsearch"),
+    # DIS (Kinesis de AWS) — precio por partición/h.
+    "dis": ProductCodes("hws.service.type.dis", "hws.resource.type.dis"),
+    # DLI (Athena de AWS) — precio por GB escaneado.
+    "dli": ProductCodes("hws.service.type.uquery", "hws.resource.type.uquery.scan",
+                        size_measure_id=MEASURE_GB),
+    # LTS (CloudWatch Logs de AWS) — precio por GB.
+    "lts": ProductCodes("hws.service.type.lts", "hws.resource.type.lts",
+                        size_measure_id=MEASURE_GB),
+    # KMS (Key Management Service).
+    "kms": ProductCodes("hws.service.type.kms", "hws.resource.type.kms"),
+    # MRS (EMR de AWS).
+    "mrs": ProductCodes("hws.service.type.mrs", "hws.resource.type.mrs"),
+    # DRS (Database Migration Service de AWS).
+    "drs": ProductCodes("hws.service.type.drs", "hws.resource.type.drs.vm"),
+    # VPN Gateway.
+    "vpn_gateway": ProductCodes("hws.service.type.vpn", "hws.resource.type.vpn"),
+    # CBR (Cloud Backup and Recovery — AWS Backup). Precio por GB almacenado.
+    "cbr": ProductCodes("hws.service.type.cbr", "hws.resource.type.cbr",
+                        size_measure_id=MEASURE_GB),
 }
 
 

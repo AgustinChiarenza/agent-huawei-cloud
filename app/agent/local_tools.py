@@ -215,18 +215,28 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                      "rds", "rds_storage", "cbr",
                      "elb", "elb_data", "vpcep", "vpcep_data",
                      "er", "er_data", "functiongraph", "dataarts",
-                     "passthrough"],
+                     "dcs", "dds", "dms_kafka", "dms_rabbitmq", "sfs",
+                     "waf", "apig", "modelarts", "gaussdb", "geminidb",
+                     "css", "dis", "dli", "lts", "kms", "mrs", "drs",
+                     "vpn_gateway", "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
                 "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda "
                 "de EIP (Mbps), vpn=vpn, cce=cluster kubernetes, "
                 "obs_storage=object storage (GB/mes), obs_bw=egress de OBS/data "
                 "transfer (GB), rds=base de datos, rds_storage=storage de RDS, "
-                "cbr=backup/snapshots, "
+                "cbr=backup por GB, "
                 "elb=load balancer, elb_data=tráfico del ELB (GB), "
                 "vpcep=VPC endpoint, vpcep_data=datos del VPC endpoint (GB), "
                 "er=enterprise router (Transit Gateway), er_data=datos del ER (GB), "
-                "functiongraph=Lambda, dataarts=Athena/Glue, "
+                "functiongraph=Lambda, dataarts=Athena/Glue (paquete mensual), "
+                "dcs=Redis (ElastiCache), dds=MongoDB (DocumentDB), "
+                "dms_kafka=Kafka (MSK), dms_rabbitmq=RabbitMQ (Amazon MQ), "
+                "sfs=SFS Turbo por GB (EFS), waf=Web Application Firewall, "
+                "apig=API Gateway, modelarts=SageMaker, gaussdb=Aurora, "
+                "geminidb=DynamoDB, css=OpenSearch, dis=Kinesis, "
+                "dli=Athena por GB, lts=CloudWatch Logs por GB, kms=KMS, "
+                "mrs=EMR, drs=DB Migration Service, vpn_gateway=VPN Gateway, "
                 "passthrough=sin equivalente directo. "
                 "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
                 "NO como eip_bw (que es Mbps de ancho de banda asignado). "
@@ -431,6 +441,25 @@ def definiciones() -> list[dict]:
                 "transferido, mandá size en GB.\n"
                 "18. Tráfico INTERNO entre recursos de la misma VPC/región "
                 "NO se cotiza — no lo pasés como item.\n"
+                "19. DCS Redis (kind=dcs): ElastiCache. Cotizable ($0.730/h HA 8GB).\n"
+                "20. DDS MongoDB (kind=dds): DocumentDB. Cotizable ($0.195/h).\n"
+                "21. DMS Kafka (kind=dms_kafka): MSK. Cotizable ($0.041/h).\n"
+                "22. DMS RabbitMQ (kind=dms_rabbitmq): Amazon MQ. Cotizable ($0.040/h).\n"
+                "23. SFS Turbo (kind=sfs): EFS. Cotizable por GB ($0.000128/h/GB), mandá size en GB.\n"
+                "24. WAF (kind=waf): Web Application Firewall. Cotizable ($0.790/h professional).\n"
+                "25. API Gateway (kind=apig): Cotizable ($3.460/h professional).\n"
+                "26. ModelArts (kind=modelarts): SageMaker. Cotizable ($0.571/h CPU 8u).\n"
+                "27. GaussDB (kind=gaussdb): Aurora. Cotizable ($0.344/h 4vCPU HA).\n"
+                "28. GeminiDB (kind=geminidb): DynamoDB. Cotizable ($0.274/h 8GB).\n"
+                "29. Cloud Search (kind=css): OpenSearch. Cotizable ($0.2051/h 4vCPU).\n"
+                "30. DIS (kind=dis): Kinesis. Cotizable ($0.0117/h partition).\n"
+                "31. DLI (kind=dli): Athena serverless. Cotizable por GB ($0.0055/GB), mandá size en GB.\n"
+                "32. LTS (kind=lts): CloudWatch Logs. Cotizable por GB ($0.000125/GB), mandá size en GB.\n"
+                "33. KMS (kind=kms): Key Management. Cotizable ($0.001388/h por key).\n"
+                "34. MRS (kind=mrs): EMR. Cotizable ($0.044/h nodo).\n"
+                "35. DRS (kind=drs): Database Migration Service. Cotizable ($0.140/h).\n"
+                "36. VPN Gateway (kind=vpn_gateway): Cotizable ($0.0082/h).\n"
+                "37. CBR (kind=cbr): AWS Backup. Cotizable por GB ($0.000069/h/GB), mandá size en GB.\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."

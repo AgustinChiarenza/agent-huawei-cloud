@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -161,8 +161,14 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "cbr":
-            # CBR (Cloud Backup and Recovery) — passthrough con nota.
-            _add_passthrough(passthrough, item, region)
+            # CBR (Cloud Backup and Recovery) — precio por GB almacenado
+            # (vault.backup.server.normal = $0.000069/h/GB, calculadora pública
+            # 2026-09-14). Equivalente de AWS Backup.
+            cotizables.append(QuoteLine(
+                kind="cbr", spec=item.spec or "vault.backup.server.normal",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
         elif item.kind == "vpcep":
             # VPC Endpoint — BSS lo ratea (vpcep.basic = $0.014/h, verificado
             # 2026-09-14). El spec aparece con charge_mode=3 pero el rating
@@ -228,6 +234,133 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "vpcep_data":
             # VPCEP data (tráfico) — no se puede ratear, va como passthrough.
             _add_passthrough(passthrough, item, region)
+        # --- Servicios adicionales de la calculadora pública (2026-09-14) ---
+        # DCS Redis (ElastiCache de AWS) — instancia HA, precio horario.
+        elif item.kind == "dcs":
+            cotizables.append(QuoteLine(
+                kind="dcs", spec=item.spec or "redis.ha.xu1.large.enthp.8",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DDS MongoDB (DocumentDB de AWS) — replica set, precio horario.
+        elif item.kind == "dds":
+            cotizables.append(QuoteLine(
+                kind="dds", spec=item.spec or "dds.mongodb.s6.medium.4.repset",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DMS Kafka (MSK de AWS) — broker instance, precio horario.
+        elif item.kind == "dms_kafka":
+            cotizables.append(QuoteLine(
+                kind="dms_kafka", spec=item.spec or "dms.platinum.c6.kafka",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DMS RabbitMQ (Amazon MQ de AWS) — broker instance, precio horario.
+        elif item.kind == "dms_rabbitmq":
+            cotizables.append(QuoteLine(
+                kind="dms_rabbitmq", spec=item.spec or "dms.platinum.c6.rabbitmq",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # SFS Turbo (EFS de AWS) — precio por GB almacenado.
+        elif item.kind == "sfs":
+            cotizables.append(QuoteLine(
+                kind="sfs", spec=item.spec or "sfs.turbo.standard",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # WAF (Web Application Firewall) — instancia professional, precio horario.
+        elif item.kind == "waf":
+            cotizables.append(QuoteLine(
+                kind="waf", spec=item.spec or "waf.instance.professional",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # API Gateway — instancia professional, precio horario.
+        elif item.kind == "apig":
+            cotizables.append(QuoteLine(
+                kind="apig", spec=item.spec or "PROFESSIONAL",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # ModelArts (SageMaker de AWS) — CPU notebook, precio horario.
+        elif item.kind == "modelarts":
+            cotizables.append(QuoteLine(
+                kind="modelarts", spec=item.spec or "modelarts.vm.cpu.8u",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # GaussDB (Aurora de AWS) — instancia HA, precio horario.
+        elif item.kind == "gaussdb":
+            cotizables.append(QuoteLine(
+                kind="gaussdb", spec=item.spec or "gaussdb.bs.c6.xlarge.x864.ha",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # GeminiDB (DynamoDB de AWS) — instancia, precio horario.
+        elif item.kind == "geminidb":
+            cotizables.append(QuoteLine(
+                kind="geminidb", spec=item.spec or "geminidb.redis-geminifs.large.4",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Cloud Search (OpenSearch de AWS) — instancia, precio horario.
+        elif item.kind == "css":
+            cotizables.append(QuoteLine(
+                kind="css", spec=item.spec or "ess.spec-ac.xlarge.2.v2",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DIS (Kinesis de AWS) — partition, precio horario.
+        elif item.kind == "dis":
+            cotizables.append(QuoteLine(
+                kind="dis", spec=item.spec or "dis.general.partition",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DLI (Athena de AWS) — precio por GB escaneado.
+        elif item.kind == "dli":
+            cotizables.append(QuoteLine(
+                kind="dli", spec=item.spec or "uquery.scan",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # LTS (CloudWatch Logs de AWS) — precio por GB ingerido.
+        elif item.kind == "lts":
+            cotizables.append(QuoteLine(
+                kind="lts", spec=item.spec or "lts.log.storage",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # KMS (Key Management Service) — key, precio horario.
+        elif item.kind == "kms":
+            cotizables.append(QuoteLine(
+                kind="kms", spec=item.spec or "kms",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # MRS (EMR de AWS) — nodo de cluster, precio horario.
+        elif item.kind == "mrs":
+            cotizables.append(QuoteLine(
+                kind="mrs", spec=item.spec or "c6s.xlarge.4.linux.bigdata",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DRS (Database Migration Service de AWS) — instancia, precio horario.
+        elif item.kind == "drs":
+            cotizables.append(QuoteLine(
+                kind="drs", spec=item.spec or "drs.mic.sync",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # VPN Gateway — gateway s1, precio horario.
+        elif item.kind == "vpn_gateway":
+            cotizables.append(QuoteLine(
+                kind="vpn_gateway", spec=item.spec or "vpn.s1",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
         else:
             # Sin mapeo definido: NOT_COVERED, no passthrough. Es distinto:
             # passthrough es "se copia el costo porque no hay equivalente
