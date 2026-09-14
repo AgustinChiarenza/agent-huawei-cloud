@@ -432,3 +432,73 @@ def test_system_disk_no_se_duplica():
     # Sin resolver, el ECS cae a passthrough — no podemos testear el dedup
     # directamente. Pero podemos verificar que has_system_disk se respeta.
     assert items[0].has_system_disk is False
+
+
+# --- Servicios nuevos: ELB, VPC Endpoint, ER, FunctionGraph, DataArts --------
+
+
+def test_elb_va_a_cotizables():
+    """ELB no debe caer a not_covered — tiene ProductCodes y va a cotizables."""
+    items = [BillItem(kind="elb", label="ALB interno", source_cost=44.54)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "elb"
+    assert len(nc) == 0
+
+
+def test_elb_data_va_a_cotizables():
+    """El tráfico del ELB (elb_data) va a cotizables con size en GB."""
+    items = [BillItem(kind="elb_data", label="ELB data", size=100, source_cost=5.0)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "elb_data"
+    assert cot[0].size == 100
+
+
+def test_vpcep_va_a_cotizables():
+    """VPC Endpoint no debe caer a not_covered — va a cotizables."""
+    items = [BillItem(kind="vpcep", label="VPC Endpoint Athena", source_cost=21.90)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "vpcep"
+    assert len(nc) == 0
+
+
+def test_er_va_a_cotizables():
+    """Enterprise Router (Transit Gateway) va a cotizables — hay precios en el catálogo."""
+    items = [BillItem(kind="er", label="Transit Gateway", source_cost=110.35)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "er"
+    assert len(nc) == 0
+
+
+def test_functiongraph_va_a_passthrough():
+    """FunctionGraph (Lambda) no se ratea en BSS — va a passthrough con el costo de origen."""
+    items = [BillItem(kind="functiongraph", label="Lambda 26 funciones",
+                      source_cost=35.0, note="Lambda → FunctionGraph")]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
+    assert pas[0].amount == 35.0
+
+
+def test_dataarts_va_a_passthrough():
+    """DataArts (Athena/Glue) no se ratea en BSS — va a passthrough con el costo de origen."""
+    items = [BillItem(kind="dataarts", label="Athena consultas",
+                      source_cost=50.0, note="Athena → DataArts Studio")]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
+    assert pas[0].amount == 50.0
+
+
+def test_obs_price_es_002_por_gb_mes():
+    """El precio de OBS storage debe ser $0.02/GB/mes, no $0.023."""
+    from app.bss_catalog import _KNOWN_PRICES
+    obs = [p for p in _KNOWN_PRICES
+           if p["resource_spec"] == "STANDARD"
+           and p["resource_type_code"] == "hws.resource.type.bucket"]
+    assert len(obs) == 1
+    # hourly_price = 0.02 / 730
+    assert abs(obs[0]["hourly_price"] - 0.02 / 730) < 1e-10

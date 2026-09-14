@@ -75,13 +75,13 @@ _KNOWN_SPECS: list[dict] = [
 # Precios que BSS no puede ratear pero sí conocemos (OBS). Se insertan directo
 # en el catálogo durante el scrape, sin pasar por list_on_demand_resource_ratings.
 # Fuentes: huaweicloud.com OBS pricing (la-south-2, 2026-09-11).
-#   storage  $0.023/GB/mes  — tarifa estándar de S3 Standard equivalente.
+#   storage  $0.02/GB/mes  — tarifa confirmada por el usuario (2026-09-14).
 #   egress   $0.05/GB       — tráfico saliente a internet (estimate LATAM).
 _KNOWN_PRICES: list[dict] = [
     {"service_type_code": "hws.service.type.obs",
      "resource_type_code": "hws.resource.type.bucket",
      "resource_spec": "STANDARD",
-     "hourly_price": 0.023 / 730, "currency": "USD",
+     "hourly_price": 0.02 / 730, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.obs",
      "resource_type_code": "hws.resource.type.bandwidth",

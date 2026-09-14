@@ -212,16 +212,25 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": ["ecs", "evs", "nat", "nat_data", "eip", "eip_bw",
                      "vpn", "cce", "obs_storage", "obs_bw",
-                     "rds", "rds_storage", "cbr", "passthrough"],
+                     "rds", "rds_storage", "cbr",
+                     "elb", "elb_data", "vpcep", "vpcep_data",
+                     "er", "er_data", "functiongraph", "dataarts",
+                     "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
                 "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda "
                 "de EIP (Mbps), vpn=vpn, cce=cluster kubernetes, "
                 "obs_storage=object storage (GB/mes), obs_bw=egress de OBS/data "
                 "transfer (GB), rds=base de datos, rds_storage=storage de RDS, "
-                "cbr=backup/snapshots, passthrough=sin equivalente directo. "
+                "cbr=backup/snapshots, "
+                "elb=load balancer, elb_data=tráfico del ELB (GB), "
+                "vpcep=VPC endpoint, vpcep_data=datos del VPC endpoint (GB), "
+                "er=enterprise router (Transit Gateway), er_data=datos del ER (GB), "
+                "functiongraph=Lambda (passthrough), dataarts=Athena/Glue (passthrough), "
+                "passthrough=sin equivalente directo. "
                 "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
-                "NO como eip_bw (que es Mbps de ancho de banda asignado)."
+                "NO como eip_bw (que es Mbps de ancho de banda asignado). "
+                "Tráfico INTERNO entre recursos de la misma VPC/región NO se cotiza."
             ),
         },
         "label": {"type": "string", "description": "Descripción del item, ej. 'r5b.8xlarge Windows'."},
@@ -405,6 +414,20 @@ def definiciones() -> list[dict]:
                 "son infra: no los pasés.\n"
                 "11. Si el bill tiene horas, convertí a cantidad: qty = "
                 "max(1, round(horas / 730)).\n"
+                "12. ELB (kind=elb): load balancer. kind=elb_data para "
+                "tráfico/datos (size en GB). Equivalente de ALB/NLB de AWS.\n"
+                "13. VPC Endpoint (kind=vpcep): endpoint de servicio. "
+                "kind=vpcep_data para datos (size en GB).\n"
+                "14. Enterprise Router (kind=er): equivalente de Transit Gateway. "
+                "kind=er_data para datos (size en GB).\n"
+                "15. FunctionGraph (kind=functiongraph): equivalente de Lambda — "
+                "passthrough con source_cost.\n"
+                "16. DataArts (kind=dataarts): equivalente de Athena/Glue — "
+                "passthrough con source_cost.\n"
+                "17. EIP por tráfico (kind=eip): si la EIP cobra por GB "
+                "transferido, mandá size en GB.\n"
+                "18. Tráfico INTERNO entre recursos de la misma VPC/región "
+                "NO se cotiza — no lo pasés como item.\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."

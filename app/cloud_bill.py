@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, rds, rds_storage, cbr, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -162,6 +162,54 @@ def build_quote_lines(items: list[BillItem], region: str,
             ))
         elif item.kind == "cbr":
             # CBR (Cloud Backup and Recovery) — passthrough con nota.
+            _add_passthrough(passthrough, item, region)
+        elif item.kind == "elb":
+            # ELB — equivalente de ALB/NLB de AWS. BSS lo ratea si hay specs.
+            cotizables.append(QuoteLine(
+                kind="elb", spec=item.spec or "elb", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "elb_data":
+            # Tráfico/datos del ELB — se cotiza por GB.
+            cotizables.append(QuoteLine(
+                kind="elb_data", spec="lbdata", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "vpcep":
+            # VPC Endpoint — equivalente del VPC Endpoint de AWS.
+            cotizables.append(QuoteLine(
+                kind="vpcep", spec=item.spec or "vpcep", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "vpcep_data":
+            # Datos del VPC Endpoint — se cotiza por GB.
+            cotizables.append(QuoteLine(
+                kind="vpcep_data", spec="vpcepdata", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "er":
+            # Enterprise Router — equivalente de Transit Gateway de AWS.
+            # BSS tiene precios para ER en el catálogo (4 specs en la-south-2).
+            cotizables.append(QuoteLine(
+                kind="er", spec=item.spec or "er", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "er_data":
+            # Datos del Enterprise Router — se cotiza por GB.
+            cotizables.append(QuoteLine(
+                kind="er_data", spec="routerdata", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind in ("functiongraph", "dataarts"):
+            # FunctionGraph (Lambda) y DataArts (Athena/Glue) no se ratean
+            # en BSS — van como passthrough con el costo de origen y nota
+            # del equivalente. El agente decide el mapeo; acá sólo respetamos.
             _add_passthrough(passthrough, item, region)
         else:
             # Sin mapeo definido: NOT_COVERED, no passthrough. Es distinto:
