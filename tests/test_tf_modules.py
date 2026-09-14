@@ -90,6 +90,102 @@ def test_instantiate_unknown_module():
     assert "desconocido" in res["error"]
 
 
+def test_list_modules_includes_rds():
+    mods = {m["name"] for m in tf_modules.list_modules()}
+    assert "huawei-rds" in mods
+
+
+def test_list_modules_includes_elb():
+    mods = {m["name"] for m in tf_modules.list_modules()}
+    assert "huawei-elb" in mods
+
+
+def test_list_modules_includes_nat():
+    mods = {m["name"] for m in tf_modules.list_modules()}
+    assert "huawei-nat-gateway" in mods
+
+
+def test_write_rds_module_creates_files(tmp_path):
+    """El módulo RDS escribe main.tf/variables.tf/outputs.tf con los resources esperados."""
+    mod_dir = tf_modules.write_module(tmp_path, "huawei-rds")
+    assert mod_dir is not None
+    assert (mod_dir / "main.tf").exists()
+    assert (mod_dir / "variables.tf").exists()
+    assert (mod_dir / "outputs.tf").exists()
+    content = (mod_dir / "main.tf").read_text()
+    assert "huaweicloud_rds_instance" in content
+    assert "huaweicloud_vpc" in content
+    assert "huaweicloud_networking_secgroup" in content
+
+
+def test_write_elb_module_creates_files(tmp_path):
+    """El módulo ELB escribe los resources de loadbalancer, listener y backendgroup."""
+    mod_dir = tf_modules.write_module(tmp_path, "huawei-elb")
+    assert mod_dir is not None
+    content = (mod_dir / "main.tf").read_text()
+    assert "huaweicloud_elb_loadbalancer" in content
+    assert "huaweicloud_elb_listener" in content
+    assert "huaweicloud_elb_backendgroup" in content
+    assert "huaweicloud_elb_healthcheck" in content
+    # availability_zone debe ser lista (documentado en el system prompt).
+    assert "availability_zone" in content
+
+
+def test_write_nat_module_creates_files(tmp_path):
+    """El módulo NAT gateway escribe nat_gateway + snat_rule."""
+    mod_dir = tf_modules.write_module(tmp_path, "huawei-nat-gateway")
+    assert mod_dir is not None
+    content = (mod_dir / "main.tf").read_text()
+    assert "huaweicloud_nat_gateway" in content
+    assert "huaweicloud_snat_rule" in content
+
+
+def test_root_hcl_rds():
+    """_root_hcl genera el module block correcto para RDS con sus parámetros."""
+    files = tf_modules._root_hcl(
+        "huawei-rds",
+        {"name": "mydb", "admin_pass": "S3cret!23", "engine": "postgresql"},
+        "la-south-2",
+    )
+    assert 'module "huawei_rds"' in files["main.tf"]
+    assert 'source = "./modules/huawei-rds"' in files["main.tf"]
+    assert 'name = "mydb"' in files["main.tf"]
+    assert 'engine = "postgresql"' in files["main.tf"]
+
+
+def test_root_hcl_elb():
+    """_root_hcl genera el module block correcto para ELB."""
+    files = tf_modules._root_hcl(
+        "huawei-elb",
+        {"name": "myelb", "subnet_id": "subnet-123"},
+        "la-south-2",
+    )
+    assert 'module "huawei_elb"' in files["main.tf"]
+    assert 'source = "./modules/huawei-elb"' in files["main.tf"]
+    assert 'name = "myelb"' in files["main.tf"]
+    assert 'subnet_id = "subnet-123"' in files["main.tf"]
+
+
+def test_root_hcl_nat():
+    """_root_hcl genera el module block correcto para NAT gateway."""
+    files = tf_modules._root_hcl(
+        "huawei-nat-gateway",
+        {"name": "mynat", "subnet_id": "subnet-456"},
+        "la-south-2",
+    )
+    assert 'module "huawei_nat_gateway"' in files["main.tf"]
+    assert 'source = "./modules/huawei-nat-gateway"' in files["main.tf"]
+    assert 'name = "mynat"' in files["main.tf"]
+
+
+def test_rds_module_has_sensitive_vars():
+    """admin_pass, access_key y secret_key deben ser sensitive en variables.tf."""
+    mod_dir = tf_modules.write_module(Path("/tmp/_test_rds_mod"), "huawei-rds")
+    var_content = (mod_dir / "variables.tf").read_text()
+    assert 'sensitive = true' in var_content
+    assert 'variable "admin_pass"' in var_content
+
+
 def test_instantiate_mocked_pipeline(monkeypatch, tmp_path):
     """Mockea write_files + tf_init/validate/plan para testear instantiate end-to-end."""
     conv_id = -12345

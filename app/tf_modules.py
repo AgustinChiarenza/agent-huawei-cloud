@@ -158,6 +158,204 @@ _HUAWEI_OBS_BUCKET_FILES = {
 }
 
 
+# --- Módulo huawei-rds: VPC + subnet + SG + RDS instance ---
+# RDS es uno de los recursos más pedidos. El módulo arma la red mínima
+# (VPC + subnet + SG con el puerto del engine) y la instancia RDS.
+_HUAWEI_RDS_FILES = {
+    "variables.tf": (
+        'variable "name" {\n  type = string\n}\n'
+        'variable "flavor" {\n  type    = string\n  default = "rds.mssql.spec.n1.se.large.4.ha"\n}\n'
+        'variable "engine" {\n  type    = string\n  default = "mssql"\n}\n'
+        'variable "engine_version" {\n  type    = string\n  default = "2019_SE"\n}\n'
+        'variable "admin_pass" {\n  type      = string\n  sensitive = true\n}\n'
+        'variable "availability_zone" {\n  type    = string\n  default = "la-south-2a"\n}\n'
+        'variable "vpc_cidr" {\n  type    = string\n  default = "192.168.0.0/16"\n}\n'
+        'variable "subnet_cidr" {\n  type    = string\n  default = "192.168.20.0/24"\n}\n'
+        'variable "storage_type" {\n  type    = string\n  default = "GPSSD"\n}\n'
+        'variable "storage_gb" {\n  type    = number\n  default = 40\n}\n'
+        'variable "db_port" {\n  type    = number\n  default = 1433\n}\n'
+        'variable "region" {\n  type    = string\n  default = "la-south-2"\n}\n'
+        'variable "access_key" {\n  type      = string\n  sensitive = true\n}\n'
+        'variable "secret_key" {\n  type      = string\n  sensitive = true\n}\n'
+    ),
+    "main.tf": (
+        'terraform {\n'
+        '  required_version = ">= 1.5"\n'
+        '  required_providers {\n'
+        '    huaweicloud = {\n'
+        '      source  = "huaweicloud/huaweicloud"\n'
+        '      version = ">= 1.0"\n'
+        '    }\n'
+        '  }\n'
+        '}\n\n'
+        'provider "huaweicloud" {\n'
+        '  region     = var.region\n'
+        '  access_key = var.access_key\n'
+        '  secret_key = var.secret_key\n'
+        '}\n\n'
+        'resource "huaweicloud_vpc" "this" {\n'
+        '  name = "${var.name}-vpc"\n'
+        '  cidr = var.vpc_cidr\n'
+        '}\n\n'
+        'resource "huaweicloud_vpc_subnet" "this" {\n'
+        '  name       = "${var.name}-subnet"\n'
+        '  cidr       = var.subnet_cidr\n'
+        '  vpc_id     = huaweicloud_vpc.this.id\n'
+        '  gateway_ip = cidrhost(var.subnet_cidr, 1)\n'
+        '}\n\n'
+        'resource "huaweicloud_networking_secgroup" "this" {\n'
+        '  name        = "${var.name}-rds-sg"\n'
+        '  description = "RDS access for ${var.name}"\n'
+        '}\n\n'
+        'resource "huaweicloud_networking_secgroup_rule" "db" {\n'
+        '  direction         = "ingress"\n'
+        '  ethertype         = "IPv4"\n'
+        '  protocol          = "tcp"\n'
+        '  port_range_min    = var.db_port\n'
+        '  port_range_max    = var.db_port\n'
+        '  remote_ip_prefix  = "0.0.0.0/0"\n'
+        '  security_group_id = huaweicloud_networking_secgroup.this.id\n'
+        '}\n\n'
+        # RDS instance: el flavor define vCPU/RAM/HA. El volume va en bloque
+        # (type + size). El db block lleva engine + version.
+        'resource "huaweicloud_rds_instance" "this" {\n'
+        '  name              = var.name\n'
+        '  flavor            = var.flavor\n'
+        '  availability_zone = var.availability_zone\n'
+        '  vpc_id            = huaweicloud_vpc.this.id\n'
+        '  subnet_id         = huaweicloud_vpc_subnet.this.id\n'
+        '  security_group_id = huaweicloud_networking_secgroup.this.id\n'
+        '  db {\n'
+        '    type    = var.engine\n'
+        '    version = var.engine_version\n'
+        '    password = var.admin_pass\n'
+        '  }\n'
+        '  volume {\n'
+        '    type = var.storage_type\n'
+        '    size = var.storage_gb\n'
+        '  }\n'
+        '}\n'
+    ),
+    "outputs.tf": (
+        'output "rds_id" {\n  value = huaweicloud_rds_instance.this.id\n}\n'
+        'output "rds_private_ip" {\n  value = huaweicloud_rds_instance.this.private_ip\n}\n'
+        'output "vpc_id" {\n  value = huaweicloud_vpc.this.id\n}\n'
+    ),
+}
+
+# --- Módulo huawei-elb: Load Balancer + listener + backend group + healthcheck ---
+# ELB es el patrón standard para multi-tier: distribuye tráfico entre ECS.
+# availability_zone es LISTA y obligatoria (verificado contra providers schema).
+_HUAWEI_ELB_FILES = {
+    "variables.tf": (
+        'variable "name" {\n  type = string\n}\n'
+        'variable "protocol" {\n  type    = string\n  default = "TCP"\n}\n'
+        'variable "port" {\n  type    = number\n  default = 80\n}\n'
+        'variable "backend_protocol" {\n  type    = string\n  default = "TCP"\n}\n'
+        'variable "backend_port" {\n  type    = number\n  default = 8080\n}\n'
+        'variable "lb_algorithm" {\n  type    = string\n  default = "roundrobin"\n}\n'
+        'variable "subnet_id" {\n  type = string\n}\n'
+        'variable "availability_zone" {\n  type    = list(string)\n  default = ["la-south-2a"]\n}\n'
+        'variable "region" {\n  type    = string\n  default = "la-south-2"\n}\n'
+        'variable "access_key" {\n  type      = string\n  sensitive = true\n}\n'
+        'variable "secret_key" {\n  type      = string\n  sensitive = true\n}\n'
+    ),
+    "main.tf": (
+        'terraform {\n'
+        '  required_version = ">= 1.5"\n'
+        '  required_providers {\n'
+        '    huaweicloud = {\n'
+        '      source  = "huaweicloud/huaweicloud"\n'
+        '      version = ">= 1.0"\n'
+        '    }\n'
+        '  }\n'
+        '}\n\n'
+        'provider "huaweicloud" {\n'
+        '  region     = var.region\n'
+        '  access_key = var.access_key\n'
+        '  secret_key = var.secret_key\n'
+        '}\n\n'
+        # availability_zone es lista y obligatoria; ipv4_subnet_id (no network_ids).
+        'resource "huaweicloud_elb_loadbalancer" "this" {\n'
+        '  name             = var.name\n'
+        '  availability_zone = var.availability_zone\n'
+        '  ipv4_subnet_id   = var.subnet_id\n'
+        '}\n\n'
+        'resource "huaweicloud_elb_listener" "this" {\n'
+        '  name            = "${var.name}-listener"\n'
+        '  protocol        = var.protocol\n'
+        '  port            = var.port\n'
+        '  loadbalancer_id = huaweicloud_elb_loadbalancer.this.id\n'
+        '}\n\n'
+        'resource "huaweicloud_elb_backendgroup" "this" {\n'
+        '  name          = "${var.name}-bg"\n'
+        '  lb_algorithm  = var.lb_algorithm\n'
+        '  listener_id   = huaweicloud_elb_listener.this.id\n'
+        '  protocol      = var.backend_protocol\n'
+        '}\n\n'
+        'resource "huaweicloud_elb_healthcheck" "this" {\n'
+        '  listener_id   = huaweicloud_elb_listener.this.id\n'
+        '  protocol      = "TCP"\n'
+        '  port          = var.backend_port\n'
+        '  interval      = 10\n'
+        '  timeout       = 5\n'
+        '  unhealthy_threshold = 3\n'
+        '  healthy_threshold   = 3\n'
+        '}\n'
+    ),
+    "outputs.tf": (
+        'output "elb_id" {\n  value = huaweicloud_elb_loadbalancer.this.id\n}\n'
+        'output "elb_vip" {\n  value = huaweicloud_elb_loadbalancer.this.vip_address\n}\n'
+        'output "listener_id" {\n  value = huaweicloud_elb_listener.this.id\n}\n'
+    ),
+}
+
+# --- Módulo huawei-nat-gateway: NAT gateway + SNAT rule ---
+# NAT gateway da salida a internet a subnets privadas. Sin esto, una ECS
+# en subnet privada no puede alcanzar APIs externas ni descargar paquetes.
+_HUAWEI_NAT_GATEWAY_FILES = {
+    "variables.tf": (
+        'variable "name" {\n  type = string\n}\n'
+        'variable "subnet_id" {\n  type = string\n}\n'
+        'variable "gateway_type" {\n  type    = string\n  default = "snat"\n}\n'
+        'variable "cidr" {\n  type    = string\n  default = "0.0.0.0/0"\n}\n'
+        'variable "region" {\n  type    = string\n  default = "la-south-2"\n}\n'
+        'variable "access_key" {\n  type      = string\n  sensitive = true\n}\n'
+        'variable "secret_key" {\n  type      = string\n  sensitive = true\n}\n'
+    ),
+    "main.tf": (
+        'terraform {\n'
+        '  required_version = ">= 1.5"\n'
+        '  required_providers {\n'
+        '    huaweicloud = {\n'
+        '      source  = "huaweicloud/huaweicloud"\n'
+        '      version = ">= 1.0"\n'
+        '    }\n'
+        '  }\n'
+        '}\n\n'
+        'provider "huaweicloud" {\n'
+        '  region     = var.region\n'
+        '  access_key = var.access_key\n'
+        '  secret_key = var.secret_key\n'
+        '}\n\n'
+        'resource "huaweicloud_nat_gateway" "this" {\n'
+        '  name        = var.name\n'
+        '  subnet_id   = var.subnet_id\n'
+        '  gateway_type = var.gateway_type\n'
+        '}\n\n'
+        # SNAT rule: traduce el CIDR de origen al EIP del NAT gateway.
+        'resource "huaweicloud_snat_rule" "this" {\n'
+        '  nat_gateway_id = huaweicloud_nat_gateway.this.id\n'
+        '  source_cidr    = var.cidr\n'
+        '}\n'
+    ),
+    "outputs.tf": (
+        'output "nat_id" {\n  value = huaweicloud_nat_gateway.this.id\n}\n'
+        'output "snat_rule_id" {\n  value = huaweicloud_snat_rule.this.id\n}\n'
+    ),
+}
+
+
 MODULES: dict[str, dict[str, Any]] = {
     "huawei-ecs": {
         "name": "huawei-ecs",
@@ -182,6 +380,50 @@ MODULES: dict[str, dict[str, Any]] = {
             {"name": "versioning", "type": "bool", "default": True},
         ],
         "files": _HUAWEI_OBS_BUCKET_FILES,
+    },
+    "huawei-rds": {
+        "name": "huawei-rds",
+        "description": "VPC + subnet + SG (puerto configurable) + instancia RDS. Base de datos lista para usar.",
+        "variables": [
+            {"name": "name", "type": "string", "description": "Nombre base (sufija -vpc, -subnet, -rds-sg)."},
+            {"name": "flavor", "type": "string", "default": "rds.mssql.spec.n1.se.large.4.ha", "description": "Spec de la instancia RDS."},
+            {"name": "engine", "type": "string", "default": "mssql", "description": "Engine: mssql, postgresql, mysql."},
+            {"name": "engine_version", "type": "string", "default": "2019_SE"},
+            {"name": "admin_pass", "type": "string", "sensitive": True, "description": "Password de admin de la DB."},
+            {"name": "availability_zone", "type": "string", "default": "la-south-2a"},
+            {"name": "vpc_cidr", "type": "string", "default": "192.168.0.0/16"},
+            {"name": "subnet_cidr", "type": "string", "default": "192.168.20.0/24"},
+            {"name": "storage_type", "type": "string", "default": "GPSSD"},
+            {"name": "storage_gb", "type": "number", "default": 40},
+            {"name": "db_port", "type": "number", "default": 1433, "description": "Puerto del SG (1433 SQL Server, 3306 MySQL, 5432 PostgreSQL)."},
+        ],
+        "files": _HUAWEI_RDS_FILES,
+    },
+    "huawei-elb": {
+        "name": "huawei-elb",
+        "description": "Load Balancer + listener + backend group + healthcheck. Distribuye tráfico entre ECS.",
+        "variables": [
+            {"name": "name", "type": "string", "description": "Nombre base."},
+            {"name": "protocol", "type": "string", "default": "TCP"},
+            {"name": "port", "type": "number", "default": 80},
+            {"name": "backend_protocol", "type": "string", "default": "TCP"},
+            {"name": "backend_port", "type": "number", "default": 8080},
+            {"name": "lb_algorithm", "type": "string", "default": "roundrobin"},
+            {"name": "subnet_id", "type": "string", "description": "ID de la subnet donde crear el ELB."},
+            {"name": "availability_zone", "type": "list(string)", "default": ["la-south-2a"]},
+        ],
+        "files": _HUAWEI_ELB_FILES,
+    },
+    "huawei-nat-gateway": {
+        "name": "huawei-nat-gateway",
+        "description": "NAT gateway + SNAT rule. Da salida a internet a subnets privadas.",
+        "variables": [
+            {"name": "name", "type": "string", "description": "Nombre del NAT gateway."},
+            {"name": "subnet_id", "type": "string", "description": "ID de la subnet donde crear el NAT."},
+            {"name": "gateway_type", "type": "string", "default": "snat"},
+            {"name": "cidr", "type": "string", "default": "0.0.0.0/0", "description": "CIDR de origen del SNAT rule."},
+        ],
+        "files": _HUAWEI_NAT_GATEWAY_FILES,
     },
 }
 
