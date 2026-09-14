@@ -426,7 +426,7 @@ def definiciones() -> list[dict]:
                 "15. FunctionGraph (kind=functiongraph): equivalente de Lambda. "
                 "Cotizable (pricing por uso, catálogo local).\n"
                 "16. DataArts (kind=dataarts): equivalente de Athena/Glue. "
-                "Cotizable ($0.892/h starter, catálogo local).\n"
+                "Paquete gestionado mensual (starter $428/mes) — passthrough.\n"
                 "17. EIP por tráfico (kind=eip): si la EIP cobra por GB "
                 "transferido, mandá size en GB.\n"
                 "18. Tráfico INTERNO entre recursos de la misma VPC/región "

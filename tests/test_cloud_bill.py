@@ -485,14 +485,14 @@ def test_functiongraph_va_a_cotizables():
     assert cot[0].spec == "functionstage"
 
 
-def test_dataarts_va_a_cotizables():
-    """DataArts (Athena/Glue) va a cotizables — $0.892/h starter."""
+def test_dataarts_va_a_passthrough():
+    """DataArts es un paquete gestionado mensual, no horario — va a passthrough."""
     items = [BillItem(kind="dataarts", label="Athena consultas",
                       source_cost=50.0, note="Athena → DataArts Studio")]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(cot) == 1
-    assert cot[0].kind == "dataarts"
-    assert cot[0].spec == "dayu.starter"
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
+    assert "paquete" in (pas[0].note or "").lower()
 
 
 def test_obs_price_es_002_por_gb_mes():

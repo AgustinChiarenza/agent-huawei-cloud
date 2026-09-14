@@ -214,13 +214,17 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "dataarts":
-            # DataArts Studio starter — precio de la calculadora pública
-            # (dayu.starter = $0.892/h, 2026-09-14).
-            cotizables.append(QuoteLine(
-                kind="dataarts", spec=item.spec or "dayu.starter", region=region,
-                qty=item.qty, label=item.label, note=item.note,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
+            # DataArts Studio es un paquete gestionado con precio mensual fijo,
+            # no un servicio on-demand horario. Paquetes de la calculadora
+            # pública (2026-09-14): starter $428/mes, professional $786/mes,
+            # enterprise $3144/mes + add-ons (scheduler, catalog, etc.).
+            # Va como passthrough con nota del paquete starter.
+            nota_pkg = "DataArts Studio: paquete gestionado — starter $428/mes, professional $786/mes (calculadora pública Huawei)"
+            if item.note:
+                item.note = f"{item.note} · {nota_pkg}"
+            else:
+                item.note = nota_pkg
+            _add_passthrough(passthrough, item, region)
         elif item.kind == "vpcep_data":
             # VPCEP data (tráfico) — no se puede ratear, va como passthrough.
             _add_passthrough(passthrough, item, region)
