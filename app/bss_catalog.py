@@ -70,6 +70,11 @@ _KNOWN_SPECS: list[dict] = [
     {"service_type_code": "hws.service.type.obs",
      "resource_type_code": "hws.resource.type.bandwidth",
      "resource_spec": "internet", "size_measure_id": MEASURE_GB},
+    # VPC Endpoint — BSS lo ratea con charge_mode=3 pero no aparece en
+    # list_resource_specs con charge_mode=1. Spec verificado 2026-09-14.
+    {"service_type_code": "hws.service.type.vpc",
+     "resource_type_code": "hws.resource.type.vpcep",
+     "resource_spec": "vpcep.basic", "size_measure_id": MEASURE_UNIT},
 ]
 
 # Precios que BSS no puede ratear pero sí conocemos (OBS). Se insertan directo

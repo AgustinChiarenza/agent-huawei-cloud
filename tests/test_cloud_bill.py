@@ -455,12 +455,12 @@ def test_elb_data_va_a_passthrough():
     assert pas[0].kind == "passthrough"
 
 
-def test_vpcep_va_a_passthrough():
-    """VPC Endpoint va a passthrough — BSS no lo ratea."""
+def test_vpcep_va_a_cotizables():
+    """VPC Endpoint va a cotizables — BSS lo ratea (vpcep.basic = $0.014/h)."""
     items = [BillItem(kind="vpcep", label="VPC Endpoint Athena", source_cost=21.90)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
+    assert len(cot) == 1
+    assert cot[0].kind == "vpcep"
     assert len(nc) == 0
 
 

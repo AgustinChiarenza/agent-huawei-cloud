@@ -163,14 +163,23 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "cbr":
             # CBR (Cloud Backup and Recovery) — passthrough con nota.
             _add_passthrough(passthrough, item, region)
+        elif item.kind == "vpcep":
+            # VPC Endpoint — BSS lo ratea (vpcep.basic = $0.014/h, verificado
+            # 2026-09-14). El spec aparece con charge_mode=3 pero el rating
+            # on-demand funciona.
+            cotizables.append(QuoteLine(
+                kind="vpcep", spec=item.spec or "vpcep.basic", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
         elif item.kind in (
-            "elb", "elb_data", "vpcep", "vpcep_data",
+            "elb", "elb_data", "vpcep_data",
             "er", "er_data", "functiongraph", "dataarts",
         ):
             # BSS Intl no devuelve precios on-demand para estos servicios
             # (verificado 2026-09-14: 0 specs en la-south-2 para ELB, ER,
-            # VPCEP, NAT, FunctionGraph, DataArts). Van como passthrough con
-            # nota clara de que requieren cotización manual de Huawei.
+            # NAT, FunctionGraph, DataArts; VPCEP data no se puede ratear).
+            # Van como passthrough con nota clara.
             nota_bss = "precio no disponible en BSS API — requiere cotización manual de Huawei"
             if item.note:
                 item.note = f"{item.note} · {nota_bss}"
