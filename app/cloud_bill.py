@@ -369,6 +369,20 @@ def quote_items(items: list[BillItem], region: str, client=None,
                     "Windows license included in instance price"
                 )
 
+    # --- Fallback a source_cost para cotizables sin precio -------------------
+    # Si una línea cotizable (ELB, VPCEP, ER, etc.) no consiguió precio en
+    # BSS ni en el catálogo, pero tiene source_cost de origen, usar ese costo
+    # como monto de passthrough. Sin esto, la línea queda "pendiente" sin
+    # precio y el usuario no ve cuánto era en la nube de origen.
+    for ln in result.lines:
+        if ln.amount is None and ln.source_cost and ln.source_cost > 0:
+            ln.amount = ln.source_cost
+            ln.currency = "USD"
+            ln.source = "cloud_bill"
+            ln.note = (ln.note + " · " if ln.note else "") + (
+                "sin precio en catálogo — se usa el costo de origen"
+            )
+
     # --- Reconciliación: clasificar cada línea con status -------------------
     # Las cotizables que obtuvieron precio → QUOTED; las que no → PASSTHROUGH
     # (BSS no respondió, cae al catálogo o queda sin precio).
