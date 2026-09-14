@@ -172,19 +172,57 @@ def build_quote_lines(items: list[BillItem], region: str,
                 qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
-        elif item.kind in (
-            "elb", "elb_data", "vpcep_data",
-            "er", "er_data", "functiongraph", "dataarts",
-        ):
-            # BSS Intl no devuelve precios on-demand para estos servicios
-            # (verificado 2026-09-14: 0 specs en la-south-2 para ELB, ER,
-            # NAT, FunctionGraph, DataArts; VPCEP data no se puede ratear).
-            # Van como passthrough con nota clara.
-            nota_bss = "precio no disponible en BSS API — requiere cotización manual de Huawei"
-            if item.note:
-                item.note = f"{item.note} · {nota_bss}"
-            else:
-                item.note = nota_bss
+        elif item.kind == "elb":
+            # ELB v2 shared load balancer — precio de la calculadora pública
+            # (elbv2.basic.default = $0.053/h, 2026-09-14). BSS no lo ratea,
+            # el cotizador hace fallback al catálogo local.
+            cotizables.append(QuoteLine(
+                kind="elb", spec=item.spec or "elbv2.basic.default", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "elb_data":
+            # Tráfico/LCU del ELB — va como cotizable con tamaño (GB procesados).
+            cotizables.append(QuoteLine(
+                kind="elb_data", spec=item.spec or "elbv2.basic.default", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "er":
+            # Enterprise Router attachment — precio de la calculadora pública
+            # (er.vpc.attachment = $0.06/h, 2026-09-14).
+            cotizables.append(QuoteLine(
+                kind="er", spec=item.spec or "er.vpc.attachment", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "er_data":
+            # Tráfico del ER — va como cotizable con tamaño (GB transferidos).
+            cotizables.append(QuoteLine(
+                kind="er_data", spec=item.spec or "er.vpc.attachment.traffic", region=region,
+                size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "functiongraph":
+            # FunctionGraph — pricing por uso (per-invocation). El catálogo
+            # local tiene hourly_price=0 porque el costo real depende de
+            # invocaciones × tiempo de ejecución, no de horas de instancia.
+            cotizables.append(QuoteLine(
+                kind="functiongraph", spec=item.spec or "functionstage", region=region,
+                qty=item.qty, label=item.label, note=item.note or
+                "pricing por uso (per-invocation)",
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "dataarts":
+            # DataArts Studio starter — precio de la calculadora pública
+            # (dayu.starter = $0.892/h, 2026-09-14).
+            cotizables.append(QuoteLine(
+                kind="dataarts", spec=item.spec or "dayu.starter", region=region,
+                qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "vpcep_data":
+            # VPCEP data (tráfico) — no se puede ratear, va como passthrough.
             _add_passthrough(passthrough, item, region)
         else:
             # Sin mapeo definido: NOT_COVERED, no passthrough. Es distinto:

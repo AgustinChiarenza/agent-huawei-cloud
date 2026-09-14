@@ -75,6 +75,29 @@ _KNOWN_SPECS: list[dict] = [
     {"service_type_code": "hws.service.type.vpc",
      "resource_type_code": "hws.resource.type.vpcep",
      "resource_spec": "vpcep.basic", "size_measure_id": MEASURE_UNIT},
+    # Specs de la calculadora pública de Huawei (2026-09-14). BSS Intl no
+    # devuelve specs ni precios para estos servicios — se cargan acá y el
+    # cotizador hace fallback a _KNOWN_PRICES cuando BSS no ratea.
+    # ELB v2 shared load balancer (equivalente de ALB de AWS).
+    {"service_type_code": "hws.service.type.elb",
+     "resource_type_code": "hws.resource.type.elbv2",
+     "resource_spec": "elbv2.basic.default", "size_measure_id": MEASURE_UNIT},
+    # NAT Gateway small (equivalente de NAT Gateway de AWS).
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_small", "size_measure_id": MEASURE_UNIT},
+    # Enterprise Router attachment (equivalente de Transit Gateway).
+    {"service_type_code": "hws.service.type.er",
+     "resource_type_code": "hws.resource.type.er.attachment",
+     "resource_spec": "er.vpc.attachment", "size_measure_id": MEASURE_UNIT},
+    # FunctionGraph (equivalente de Lambda — pricing por uso).
+    {"service_type_code": "hws.service.type.functionstage",
+     "resource_type_code": "hws.resource.type.functionstage",
+     "resource_spec": "functionstage", "size_measure_id": MEASURE_UNIT},
+    # DataArts Studio starter (equivalente de Athena/Glue).
+    {"service_type_code": "hws.service.type.dlg",
+     "resource_type_code": "hws.resource.type.dayu",
+     "resource_spec": "dayu.starter", "size_measure_id": MEASURE_UNIT},
 ]
 
 # Precios que BSS no puede ratear pero sí conocemos (OBS). Se insertan directo
@@ -82,6 +105,12 @@ _KNOWN_SPECS: list[dict] = [
 # Fuentes: huaweicloud.com OBS pricing (la-south-2, 2026-09-11).
 #   storage  $0.02/GB/mes  — tarifa confirmada por el usuario (2026-09-14).
 #   egress   $0.05/GB       — tráfico saliente a internet (estimate LATAM).
+# Precios de la calculadora pública de Huawei (portal-intl, 2026-09-14):
+#   ELB v2 shared     $0.053/h       — load balancer básico (equivalente ALB).
+#   NAT Gateway small $2.438/día     — NAT pequeño (÷24 para horario).
+#   ER attachment     $0.06/h        — por VPC attachment en Enterprise Router.
+#   FunctionGraph     $0/h           — pricing por uso (per-invocation), negligible.
+#   DataArts starter  $0.892/h       — instancia starter de DataArts Studio.
 _KNOWN_PRICES: list[dict] = [
     {"service_type_code": "hws.service.type.obs",
      "resource_type_code": "hws.resource.type.bucket",
@@ -92,6 +121,31 @@ _KNOWN_PRICES: list[dict] = [
      "resource_type_code": "hws.resource.type.bandwidth",
      "resource_spec": "internet",
      "hourly_price": 0.05 / 730, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.elb",
+     "resource_type_code": "hws.resource.type.elbv2",
+     "resource_spec": "elbv2.basic.default",
+     "hourly_price": 0.053, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_small",
+     "hourly_price": 2.438 / 24, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.er",
+     "resource_type_code": "hws.resource.type.er.attachment",
+     "resource_spec": "er.vpc.attachment",
+     "hourly_price": 0.06, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.functionstage",
+     "resource_type_code": "hws.resource.type.functionstage",
+     "resource_spec": "functionstage",
+     "hourly_price": 0.0, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.dlg",
+     "resource_type_code": "hws.resource.type.dayu",
+     "resource_spec": "dayu.starter",
+     "hourly_price": 0.892, "currency": "USD",
      "billing_mode": "on_demand"},
 ]
 

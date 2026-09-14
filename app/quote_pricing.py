@@ -110,17 +110,19 @@ PRODUCTS: dict[str, ProductCodes] = {
                            size_measure_id=MEASURE_GB),
     # Productos de red: cada uno es instancia + datos procesados (dual-product,
     # mismo patrón que EIP). NAT, VPCEP y ER aparecen en toda migración de AWS.
-    "nat": ProductCodes("hws.service.type.vpc", "hws.resource.type.nat",
+    # Codes verificados contra la calculadora pública de Huawei (2026-09-14):
+    # portal-intl.huaweicloud.com/api/calculator/.../productInfo
+    "nat": ProductCodes("hws.service.type.natgateway", "hws.resource.type.natgateway",
                         size_measure_id=MEASURE_UNIT),
-    "nat_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.natdata",
+    "nat_data": ProductCodes("hws.service.type.natgateway", "hws.resource.type.natgateway",
                              size_measure_id=MEASURE_GB),
     "vpcep": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcep",
                           size_measure_id=MEASURE_UNIT),
     "vpcep_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcepdata",
                                size_measure_id=MEASURE_GB),
-    "er": ProductCodes("hws.service.type.er", "hws.resource.type.router",
+    "er": ProductCodes("hws.service.type.er", "hws.resource.type.er.attachment",
                        size_measure_id=MEASURE_UNIT),
-    "er_data": ProductCodes("hws.service.type.er", "hws.resource.type.routerdata",
+    "er_data": ProductCodes("hws.service.type.er", "hws.resource.type.er.traffic",
                             size_measure_id=MEASURE_GB),
     # Servicios gestionados: RDS (como RDS de AWS), ELB (como ELB), CCE (como EKS).
     # RDS es instancia + almacenamiento; ELB es instancia + datos; CCE es gestión
@@ -128,10 +130,16 @@ PRODUCTS: dict[str, ProductCodes] = {
     "rds": ProductCodes("hws.service.type.rds", "hws.resource.type.rds"),
     "rds_storage": ProductCodes("hws.service.type.rds", "hws.resource.type.rdsstorage",
                                 size_measure_id=MEASURE_GB),
-    "elb": ProductCodes("hws.service.type.elb", "hws.resource.type.elb"),
-    "elb_data": ProductCodes("hws.service.type.elb", "hws.resource.type.lbdata",
+    "elb": ProductCodes("hws.service.type.elb", "hws.resource.type.elbv2"),
+    "elb_data": ProductCodes("hws.service.type.elb", "hws.resource.type.elbv2",
                              size_measure_id=MEASURE_GB),
     "cce": ProductCodes("hws.service.type.cce", "hws.resource.type.cce"),
+    # FunctionGraph (equivalente de Lambda) y DataArts Studio (equivalente de
+    # Athena/Glue). Precios de la calculadora pública (2026-09-14). BSS no los
+    # ratea — el cotizador hace fallback a _KNOWN_PRICES del catálogo local.
+    "functiongraph": ProductCodes("hws.service.type.functionstage",
+                                  "hws.resource.type.functionstage"),
+    "dataarts": ProductCodes("hws.service.type.dlg", "hws.resource.type.dayu"),
 }
 
 

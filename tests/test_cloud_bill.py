@@ -437,22 +437,23 @@ def test_system_disk_no_se_duplica():
 # --- Servicios nuevos: ELB, VPC Endpoint, ER, FunctionGraph, DataArts --------
 
 
-def test_elb_va_a_passthrough():
-    """ELB va a passthrough — BSS no lo ratea (verificado 2026-09-14)."""
+def test_elb_va_a_cotizables():
+    """ELB va a cotizables — precio de la calculadora pública ($0.053/h)."""
     items = [BillItem(kind="elb", label="ALB interno", source_cost=44.54)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
-    assert "BSS API" in (pas[0].note or "")
+    assert len(cot) == 1
+    assert cot[0].kind == "elb"
+    assert cot[0].spec == "elbv2.basic.default"
     assert len(nc) == 0
 
 
-def test_elb_data_va_a_passthrough():
-    """El tráfico del ELB (elb_data) va a passthrough — BSS no lo ratea."""
+def test_elb_data_va_a_cotizables():
+    """El tráfico del ELB (elb_data) va a cotizables con tamaño en GB."""
     items = [BillItem(kind="elb_data", label="ELB data", size=100, source_cost=5.0)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
+    assert len(cot) == 1
+    assert cot[0].kind == "elb_data"
+    assert cot[0].size == 100
 
 
 def test_vpcep_va_a_cotizables():
@@ -464,33 +465,34 @@ def test_vpcep_va_a_cotizables():
     assert len(nc) == 0
 
 
-def test_er_va_a_passthrough():
-    """Enterprise Router va a passthrough — BSS no lo ratea."""
+def test_er_va_a_cotizables():
+    """Enterprise Router va a cotizables — precio de la calculadora ($0.06/h)."""
     items = [BillItem(kind="er", label="Transit Gateway", source_cost=110.35)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
+    assert len(cot) == 1
+    assert cot[0].kind == "er"
+    assert cot[0].spec == "er.vpc.attachment"
     assert len(nc) == 0
 
 
-def test_functiongraph_va_a_passthrough():
-    """FunctionGraph (Lambda) no se ratea en BSS — va a passthrough con nota."""
+def test_functiongraph_va_a_cotizables():
+    """FunctionGraph (Lambda) va a cotizables — pricing por uso."""
     items = [BillItem(kind="functiongraph", label="Lambda 26 funciones",
                       source_cost=35.0, note="Lambda → FunctionGraph")]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
-    assert "BSS API" in (pas[0].note or "")
+    assert len(cot) == 1
+    assert cot[0].kind == "functiongraph"
+    assert cot[0].spec == "functionstage"
 
 
-def test_dataarts_va_a_passthrough():
-    """DataArts (Athena/Glue) no se ratea en BSS — va a passthrough con nota."""
+def test_dataarts_va_a_cotizables():
+    """DataArts (Athena/Glue) va a cotizables — $0.892/h starter."""
     items = [BillItem(kind="dataarts", label="Athena consultas",
                       source_cost=50.0, note="Athena → DataArts Studio")]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(pas) == 1
-    assert pas[0].kind == "passthrough"
-    assert "BSS API" in (pas[0].note or "")
+    assert len(cot) == 1
+    assert cot[0].kind == "dataarts"
+    assert cot[0].spec == "dayu.starter"
 
 
 def test_obs_price_es_002_por_gb_mes():
