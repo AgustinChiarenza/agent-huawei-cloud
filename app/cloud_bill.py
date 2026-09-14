@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, cdn, ga, workspace, eg, hss, sdrs, apm, cdm, cfw, servicestage, image_rec, cbs, ddm, vod, des, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -358,6 +358,112 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "vpn_gateway":
             cotizables.append(QuoteLine(
                 kind="vpn_gateway", spec=item.spec or "vpn.s1",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # --- Lote 2: servicios adicionales de la calculadora pública ---
+        # CDN (CloudFront de AWS) — precio por GB transferido.
+        elif item.kind == "cdn":
+            cotizables.append(QuoteLine(
+                kind="cdn", spec=item.spec or "OVERSEAS",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Global Accelerator (AWS Global Accelerator) — precio por GB.
+        elif item.kind == "ga":
+            cotizables.append(QuoteLine(
+                kind="ga", spec=item.spec or "traffic.ietomex1",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Workspace (WorkSpaces de AWS) — escritorio VDI por hora.
+        elif item.kind == "workspace":
+            cotizables.append(QuoteLine(
+                kind="workspace", spec=item.spec or "workspace.high.p01",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # EventGrid (EventBridge de AWS) — precio por evento.
+        elif item.kind == "eg":
+            cotizables.append(QuoteLine(
+                kind="eg", spec=item.spec or "eg.etl",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # HSS (Inspector de AWS) — precio por servidor/hora.
+        elif item.kind == "hss":
+            cotizables.append(QuoteLine(
+                kind="hss", spec=item.spec or "hss.version.advanced",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # SDRS (Business Recovery) — precio por hora.
+        elif item.kind == "sdrs":
+            cotizables.append(QuoteLine(
+                kind="sdrs", spec=item.spec or "sdrs_hdrs",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # APM (CloudWatch APM de AWS) — precio por instancia/hora.
+        elif item.kind == "apm":
+            cotizables.append(QuoteLine(
+                kind="apm", spec=item.spec or "apm2.instance.normal",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # CDM (DMS de AWS) — precio por hora.
+        elif item.kind == "cdm":
+            cotizables.append(QuoteLine(
+                kind="cdm", spec=item.spec or "cdm.offline",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # CFW (Cloud Firewall) — precio por hora.
+        elif item.kind == "cfw":
+            cotizables.append(QuoteLine(
+                kind="cfw", spec=item.spec or "cfw.expack.trafficflow.professional",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # ServiceStage (Elastic Beanstalk de AWS) — precio por instancia/hora.
+        elif item.kind == "servicestage":
+            cotizables.append(QuoteLine(
+                kind="servicestage", spec=item.spec or "servicestage.instance.basic",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Image Recognition (Rekognition de AWS) — precio por API call.
+        elif item.kind == "image_rec":
+            cotizables.append(QuoteLine(
+                kind="image_rec", spec=item.spec or "image_recapture_detect",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # CBS (Lex de AWS) — precio por bot/hora.
+        elif item.kind == "cbs":
+            cotizables.append(QuoteLine(
+                kind="cbs", spec=item.spec or "cbs.bot.basic",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DDM (Distributed DB Middleware) — precio por nodo/hora.
+        elif item.kind == "ddm":
+            cotizables.append(QuoteLine(
+                kind="ddm", spec=item.spec or "ddm.kc1.2xlarge.2",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # VOD (MediaConvert de AWS) — precio por GB.
+        elif item.kind == "vod":
+            cotizables.append(QuoteLine(
+                kind="vod", spec=item.spec or "vod.duration.original",
+                region=region, size=int(item.size or 0), label=item.label,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # DES (DataSync de AWS) — precio por hora.
+        elif item.kind == "des":
+            cotizables.append(QuoteLine(
+                kind="des", spec=item.spec or "des.disk",
                 region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))

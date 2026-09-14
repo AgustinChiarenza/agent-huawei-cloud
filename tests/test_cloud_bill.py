@@ -679,3 +679,133 @@ def test_vpn_gateway_va_a_cotizables():
     assert len(cot) == 1
     assert cot[0].kind == "vpn_gateway"
     assert cot[0].spec == "vpn.s1"
+
+
+# --- Lote 2: servicios adicionales de la calculadora pública -----------------
+
+
+def test_cdn_va_a_cotizables():
+    """CDN (CloudFront) va a cotizables con size en GB."""
+    items = [BillItem(kind="cdn", label="CloudFront 5000 GB", size=5000, source_cost=115.00)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "cdn"
+    assert cot[0].size == 5000
+
+
+def test_ga_va_a_cotizables():
+    """Global Accelerator va a cotizables con size en GB."""
+    items = [BillItem(kind="ga", label="Global Accelerator 200 GB", size=200, source_cost=21.00)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "ga"
+    assert cot[0].size == 200
+
+
+def test_workspace_va_a_cotizables():
+    """Workspace (WorkSpaces) va a cotizables con qty de desktops."""
+    items = [BillItem(kind="workspace", label="10 WorkSpaces", source_cost=73.00, qty=10)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "workspace"
+    assert cot[0].qty == 10
+
+
+def test_eg_va_a_cotizables():
+    """EventGrid (EventBridge) va a cotizables con qty de eventos."""
+    items = [BillItem(kind="eg", label="EventBridge 100 events", source_cost=50.00, qty=100)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "eg"
+
+
+def test_hss_va_a_cotizables():
+    """HSS (Inspector) va a cotizables con qty de servidores."""
+    items = [BillItem(kind="hss", label="Inspector 5 servers", source_cost=36.50, qty=5)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "hss"
+    assert cot[0].qty == 5
+
+
+def test_sdrs_va_a_cotizables():
+    """SDRS (Business Recovery) va a cotizables."""
+    items = [BillItem(kind="sdrs", label="SDRS protected", source_cost=19.42, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "sdrs"
+
+
+def test_apm_va_a_cotizables():
+    """APM (CloudWatch APM) va a cotizables con qty de instancias."""
+    items = [BillItem(kind="apm", label="APM 3 instances", source_cost=87.60, qty=3)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "apm"
+    assert cot[0].qty == 3
+
+
+def test_cdm_va_a_cotizables():
+    """CDM (Cloud Data Migration) va a cotizables."""
+    items = [BillItem(kind="cdm", label="CDM migration", source_cost=7.30, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "cdm"
+
+
+def test_cfw_va_a_cotizables():
+    """CFW (Cloud Firewall) va a cotizables."""
+    items = [BillItem(kind="cfw", label="Cloud Firewall", source_cost=43.80, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "cfw"
+
+
+def test_servicestage_va_a_cotizables():
+    """ServiceStage (Elastic Beanstalk) va a cotizables."""
+    items = [BillItem(kind="servicestage", label="Elastic Beanstalk", source_cost=21.90, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "servicestage"
+
+
+def test_image_rec_va_a_cotizables():
+    """Image Recognition (Rekognition) va a cotizables."""
+    items = [BillItem(kind="image_rec", label="Rekognition 1000 calls", source_cost=8.70, qty=1000)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "image_rec"
+
+
+def test_cbs_va_a_cotizables():
+    """CBS (Lex) va a cotizables."""
+    items = [BillItem(kind="cbs", label="Lex bot", source_cost=160.60, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "cbs"
+
+
+def test_ddm_va_a_cotizables():
+    """DDM (Distributed DB Middleware) va a cotizables."""
+    items = [BillItem(kind="ddm", label="DDM 2 nodes", source_cost=525.60, qty=2)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "ddm"
+    assert cot[0].qty == 2
+
+
+def test_vod_va_a_cotizables():
+    """VOD (MediaConvert) va a cotizables con size en GB."""
+    items = [BillItem(kind="vod", label="VOD 10000 GB", size=10000, source_cost=21.00)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "vod"
+    assert cot[0].size == 10000
+
+
+def test_des_va_a_cotizables():
+    """DES (DataSync) va a cotizables."""
+    items = [BillItem(kind="des", label="DataSync", source_cost=29.20, qty=1)]
+    cot, pas, nc = build_quote_lines(items, "la-south-2")
+    assert len(cot) == 1
+    assert cot[0].kind == "des"

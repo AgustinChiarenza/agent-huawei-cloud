@@ -184,6 +184,40 @@ PRODUCTS: dict[str, ProductCodes] = {
     # CBR (Cloud Backup and Recovery — AWS Backup). Precio por GB almacenado.
     "cbr": ProductCodes("hws.service.type.cbr", "hws.resource.type.cbr",
                         size_measure_id=MEASURE_GB),
+    # --- Servicios adicionales de la calculadora pública (2026-09-14, lote 2) ---
+    # CDN (CloudFront de AWS) — precio por GB transferido.
+    "cdn": ProductCodes("hws.service.type.cdn", "hws.resource.type.cdn",
+                        size_measure_id=MEASURE_GB),
+    # Global Accelerator (AWS Global Accelerator) — precio por GB transferido.
+    "ga": ProductCodes("hws.service.type.ga", "hws.resource.type.accelerator",
+                       size_measure_id=MEASURE_GB),
+    # Workspace (WorkSpaces de AWS) — escritorio VDI por hora.
+    "workspace": ProductCodes("hws.service.type.vdi", "hws.resource.type.workspace.desktop"),
+    # EventGrid (EventBridge de AWS) — precio por evento.
+    "eg": ProductCodes("hws.service.type.eg", "hws.resource.type.eventgrid"),
+    # HSS (Host Security Service — Inspector de AWS) — precio por servidor/hora.
+    "hss": ProductCodes("hws.service.type.hss", "hws.resource.type.hss"),
+    # SDRS (Business Recovery Service — AWS DR) — precio por hora.
+    "sdrs": ProductCodes("hws.service.type.sdrs", "hws.resource.type.hdrsinst"),
+    # APM (Application Performance Management — CloudWatch APM de AWS).
+    "apm": ProductCodes("hws.service.type.apm", "hws.resource.type.apm2.instance"),
+    # CDM (Cloud Data Migration — AWS DMS) — precio por hora.
+    "cdm": ProductCodes("hws.service.type.cdm", "hws.resource.type.cdm.vm"),
+    # CFW (Cloud Firewall — AWS Network Firewall) — precio por hora.
+    "cfw": ProductCodes("hws.service.type.cfw", "hws.resource.type.cfw"),
+    # ServiceStage (Elastic Beanstalk de AWS) — precio por instancia/hora.
+    "servicestage": ProductCodes("hws.service.type.servicestage", "hws.resource.type.servicestage"),
+    # Image Recognition (Rekognition de AWS) — precio por API call.
+    "image_rec": ProductCodes("hws.service.type.irs", "hws.resource.type.irs.api"),
+    # CBS (Conversational Bot Service — Lex de AWS) — precio por bot/hora.
+    "cbs": ProductCodes("hws.service.type.cbs", "hws.resource.type.cbs.bot"),
+    # DDM (Distributed Database Middleware — AWS DDB) — precio por nodo/hora.
+    "ddm": ProductCodes("hws.service.type.ddm", "hws.resource.type.ddm"),
+    # VOD (Video on Demand — Elemental MediaConvert de AWS) — precio por GB.
+    "vod": ProductCodes("hws.service.type.vod", "hws.resource.type.vod.cdn.bandwidth",
+                        size_measure_id=MEASURE_GB),
+    # DES (Data Express Service — DataSync de AWS) — precio por hora.
+    "des": ProductCodes("hws.service.type.des", "hws.resource.type.des"),
 }
 
 

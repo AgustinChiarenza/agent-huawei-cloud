@@ -218,7 +218,10 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                      "dcs", "dds", "dms_kafka", "dms_rabbitmq", "sfs",
                      "waf", "apig", "modelarts", "gaussdb", "geminidb",
                      "css", "dis", "dli", "lts", "kms", "mrs", "drs",
-                     "vpn_gateway", "passthrough"],
+                     "vpn_gateway", "cdn", "ga", "workspace", "eg",
+                     "hss", "sdrs", "apm", "cdm", "cfw", "servicestage",
+                     "image_rec", "cbs", "ddm", "vod", "des",
+                     "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
                 "nat_data=datos del nat, eip=ip elástica, eip_bw=ancho de banda "
@@ -237,6 +240,13 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                 "geminidb=DynamoDB, css=OpenSearch, dis=Kinesis, "
                 "dli=Athena por GB, lts=CloudWatch Logs por GB, kms=KMS, "
                 "mrs=EMR, drs=DB Migration Service, vpn_gateway=VPN Gateway, "
+                "cdn=CloudFront por GB, ga=Global Accelerator por GB, "
+                "workspace=WorkSpaces VDI, eg=EventGrid/EventBridge, "
+                "hss=Host Security/Inspector, sdrs=Business Recovery, "
+                "apm=APM/CloudWatch APM, cdm=Cloud Data Migration, "
+                "cfw=Cloud Firewall, servicestage=Elastic Beanstalk, "
+                "image_rec=Rekognition, cbs=Lex, ddm=Distributed DB Middleware, "
+                "vod=MediaConvert por GB, des=DataSync, "
                 "passthrough=sin equivalente directo. "
                 "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
                 "NO como eip_bw (que es Mbps de ancho de banda asignado). "
@@ -460,6 +470,21 @@ def definiciones() -> list[dict]:
                 "35. DRS (kind=drs): Database Migration Service. Cotizable ($0.140/h).\n"
                 "36. VPN Gateway (kind=vpn_gateway): Cotizable ($0.0082/h).\n"
                 "37. CBR (kind=cbr): AWS Backup. Cotizable por GB ($0.000069/h/GB), mandá size en GB.\n"
+                "38. CDN (kind=cdn): CloudFront. Cotizable por GB ($0.023/GB), mandá size en GB.\n"
+                "39. Global Accelerator (kind=ga): Cotizable por GB ($0.105/GB), mandá size en GB.\n"
+                "40. Workspace (kind=workspace): WorkSpaces VDI. Cotizable ($0.0001/h por desktop).\n"
+                "41. EventGrid (kind=eg): EventBridge. Cotizable ($0.500/evento).\n"
+                "42. HSS (kind=hss): Inspector. Cotizable ($0.010/h por servidor).\n"
+                "43. SDRS (kind=sdrs): Business Recovery. Cotizable ($0.0266/h).\n"
+                "44. APM (kind=apm): CloudWatch APM. Cotizable ($0.040/h por instancia).\n"
+                "45. CDM (kind=cdm): Cloud Data Migration. Cotizable ($0.010/h).\n"
+                "46. CFW (kind=cfw): Cloud Firewall. Cotizable ($0.060/h).\n"
+                "47. ServiceStage (kind=servicestage): Elastic Beanstalk. Cotizable ($0.030/h).\n"
+                "48. Image Recognition (kind=image_rec): Rekognition. Cotizable ($0.0087/call).\n"
+                "49. CBS (kind=cbs): Lex. Cotizable ($0.220/h por bot).\n"
+                "50. DDM (kind=ddm): Distributed DB Middleware. Cotizable ($0.360/h por nodo).\n"
+                "51. VOD (kind=vod): MediaConvert. Cotizable por GB ($0.0021/GB), mandá size en GB.\n"
+                "52. DES (kind=des): DataSync. Cotizable ($0.040/h).\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."
