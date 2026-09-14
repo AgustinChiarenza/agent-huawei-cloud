@@ -437,60 +437,60 @@ def test_system_disk_no_se_duplica():
 # --- Servicios nuevos: ELB, VPC Endpoint, ER, FunctionGraph, DataArts --------
 
 
-def test_elb_va_a_cotizables():
-    """ELB no debe caer a not_covered — tiene ProductCodes y va a cotizables."""
+def test_elb_va_a_passthrough():
+    """ELB va a passthrough — BSS no lo ratea (verificado 2026-09-14)."""
     items = [BillItem(kind="elb", label="ALB interno", source_cost=44.54)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(cot) == 1
-    assert cot[0].kind == "elb"
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
+    assert "BSS API" in (pas[0].note or "")
     assert len(nc) == 0
 
 
-def test_elb_data_va_a_cotizables():
-    """El tráfico del ELB (elb_data) va a cotizables con size en GB."""
+def test_elb_data_va_a_passthrough():
+    """El tráfico del ELB (elb_data) va a passthrough — BSS no lo ratea."""
     items = [BillItem(kind="elb_data", label="ELB data", size=100, source_cost=5.0)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(cot) == 1
-    assert cot[0].kind == "elb_data"
-    assert cot[0].size == 100
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
 
 
-def test_vpcep_va_a_cotizables():
-    """VPC Endpoint no debe caer a not_covered — va a cotizables."""
+def test_vpcep_va_a_passthrough():
+    """VPC Endpoint va a passthrough — BSS no lo ratea."""
     items = [BillItem(kind="vpcep", label="VPC Endpoint Athena", source_cost=21.90)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(cot) == 1
-    assert cot[0].kind == "vpcep"
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
     assert len(nc) == 0
 
 
-def test_er_va_a_cotizables():
-    """Enterprise Router (Transit Gateway) va a cotizables — hay precios en el catálogo."""
+def test_er_va_a_passthrough():
+    """Enterprise Router va a passthrough — BSS no lo ratea."""
     items = [BillItem(kind="er", label="Transit Gateway", source_cost=110.35)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
-    assert len(cot) == 1
-    assert cot[0].kind == "er"
+    assert len(pas) == 1
+    assert pas[0].kind == "passthrough"
     assert len(nc) == 0
 
 
 def test_functiongraph_va_a_passthrough():
-    """FunctionGraph (Lambda) no se ratea en BSS — va a passthrough con el costo de origen."""
+    """FunctionGraph (Lambda) no se ratea en BSS — va a passthrough con nota."""
     items = [BillItem(kind="functiongraph", label="Lambda 26 funciones",
                       source_cost=35.0, note="Lambda → FunctionGraph")]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
     assert len(pas) == 1
     assert pas[0].kind == "passthrough"
-    assert pas[0].amount == 35.0
+    assert "BSS API" in (pas[0].note or "")
 
 
 def test_dataarts_va_a_passthrough():
-    """DataArts (Athena/Glue) no se ratea en BSS — va a passthrough con el costo de origen."""
+    """DataArts (Athena/Glue) no se ratea en BSS — va a passthrough con nota."""
     items = [BillItem(kind="dataarts", label="Athena consultas",
                       source_cost=50.0, note="Athena → DataArts Studio")]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
     assert len(pas) == 1
     assert pas[0].kind == "passthrough"
-    assert pas[0].amount == 50.0
+    assert "BSS API" in (pas[0].note or "")
 
 
 def test_obs_price_es_002_por_gb_mes():

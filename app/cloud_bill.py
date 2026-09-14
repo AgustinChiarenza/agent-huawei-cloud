@@ -163,53 +163,19 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "cbr":
             # CBR (Cloud Backup and Recovery) — passthrough con nota.
             _add_passthrough(passthrough, item, region)
-        elif item.kind == "elb":
-            # ELB — equivalente de ALB/NLB de AWS. BSS lo ratea si hay specs.
-            cotizables.append(QuoteLine(
-                kind="elb", spec=item.spec or "elb", region=region,
-                qty=item.qty, label=item.label, note=item.note,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind == "elb_data":
-            # Tráfico/datos del ELB — se cotiza por GB.
-            cotizables.append(QuoteLine(
-                kind="elb_data", spec="lbdata", region=region,
-                size=int(item.size or 0), label=item.label,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind == "vpcep":
-            # VPC Endpoint — equivalente del VPC Endpoint de AWS.
-            cotizables.append(QuoteLine(
-                kind="vpcep", spec=item.spec or "vpcep", region=region,
-                qty=item.qty, label=item.label, note=item.note,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind == "vpcep_data":
-            # Datos del VPC Endpoint — se cotiza por GB.
-            cotizables.append(QuoteLine(
-                kind="vpcep_data", spec="vpcepdata", region=region,
-                size=int(item.size or 0), label=item.label,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind == "er":
-            # Enterprise Router — equivalente de Transit Gateway de AWS.
-            # BSS tiene precios para ER en el catálogo (4 specs en la-south-2).
-            cotizables.append(QuoteLine(
-                kind="er", spec=item.spec or "er", region=region,
-                qty=item.qty, label=item.label, note=item.note,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind == "er_data":
-            # Datos del Enterprise Router — se cotiza por GB.
-            cotizables.append(QuoteLine(
-                kind="er_data", spec="routerdata", region=region,
-                size=int(item.size or 0), label=item.label,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
-        elif item.kind in ("functiongraph", "dataarts"):
-            # FunctionGraph (Lambda) y DataArts (Athena/Glue) no se ratean
-            # en BSS — van como passthrough con el costo de origen y nota
-            # del equivalente. El agente decide el mapeo; acá sólo respetamos.
+        elif item.kind in (
+            "elb", "elb_data", "vpcep", "vpcep_data",
+            "er", "er_data", "functiongraph", "dataarts",
+        ):
+            # BSS Intl no devuelve precios on-demand para estos servicios
+            # (verificado 2026-09-14: 0 specs en la-south-2 para ELB, ER,
+            # VPCEP, NAT, FunctionGraph, DataArts). Van como passthrough con
+            # nota clara de que requieren cotización manual de Huawei.
+            nota_bss = "precio no disponible en BSS API — requiere cotización manual de Huawei"
+            if item.note:
+                item.note = f"{item.note} · {nota_bss}"
+            else:
+                item.note = nota_bss
             _add_passthrough(passthrough, item, region)
         else:
             # Sin mapeo definido: NOT_COVERED, no passthrough. Es distinto:
