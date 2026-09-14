@@ -965,4 +965,15 @@ async def extract_file(file: UploadFile = File(...)):
     if not text.strip():
         raise HTTPException(status_code=400, detail="No se pudo extraer texto del archivo")
 
+    # --- Normalización de análisis de infra ---
+    # Si el archivo es un análisis de infra (ej: AWS), se parsea y se mapea
+    # a items estructurados con los kinds de Huawei. El agente recibe el texto
+    # original + el resumen normalizado, así no se equivoca con flavors ni specs.
+    from . import infra_normalizer
+
+    normalized = infra_normalizer.normalize(text)
+    if normalized:
+        text = text + "\n\n" + normalized
+        logger.info("Infra normalizer: texto normalizado appendado (%d chars extra)", len(normalized))
+
     return {"text": text, "filename": filename, "chars": len(text)}
