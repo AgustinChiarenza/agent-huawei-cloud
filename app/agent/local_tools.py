@@ -73,7 +73,7 @@ _SCHEMA: dict[str, Any] = {
         "flavor": {
             "type": "string",
             "description": (
-                "Código del flavor, ej. s6.large.2. Usalo SÓLO si el usuario "
+                "Código del flavor, ej. x0.2u.4g (Flexus). Usalo SÓLO si el usuario "
                 "nombró un flavor concreto. Si habló de vCPU y RAM ('4 vCPU con "
                 "2 GB'), NO lo adivines: mandá vcpus y ram_gb y la tool elige el "
                 "más barato que cumpla."
@@ -389,9 +389,9 @@ def definiciones() -> list[dict]:
                 "Si no sabés qué es algo, buscalo en internet — no hay drama.\n\n"
                 "Reglas, aplicalas sin preguntar:\n"
                 "1. Para instancias (kind=ecs): mandá vcpus y ram_gb. La tool elige "
-                "el flavor más barato que cumpla. Si el origen es burstable (t2/t3/"
-                "t4g/flex), la tool elige burstable por defecto y ofrece dedicado "
-                "como upgrade. No inventes un código de flavor de Huawei — pero "
+                "el flavor más barato que cumpla, preferiendo Flexus (x0). NO uses "
+                "flavors T (t6, t7) — el usuario estandarizó en Flexus. "
+                "No inventes un código de flavor de Huawei — pero "
                 "SÍ mandá spec con el tipo de instancia ORIGEN (ej: 't3.medium', "
                 "'t3a.medium', 'm5.large') para que la tool detecte si es burstable.\n"
                 "2. Para discos (kind=evs): mandá spec (GPSSD, SSD, SATA) y size en "
@@ -422,9 +422,9 @@ def definiciones() -> list[dict]:
                 "14. Enterprise Router (kind=er): equivalente de Transit Gateway. "
                 "kind=er_data para datos (size en GB).\n"
                 "15. FunctionGraph (kind=functiongraph): equivalente de Lambda — "
-                "passthrough con source_cost.\n"
+                "passthrough. source_cost = costo real del bill de AWS, NO un estimate inventado.\n"
                 "16. DataArts (kind=dataarts): equivalente de Athena/Glue — "
-                "passthrough con source_cost.\n"
+                "passthrough. source_cost = costo real del bill de AWS, NO un estimate inventado.\n"
                 "17. EIP por tráfico (kind=eip): si la EIP cobra por GB "
                 "transferido, mandá size en GB.\n"
                 "18. Tráfico INTERNO entre recursos de la misma VPC/región "

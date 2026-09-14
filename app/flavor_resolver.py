@@ -34,14 +34,15 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 # --- Clasificación de familias (ecsperformancetype de la API de ECS) --------
-# Cómputo general con vCPU dedicada: acá se busca el más barato.
-PERF_GENERAL = {"normal", "computingv3", "computingv3_c6ne"}
+# Cómputo general: acá se busca el más barato. Incluye Flexus (advanced_smb)
+# porque el usuario estandarizó en x0 — es la familia default para cotizar.
+PERF_GENERAL = {"normal", "computingv3", "computingv3_c6ne", "advanced_smb"}
 
 # Dedicadas pero especializadas: sirven si el pedido las pide (mucha RAM, mucho
 # I/O). Se ofrecen como alternativa, nunca como elección por defecto.
-PERF_ESPECIALIZADA = {"highmem", "highio", "advanced_smb"}
+PERF_ESPECIALIZADA = {"highmem", "highio"}
 
-# vCPU no dedicada. Nunca se elige sola: el precio no es comparable.
+# vCPU no dedicada (T flavors). No se cotiza: el usuario pidió solo Flexus (x0).
 PERF_BURSTABLE = {"entry", "entry_smb"}
 
 # En inglés porque estas frases se muestran tal cual: en la UI, en la respuesta

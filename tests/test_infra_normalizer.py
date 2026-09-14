@@ -138,8 +138,31 @@ def test_nota_trafico_interno_no_se_cotiza():
     assert "NO se cotiza" in result
 
 
-def test_nota_no_usar_flavors_dedicados():
-    """El output avisa que no hay que usar flavors dedicados x0."""
+def test_nota_usar_flexus_no_t():
+    """El output avisa que hay que usar Flexus x0, no flavors T."""
     result = infra_normalizer.normalize(_AWS_INFRA)
     assert result is not None
-    assert "NO usar flavors dedicados" in result
+    assert "Flexus x0" in result
+    assert "NO flavors T" in result
+
+
+def test_ec2_recomienda_flexus():
+    """Los ECS burstable se mapean a Flexus x0, no a T."""
+    result = infra_normalizer.normalize(_AWS_INFRA)
+    assert result is not None
+    assert "Flexus" in result
+    assert "t7.large.2" not in result
+
+
+def test_functiongraph_sin_source_cost_hardcodeado():
+    """FunctionGraph no trae source_cost inventado del normalizador."""
+    result = infra_normalizer.normalize(_AWS_INFRA)
+    assert result is not None
+    assert "source_cost=35" not in result
+
+
+def test_dataarts_sin_source_cost_hardcodeado():
+    """DataArts no trae source_cost inventado del normalizador."""
+    result = infra_normalizer.normalize(_AWS_INFRA)
+    assert result is not None
+    assert "source_cost=55" not in result

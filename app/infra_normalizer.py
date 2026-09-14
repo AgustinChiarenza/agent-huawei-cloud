@@ -225,7 +225,6 @@ def _parsear_lambda(text: str) -> list[dict]:
             label += f", {inv}M invocaciones"
         items.append({
             "kind": "functiongraph",
-            "source_cost": 35.0,  # estimate — BSS no ratea FunctionGraph
             "label": label,
         })
     return items
@@ -250,7 +249,6 @@ def _parsear_athena_glue(text: str) -> list[dict]:
     label = " + ".join(label_parts) or "Athena/Glue"
     items.append({
         "kind": "dataarts",
-        "source_cost": 55.0,  # estimate — BSS no ratea DataArts
         "label": label,
     })
     return items
@@ -274,12 +272,11 @@ def _formatear_items(items: list[dict]) -> str:
         lineas.append(f"[{i}] {label}")
         lineas.append(f"    → {', '.join(parts)}")
         if it.get("burstable"):
-            lineas.append("    → Burstable. Equivalente Huawei: t7.large.2")
+            lineas.append("    → Burstable. Equivalente Huawei: Flexus x0 (ej: x0.2u.4g)")
         lineas.append("")
     lineas.extend([
         "NOTA: Tráfico interno (Lambda↔S3 misma región, EC2→Internet mínimo) NO se cotiza.",
-        "      Los ECS son burstable (t3/t3a) — NO usar flavors dedicados x0 a menos que",
-        "      el usuario lo pida explícitamente.",
+        "      Los ECS van a flavors Flexus x0 (NO flavors T como t6/t7).",
         "═══════════════════════════════════════════════════════════════",
     ])
     return "\n".join(lineas)
