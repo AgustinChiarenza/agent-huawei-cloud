@@ -270,11 +270,13 @@ def build_quote_lines(items: list[BillItem], region: str,
                 region=region, size=int(item.size or 0), label=item.label,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
-        # WAF (Web Application Firewall) — instancia professional, precio horario.
+        # WAF Cloud Mode professional — pricing compuesto (dominio + reglas + requests).
+        # Precio efectivo: $0.2925/h (1 dominio + 1 regla + 50M requests).
         elif item.kind == "waf":
             cotizables.append(QuoteLine(
-                kind="waf", spec=item.spec or "waf.instance.professional",
-                region=region, qty=item.qty, label=item.label, note=item.note,
+                kind="waf", spec=item.spec or "waf.cloud.professional",
+                region=region, qty=item.qty, label=item.label, note=item.note or
+                "Cloud Mode: dominio $182.50/mo + reglas $1.022/mo + requests $30/mo (50M)",
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         # API Gateway — instancia professional, precio horario.

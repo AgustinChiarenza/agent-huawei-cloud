@@ -560,12 +560,12 @@ def test_sfs_va_a_cotizables():
 
 
 def test_waf_va_a_cotizables():
-    """WAF va a cotizables con spec professional."""
-    items = [BillItem(kind="waf", label="WAF professional", source_cost=576.70, qty=1)]
+    """WAF Cloud Mode va a cotizables con spec waf.cloud.professional."""
+    items = [BillItem(kind="waf", label="WAF Cloud Mode Professional", source_cost=427.04, qty=1)]
     cot, pas, nc = build_quote_lines(items, "la-south-2")
     assert len(cot) == 1
     assert cot[0].kind == "waf"
-    assert cot[0].spec == "waf.instance.professional"
+    assert cot[0].spec == "waf.cloud.professional"
 
 
 def test_apig_va_a_cotizables():

@@ -119,10 +119,12 @@ _KNOWN_SPECS: list[dict] = [
     {"service_type_code": "hws.service.type.sfsturbo",
      "resource_type_code": "hws.resource.type.sfsturbo",
      "resource_spec": "sfs.turbo.standard", "size_measure_id": MEASURE_GB},
-    # WAF professional instance.
+    # WAF Cloud Mode professional — pricing compuesto: dominio + reglas + requests.
+    # Dominio: $182.50/mes, Reglas: $1.022/mes, Requests: $30/mes por 50M.
+    # Precio efectivo (1 dominio + 1 regla + 50M requests): $0.2925/h.
     {"service_type_code": "hws.service.type.waf",
      "resource_type_code": "hws.resource.type.waf",
-     "resource_spec": "waf.instance.professional", "size_measure_id": MEASURE_UNIT},
+     "resource_spec": "waf.cloud.professional", "size_measure_id": MEASURE_UNIT},
     # API Gateway professional.
     {"service_type_code": "hws.service.type.apig",
      "resource_type_code": "hws.resource.type.apig",
@@ -312,10 +314,13 @@ _KNOWN_PRICES: list[dict] = [
      "resource_spec": "sfs.turbo.standard",
      "hourly_price": 0.000128, "currency": "USD",
      "billing_mode": "on_demand"},
+    # WAF Cloud Mode professional — pricing compuesto por dominio + reglas + requests.
+    # Dominio $182.50/mo + Reglas $1.022/mo + Requests $30/mo (50M) = $213.52/mo.
+    # Precio efectivo: $0.2925/h (1 dominio + 1 regla + 50M requests).
     {"service_type_code": "hws.service.type.waf",
      "resource_type_code": "hws.resource.type.waf",
-     "resource_spec": "waf.instance.professional",
-     "hourly_price": 0.790, "currency": "USD",
+     "resource_spec": "waf.cloud.professional",
+     "hourly_price": 0.2925, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.apig",
      "resource_type_code": "hws.resource.type.apig",

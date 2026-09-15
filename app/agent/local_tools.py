@@ -456,7 +456,7 @@ def definiciones() -> list[dict]:
                 "21. DMS Kafka (kind=dms_kafka): MSK. Cotizable ($0.041/h).\n"
                 "22. DMS RabbitMQ (kind=dms_rabbitmq): Amazon MQ. Cotizable ($0.040/h).\n"
                 "23. SFS Turbo (kind=sfs): EFS. Cotizable por GB ($0.000128/h/GB), mandá size en GB.\n"
-                "24. WAF (kind=waf): Web Application Firewall. Cotizable ($0.790/h professional).\n"
+                "24. WAF (kind=waf): Cloud Mode Professional. Cotizable ($0.2925/h = dominio $182.50/mo + reglas $1.022/mo + requests $30/mo por 50M).\n"
                 "25. API Gateway (kind=apig): Cotizable ($3.460/h professional).\n"
                 "26. ModelArts (kind=modelarts): SageMaker. Cotizable ($0.571/h CPU 8u).\n"
                 "27. GaussDB (kind=gaussdb): Aurora. Cotizable ($0.344/h 4vCPU HA).\n"
