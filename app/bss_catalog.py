@@ -120,11 +120,15 @@ _KNOWN_SPECS: list[dict] = [
      "resource_type_code": "hws.resource.type.sfsturbo",
      "resource_spec": "sfs.turbo.standard", "size_measure_id": MEASURE_GB},
     # WAF Cloud Mode professional — pricing compuesto: dominio + reglas + requests.
-    # Dominio: $182.50/mes, Reglas: $1.022/mes, Requests: $30/mes por 50M.
-    # Precio efectivo (1 dominio + 1 regla + 50M requests): $0.2925/h.
+    # Dominio: $182.50/mes, Reglas: $1.022/mes, Requests: $0.60/mes por 1M.
+    # Precio efectivo (1 dominio + 1 regla + 1M requests): $0.2522/h.
     {"service_type_code": "hws.service.type.waf",
      "resource_type_code": "hws.resource.type.waf",
      "resource_spec": "waf.cloud.professional", "size_measure_id": MEASURE_UNIT},
+    # WAF Dedicated Instance professional — precio por instancia/hora.
+    {"service_type_code": "hws.service.type.waf",
+     "resource_type_code": "hws.resource.type.waf",
+     "resource_spec": "waf.instance.professional", "size_measure_id": MEASURE_UNIT},
     # API Gateway professional.
     {"service_type_code": "hws.service.type.apig",
      "resource_type_code": "hws.resource.type.apig",
@@ -315,12 +319,18 @@ _KNOWN_PRICES: list[dict] = [
      "hourly_price": 0.000128, "currency": "USD",
      "billing_mode": "on_demand"},
     # WAF Cloud Mode professional — pricing compuesto por dominio + reglas + requests.
-    # Dominio $182.50/mo + Reglas $1.022/mo + Requests $30/mo (50M) = $213.52/mo.
-    # Precio efectivo: $0.2925/h (1 dominio + 1 regla + 50M requests).
+    # Dominio $182.50/mo + Reglas $1.022/mo + Requests $0.60/mo (1M) = $184.12/mo.
+    # Precio efectivo: $0.2522/h (1 dominio + 1 regla + 1M requests).
     {"service_type_code": "hws.service.type.waf",
      "resource_type_code": "hws.resource.type.waf",
      "resource_spec": "waf.cloud.professional",
-     "hourly_price": 0.2925, "currency": "USD",
+     "hourly_price": 0.2522, "currency": "USD",
+     "billing_mode": "on_demand"},
+    # WAF Dedicated Instance professional — precio por instancia/hora.
+    {"service_type_code": "hws.service.type.waf",
+     "resource_type_code": "hws.resource.type.waf",
+     "resource_spec": "waf.instance.professional",
+     "hourly_price": 0.790, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.apig",
      "resource_type_code": "hws.resource.type.apig",

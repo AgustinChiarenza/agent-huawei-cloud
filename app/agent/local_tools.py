@@ -218,7 +218,7 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                      "dcs", "dds", "dms_kafka", "dms_rabbitmq", "sfs",
                      "waf", "apig", "modelarts", "gaussdb", "geminidb",
                      "css", "dis", "dli", "lts", "kms", "mrs", "drs",
-                     "vpn_gateway", "cdn", "ga", "workspace", "eg",
+                     "waf_dedicated", "vpn_gateway", "cdn", "ga", "workspace", "eg",
                      "hss", "sdrs", "apm", "cdm", "cfw", "servicestage",
                      "image_rec", "cbs", "ddm", "vod", "des",
                      "passthrough"],
@@ -235,7 +235,7 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                 "functiongraph=Lambda, dataarts=Athena/Glue (paquete mensual), "
                 "dcs=Redis (ElastiCache), dds=MongoDB (DocumentDB), "
                 "dms_kafka=Kafka (MSK), dms_rabbitmq=RabbitMQ (Amazon MQ), "
-                "sfs=SFS Turbo por GB (EFS), waf=Web Application Firewall, "
+                "sfs=SFS Turbo por GB (EFS), waf=WAF Cloud Mode, waf_dedicated=WAF Dedicated Instance, "
                 "apig=API Gateway, modelarts=SageMaker, gaussdb=Aurora, "
                 "geminidb=DynamoDB, css=OpenSearch, dis=Kinesis, "
                 "dli=Athena por GB, lts=CloudWatch Logs por GB, kms=KMS, "
@@ -456,7 +456,8 @@ def definiciones() -> list[dict]:
                 "21. DMS Kafka (kind=dms_kafka): MSK. Cotizable ($0.041/h).\n"
                 "22. DMS RabbitMQ (kind=dms_rabbitmq): Amazon MQ. Cotizable ($0.040/h).\n"
                 "23. SFS Turbo (kind=sfs): EFS. Cotizable por GB ($0.000128/h/GB), mandá size en GB.\n"
-                "24. WAF (kind=waf): Cloud Mode Professional. Cotizable ($0.2925/h = dominio $182.50/mo + reglas $1.022/mo + requests $30/mo por 50M).\n"
+                "24. WAF (kind=waf): Cloud Mode Professional. Cotizable ($0.2522/h = dominio $182.50/mo + reglas $1.022/mo + requests $0.60/mo por 1M).\n"
+                "    WAF Dedicated (kind=waf_dedicated): instancia dedicada. Cotizable ($0.790/h por instancia).\n"
                 "25. API Gateway (kind=apig): Cotizable ($3.460/h professional).\n"
                 "26. ModelArts (kind=modelarts): SageMaker. Cotizable ($0.571/h CPU 8u).\n"
                 "27. GaussDB (kind=gaussdb): Aurora. Cotizable ($0.344/h 4vCPU HA).\n"

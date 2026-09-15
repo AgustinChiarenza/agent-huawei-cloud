@@ -153,8 +153,10 @@ PRODUCTS: dict[str, ProductCodes] = {
     # SFS Turbo (EFS de AWS) — precio por GB.
     "sfs": ProductCodes("hws.service.type.sfsturbo", "hws.resource.type.sfsturbo",
                         size_measure_id=MEASURE_GB),
-    # WAF (Web Application Firewall).
+    # WAF Cloud Mode (pricing compuesto: dominio + reglas + requests).
     "waf": ProductCodes("hws.service.type.waf", "hws.resource.type.waf"),
+    # WAF Dedicated Instance (precio por instancia/hora, no Cloud Mode).
+    "waf_dedicated": ProductCodes("hws.service.type.waf", "hws.resource.type.waf"),
     # API Gateway.
     "apig": ProductCodes("hws.service.type.apig", "hws.resource.type.apig"),
     # ModelArts (SageMaker de AWS).

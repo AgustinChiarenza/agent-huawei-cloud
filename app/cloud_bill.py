@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, cdn, ga, workspace, eg, hss, sdrs, apm, cdm, cfw, servicestage, image_rec, cbs, ddm, vod, des, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, waf_dedicated, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, cdn, ga, workspace, eg, hss, sdrs, apm, cdm, cfw, servicestage, image_rec, cbs, ddm, vod, des, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -271,12 +271,19 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         # WAF Cloud Mode professional — pricing compuesto (dominio + reglas + requests).
-        # Precio efectivo: $0.2925/h (1 dominio + 1 regla + 50M requests).
+        # Precio efectivo: $0.2522/h (1 dominio + 1 regla + 1M requests).
         elif item.kind == "waf":
             cotizables.append(QuoteLine(
                 kind="waf", spec=item.spec or "waf.cloud.professional",
                 region=region, qty=item.qty, label=item.label, note=item.note or
-                "Cloud Mode: dominio $182.50/mo + reglas $1.022/mo + requests $30/mo (50M)",
+                "Cloud Mode: dominio $182.50/mo + reglas $1.022/mo + requests $0.60/mo (1M)",
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # WAF Dedicated Instance — precio por instancia/hora ($0.790/h).
+        elif item.kind == "waf_dedicated":
+            cotizables.append(QuoteLine(
+                kind="waf_dedicated", spec=item.spec or "waf.instance.professional",
+                region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         # API Gateway — instancia professional, precio horario.
