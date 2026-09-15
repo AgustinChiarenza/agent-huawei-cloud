@@ -258,9 +258,11 @@ function appendQuoteCard(ev) {
   const monto = totales.length
     ? totales.map(([cur, val]) => `${cur} ${Number(val).toFixed(2)}`).join(" + ")
     : "no priced lines";
-  const fuente = ev.source === "bss"
-    ? "Priced with your account rate"
-    : (ev.source === "catalog" ? "Priced with the list catalog" : "Mixed price sources");
+  const fuente = {
+    bss: "Priced with your account rate",
+    catalog_db: "Priced with the BSS catalog snapshot",
+    catalog: "Priced with the list catalog",
+  }[ev.source] || "Mixed price sources";
 
   const div = document.createElement("div");
   div.className = "msg quote-card";

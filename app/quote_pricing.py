@@ -924,6 +924,17 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
         rate_from_catalog(lines, billing_mode=billing_mode, period_type=period_type,
                           period_num=period_num)
 
+    # La fuente se declara desde las líneas, no desde "BSS respondió": el
+    # catálogo local (`catalog_db`) ratea sin llamar a BSS y devolvía ok=True,
+    # así que la cotización salía rotulada "BSS rating (account price)" en el
+    # Excel y en la UI cuando ninguna línea había pasado por BSS. En la DB viva,
+    # 3 de 9 cotizaciones decían "bss" con todas sus líneas en catalog_db.
+    fuentes = {ln.source for ln in lines if ln.amount is not None and ln.source}
+    if len(fuentes) == 1:
+        result.source = fuentes.pop()
+    elif fuentes:
+        result.source = "mixed"
+
     result.totals = compute_totals(lines)
     # Totales separados por status: en una cotización directa (no cloud_bill)
     # todas las líneas con precio son QUOTED.

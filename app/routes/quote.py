@@ -208,6 +208,10 @@ async def create_quote(
     except (QuoteError, flavor_resolver.FlavorError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    if eleccion:
+        # Lo que el resolver decidió tiene que quedar en la cotización misma
+        # (snapshot y Excel), no sólo en esta respuesta.
+        quote_service.anotar_flavor(result, eleccion["notes"], eleccion["chosen"].get("caveat"))
     out = _result_dict(result)
     if eleccion:
         # Como se eligio el flavor: la UI lo muestra para que "el mas barato"

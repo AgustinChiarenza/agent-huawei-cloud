@@ -249,16 +249,28 @@ function renderResult(res) {
   renderWarnings(res.warnings);
 }
 
+// Una fuente por valor de `source`: "catalog_db" es el snapshot local de
+// BSS (precio de cuenta, sin rating en vivo) y no es lo mismo que el catálogo
+// de lista, que sólo cubre cómputo. Antes ambos caían en "offline catalog".
+const SOURCE_BADGE = {
+  bss: ["is-bss", "Priced by BSS rating",
+    "Real price for this account, including contract discount."],
+  catalog_db: ["is-bss", "Priced by BSS catalog snapshot",
+    "Account price as of the last catalog scrape. No live rating."],
+  catalog: ["is-catalog", "Priced by offline catalog",
+    "List price. Covers compute only — no disk or bandwidth prices."],
+  mixed: ["is-catalog", "Mixed price sources",
+    "Lines come from different sources; check each line."],
+};
+
 function renderSourceBadge(source) {
   const el = $("quote-source");
-  const isBss = source === "bss";
+  const [cls, text, title] = SOURCE_BADGE[source] || SOURCE_BADGE.catalog;
   el.hidden = false;
   // El estado no se comunica sólo por color: el badge dice qué fuente es.
-  el.className = `quote-source-badge ${isBss ? "is-bss" : "is-catalog"}`;
-  el.textContent = isBss ? "Priced by BSS rating" : "Priced by offline catalog";
-  el.title = isBss
-    ? "Real price for this account, including contract discount."
-    : "List price. Covers compute only — no disk or bandwidth prices.";
+  el.className = `quote-source-badge ${cls}`;
+  el.textContent = text;
+  el.title = title;
 }
 
 /** Qué flavor eligió el backend y qué descartó.

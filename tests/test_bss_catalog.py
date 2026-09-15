@@ -272,3 +272,24 @@ def test_rate_catalog_db_windows_falla_a_linux(tmp_path, monkeypatch):
     assert len(rest) == 0  # se priceó, no quedó como restante
     assert ln_win.amount is not None
     assert ln_win.source == "catalog_db"
+
+
+def test_una_cotizacion_rateada_desde_el_catalogo_local_no_se_rotula_bss(tmp_path, monkeypatch):
+    """`_rate_from_catalog_db` ratea sin llamar a BSS y `rate_on_demand` devolvía
+    ok=True, así que `price_package` dejaba `source="bss"`: el Excel y la UI
+    decían "BSS rating (account price, contract discount applied)" para una
+    cotización que no pasó por BSS. En la DB viva pasaba en 3 de 9."""
+    import app.bss_catalog as bc
+    from app import quote_export
+    from app.quote_pricing import QuoteLine, price_package
+
+    db = tmp_path / "test.db"
+    save_catalog(_sample_catalog(), str(db))
+    monkeypatch.setattr(bc, "_DEFAULT_DB", db)
+
+    lns = [QuoteLine(kind="ecs", spec="s6.large.2.linux", region="la-south-2", qty=1, label="ECS"),
+           QuoteLine(kind="evs", spec="GPSSD", region="la-south-2", qty=1, size=40, label="EVS")]
+    r = price_package(lns, region="la-south-2", allow_bss=True)
+    assert all(ln.source == "catalog_db" for ln in r.lines)
+    assert r.source == "catalog_db"
+    assert "catalog_db" in quote_export._SOURCE_LABEL  # el pie del Excel lo sabe rotular

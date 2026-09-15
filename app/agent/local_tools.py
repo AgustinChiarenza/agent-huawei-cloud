@@ -33,6 +33,7 @@ from ..quote_service import (
     Disk,
     EcsQuoteRequest,
     QuoteError,
+    anotar_flavor,
     quote_ecs,
 )
 from ..region_validator import RegionInvalida
@@ -582,6 +583,10 @@ async def _ejecutar_ecs(args: dict, on_artifact=None) -> dict:
         result = await asyncio.to_thread(quote_ecs, req, None, True)
     except QuoteError as e:
         return {"ok": False, "error": str(e)}
+    if notas_flavor:
+        # Lo que el resolver decidió queda en la cotización (snapshot y Excel),
+        # no sólo en la respuesta al modelo.
+        anotar_flavor(result, notas_flavor["notas"], notas_flavor["elegido"].get("salvedad"))
     salida = _a_dict(result)
     if notas_flavor:
         # Que el modelo pueda decir POR QUE eligio ese flavor y que descarto:

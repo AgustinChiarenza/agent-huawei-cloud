@@ -116,8 +116,12 @@ _PERIOD_LABEL = {PERIOD_MONTH: "month", PERIOD_YEAR: "year"}
 
 _SOURCE_LABEL = {
     "bss": "BSS rating (account price, contract discount applied)",
+    # Snapshot local de los ratings de BSS de la cuenta: precio de cuenta a la
+    # fecha del scrape, sin rating en vivo y sin el precio de lista al lado.
+    "catalog_db": "Local BSS catalog snapshot (account price at scrape time, no live rating)",
     "catalog": "Offline list catalog (no account discount)",
     "cloud_bill": "Cloud bill (passthrough — no Huawei rating)",
+    "mixed": "Mixed (see the source of each line)",
 }
 
 # Nombre comercial de la región, como lo escribe la calculadora.

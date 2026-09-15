@@ -111,6 +111,33 @@ def test_se_puede_pedir_por_vcpu_y_ram_en_vez_de_flavor(client, auth, monkeypatc
     assert ecs and ecs[0]["spec"].startswith("s6.large.2")
 
 
+def test_lo_que_decidio_el_resolver_queda_en_la_cotizacion_guardada(client, auth, monkeypatch):
+    """Se pidieron 2 vCPU / 3 GB y no existe: el resolver cede a 4 GB y lo
+    dice en sus notas. Eso llegaba sólo a `flavor_choice` de la respuesta; el
+    snapshot guardado —y por lo tanto el Excel que se manda— salía mudo."""
+    from app import flavor_resolver as fr
+
+    def falso_resolve(region, vcpus, ram_gb, os_type="linux", **kw):
+        elegido = fr.Candidato(fr.FlavorSpec("s6.large.2", 2, 4.0, "normal"), 0.054, "USD")
+        return fr.Resolucion(elegido=elegido, exacto=False, notas=[
+            "No exact match for 2 vCPU / 3 GB in la-south-2; quoted the smallest "
+            "general-computing one that covers it.",
+            "asked 2 vCPU / 3 GB — quoted 2 vCPU / 4 GB",
+        ])
+
+    monkeypatch.setattr("app.routes.quote.flavor_resolver.resolve", falso_resolve)
+    r = client.post("/api/quote?save=true", json=_body(flavor="", vcpus=2, ram_gb=3), headers=auth)
+    assert r.status_code == 200
+    data = r.json()
+    assert any("No exact match" in w for w in data["warnings"])
+    ecs = next(ln for ln in data["lines"] if ln["kind"] == "ecs")
+    assert "asked 2 vCPU / 3 GB" in ecs["note"]
+    # Y en el snapshot, que es lo que exporta el Excel.
+    guardada = client.get(f"/api/quote/{data['id']}", headers=auth).json()
+    ecs_g = next(ln for ln in guardada["lines"] if ln["kind"] == "ecs")
+    assert "asked 2 vCPU / 3 GB" in ecs_g["note"]
+
+
 def test_pedir_por_specs_sin_credenciales_es_400_y_lo_explica(client, auth):
     """Los specs salen de la API de ECS: sin cuenta no hay de dónde sacarlos.
 

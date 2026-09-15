@@ -263,6 +263,28 @@ def build_lines(req: EcsQuoteRequest) -> list[QuoteLine]:
     return lines
 
 
+def anotar_flavor(result: QuoteResult, notas: list[str], salvedad: str | None) -> None:
+    """Deja en la cotización cómo se eligió el flavor cuando vino por vCPU/RAM.
+
+    El resolver explica en `notas` por qué eligió ese y no otro ("No exact
+    match…", "asked 2 vCPU / 3 GB — quoted 2 vCPU / 4 GB", "t7 is cheaper but
+    burstable"). Eso llegaba a la respuesta JSON y nada más: el snapshot que
+    se guarda y el Excel que se manda al cliente salían mudos —cotizaban 4 GB
+    cuando se pidieron 3 y no lo decían. Va como warning (bloque Notes del pie)
+    y, lo que describe al flavor en sí, como nota de la fila de ECS.
+    """
+    result.warnings.extend(notas)
+    partes = [salvedad] if salvedad else []
+    partes.extend(n for n in notas if n.startswith("asked "))
+    if not partes:
+        return
+    ecs = next((ln for ln in result.lines if ln.kind == "ecs"), None)
+    if ecs is None:
+        return
+    # Sin pisar lo que el rating ya anotó ("currency inferred…").
+    ecs.note = " · ".join(partes + ([ecs.note] if ecs.note else []))
+
+
 def quote_ecs(req: EcsQuoteRequest, client=None, allow_bss: bool = True) -> QuoteResult:
     """Valida, arma y cotiza. Lanza QuoteError si el pedido está mal."""
     req.validate()

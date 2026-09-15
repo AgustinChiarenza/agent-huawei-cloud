@@ -36,6 +36,7 @@ from .quote_service import (
     Disk,
     EcsQuoteRequest,
     QuoteError,
+    anotar_flavor,
     build_lines,
 )
 
@@ -227,17 +228,11 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
         # pidió 16 y no lo dice.
         eleccion = it.flavor_choice or {}
         notas = eleccion.get("notas") or []
-        for nota in notas:
-            total.warnings.append(f"{it.name}: {nota}")
-        breve_elegido = eleccion.get("elegido") or {}
-        partes: list[str] = []
-        if breve_elegido.get("salvedad"):
-            partes.append(breve_elegido["salvedad"])
-        partes.extend(n for n in notas if n.startswith("asked "))
-        if partes:
-            ecs = next((ln for ln in lns if ln.kind == "ecs"), None)
-            if ecs is not None:
-                ecs.note = " · ".join(partes)
+        # Mismo criterio que un paquete suelto (`anotar_flavor`), sobre las
+        # líneas de ESTE servidor y con su nombre delante en los warnings.
+        parcial = QuoteResult(lines=lns)
+        anotar_flavor(parcial, notas, (eleccion.get("elegido") or {}).get("salvedad"))
+        total.warnings.extend(f"{it.name}: {nota}" for nota in parcial.warnings)
 
     for nombre, motivo in errores:
         total.warnings.append(f"{nombre}: not quoted — {motivo}")
