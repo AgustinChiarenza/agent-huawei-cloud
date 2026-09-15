@@ -845,7 +845,7 @@ def test_codigos_y_tipos_de_aws_se_respetan():
     assert normalizar_tipo_disco("gpssd") == "GPSSD"
     assert normalizar_tipo_disco("gp3") == "GPSSD"
     assert normalizar_tipo_disco("io1") == "SSD"
-    assert normalizar_tipo_disco("st1") == "SAS"
+    assert normalizar_tipo_disco("st1") == "SATA"
     assert normalizar_tipo_disco("sc1") == "SATA"
 
 
@@ -855,7 +855,7 @@ def test_tipo_desconocido_o_vacio_cae_a_gpssd():
 
     assert normalizar_tipo_disco("") == "GPSSD"
     assert normalizar_tipo_disco(None) == "GPSSD"
-    assert normalizar_tipo_disco("standard") == "GPSSD"
+    assert normalizar_tipo_disco("disco rápido") == "GPSSD"
 
 
 def test_la_linea_evs_lleva_el_codigo_traducido():

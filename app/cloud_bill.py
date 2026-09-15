@@ -24,60 +24,50 @@ from .quote_pricing import (
 from .quote_service import (
     DEFAULT_DISK_TYPE,
     DEFAULT_SYSTEM_DISK_GB,
+    VOLUME_TYPES,
     Disk,
     QuoteError,
     build_lines,
+    normalize_disk_type,
 )
 
 logger = logging.getLogger(__name__)
 
 
-# Tipos de disco EVS: código de BSS ← nombre comercial de Huawei ← tipo de AWS.
-# Medido en producción: "40 GB high I/O" el modelo lo mandó como spec=SSD, que
-# en Huawei es *Ultra-high I/O* (0.175 USD/GB/mes) — el usuario quería General
-# Purpose SSD (0.095) y la calculadora pública le daba 3.80, no 7.01. El
-# nombre comercial no coincide con el código, así que la traducción vive acá y
-# no en la cabeza del modelo.
-_TIPOS_DISCO = {"SATA", "SAS", "GPSSD", "SSD", "ESSD", "GPSSD2", "ESSD2"}
+# Tipos de disco EVS. `quote_service.normalize_disk_type` ya traduce códigos,
+# alias exactos ("high io") y tipos de EBS, pero lo que no reconoce lo devuelve
+# en mayúsculas tal cual — y BSS no ratea "HIGH I/O (SSD)". Medido en
+# producción: "40 GB high I/O" el modelo lo mandó como spec=SSD, que en Huawei
+# es *Ultra-high I/O* (0.175 USD/GB/mes); el usuario quería General Purpose SSD
+# (0.095) y la calculadora pública le daba 3.80, no 7.01. Acá se agrega una
+# pasada por contenido ("ultra" antes que "high", porque "ultra-high" contiene
+# a las dos) y el default GPSSD para lo que siga sin reconocerse.
 _ALIAS_DISCO: list[tuple[str, str]] = [
-    # Nombres comerciales de Huawei (consola y calculadora). Orden importa:
-    # "ultra-high" tiene que ganar antes que "high".
     ("ultra", "SSD"),
     ("extreme", "ESSD"),
-    ("general purpose", "GPSSD"),
-    ("general-purpose", "GPSSD"),
-    ("high i/o", "SAS"),
-    ("high io", "SAS"),
-    ("high-io", "SAS"),
+    ("general", "GPSSD"),
+    ("high", "SAS"),
     ("common", "SATA"),
-    # Tipos de EBS de AWS.
-    ("gp3", "GPSSD"), ("gp2", "GPSSD"),
-    ("io2", "SSD"), ("io1", "SSD"),
-    ("st1", "SAS"), ("sc1", "SATA"),
 ]
 
 
 def normalizar_tipo_disco(spec: str | None) -> str:
     """Lleva lo que mandó el modelo a un código de EVS que BSS ratea.
 
-    Un código ya válido pasa tal cual. Un nombre comercial o un tipo de AWS se
-    traduce. Cualquier otra cosa (vacío, "disco", "standard") cae al default
-    del cotizador: GPSSD, el criterio del usuario para todo lo que no se pida
-    explícito.
+    Código válido, alias o tipo de AWS → lo que diga quote_service. Un texto
+    libre que nombre el tipo ("High I/O", "ultra-high", "general purpose ssd
+    v1") → por contenido. Cualquier otra cosa → GPSSD, el criterio del usuario
+    para todo lo que no se pida explícito.
     """
-    crudo = (spec or "").strip()
-    if not crudo:
-        return DEFAULT_DISK_TYPE
-    codigo = crudo.upper().replace(" ", "")
-    if codigo in _TIPOS_DISCO:
+    codigo = normalize_disk_type(spec)
+    if codigo in VOLUME_TYPES:
         return codigo
-    bajo = crudo.lower()
+    bajo = (spec or "").lower()
     for alias, tipo in _ALIAS_DISCO:
         if alias in bajo:
             return tipo
-    logger.info("evs: tipo de disco %r no reconocido — se cotiza %s", crudo, DEFAULT_DISK_TYPE)
+    logger.info("evs: tipo de disco %r no reconocido — se cotiza %s", spec, DEFAULT_DISK_TYPE)
     return DEFAULT_DISK_TYPE
-
 
 
 @dataclass
