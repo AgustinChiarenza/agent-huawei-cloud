@@ -140,21 +140,32 @@ def _region_text(region: str) -> str:
     return _REGION_LABEL.get(region, region)
 
 
-def _periodo(result: QuoteResult) -> str:
+def _modo(result: QuoteResult, ln: QuoteLine | None = None) -> tuple[str, int | None, int]:
+    """(billing_mode, period_type, period_num) de una línea: el suyo si el
+    pricer lo dejó escrito, si no el de la cotización (snapshots viejos). En
+    un inventario "mixed" la cotización no sabe cuál servidor es prepago; la
+    línea sí."""
+    if ln is not None and ln.billing_mode:
+        return ln.billing_mode, ln.period_type, ln.period_num or 1
+    return result.billing_mode, result.period_type, result.period_num or 1
+
+
+def _periodo(result: QuoteResult, ln: QuoteLine | None = None) -> str:
     """Lo que compra una línea en este modo: "730 hours" en pago por uso, "1
     year" / "3 months" en prepago. El `amount` prepago es el total DEL PERIODO;
     escribirle "730 hours" al lado lo hace leer como un mensual que no es."""
-    if result.billing_mode == "prepaid" and result.period_type is not None:
-        n = result.period_num or 1
-        per = _PERIOD_LABEL.get(result.period_type, str(result.period_type))
+    modo, period_type, n = _modo(result, ln)
+    if modo == "prepaid" and period_type is not None:
+        per = _PERIOD_LABEL.get(period_type, str(period_type))
         return f"{n} {per}" + ("s" if n != 1 else "")
     return f"{HOURS_PER_MONTH} hours"
 
 
-def _mode_text(result: QuoteResult) -> str:
-    txt = _MODE_LABEL.get(result.billing_mode, result.billing_mode)
-    if result.billing_mode == "prepaid" and result.period_type is not None:
-        txt += f" ({_periodo(result)})"
+def _mode_text(result: QuoteResult, ln: QuoteLine | None = None) -> str:
+    modo, period_type, _ = _modo(result, ln)
+    txt = _MODE_LABEL.get(modo, modo)
+    if modo == "prepaid" and period_type is not None:
+        txt += f" ({_periodo(result, ln)})"
     return txt
 
 
@@ -504,12 +515,12 @@ def _build_detailed_sheet(wb: Workbook, result: QuoteResult, name: str, region: 
     _cabecera(ws, cols)
 
     productos = _productos(result)
-    periodo = _periodo(result)
     row = 3
     for p in productos:
         orig, desc, final = _precios(p)
         sin_precio = not p.cotizado
-        billing = _BILLING_SIN_PRECIO.get(p.status, "Not quoted") if sin_precio else _mode_text(result)
+        billing = (_BILLING_SIN_PRECIO.get(p.status, "Not quoted") if sin_precio
+                   else _mode_text(result, p.lineas[0]))
         _fila_producto(ws, row, [
             p.nombre, p.servicio, _region_text(region),
             p.lineas[0].availability_zone or "General AZ", billing, p.qty,
@@ -519,7 +530,7 @@ def _build_detailed_sheet(wb: Workbook, result: QuoteResult, name: str, region: 
         for ln in p.lineas:
             o, d, f = _precios(ln)
             etiqueta = _KIND_LABEL.get(ln.kind, ln.kind)
-            detalle = _detalle(ln, periodo)
+            detalle = _detalle(ln, _periodo(result, ln))
             nota = _nota(ln)
             if ln.amount is None:
                 # Sin precio: se dice por qué, y en la columna de precio no va
@@ -588,7 +599,6 @@ def _build_simplified_sheet(wb: Workbook, result: QuoteResult, name: str, region
     _cabecera(ws, cols)
 
     productos = _productos(result)
-    periodo = _periodo(result)
     row = 3
     for p in productos:
         orig, desc, final = _precios(p)
@@ -598,10 +608,16 @@ def _build_simplified_sheet(wb: Workbook, result: QuoteResult, name: str, region
         # muestra la calculadora (por unidad comprada, no por hora).
         unit = round(orig / qty, 2) if orig is not None and qty else None
         unit_desc = round(final / qty, 2) if final is not None and qty else None
-        specs = "; ".join(_detalle(ln, periodo) + (f" — {_corta(_nota(ln))}" if _nota(ln) else "")
+        specs = "; ".join(_detalle(ln, _periodo(result, ln))
+                          + (f" — {_corta(_nota(ln))}" if _nota(ln) else "")
                           for ln in p.lineas)
-        unidad = "Per hour" if not sin_precio else ""
-        billing = _BILLING_SIN_PRECIO.get(p.status, "Not quoted") if sin_precio else _mode_text(result)
+        # La calculadora escribe la unidad de compra: por hora en pago por uso,
+        # el periodo en prepago.
+        unidad = "" if sin_precio else (
+            "Per hour" if _modo(result, p.lineas[0])[0] != "prepaid"
+            else f"Per {_periodo(result, p.lineas[0])}")
+        billing = (_BILLING_SIN_PRECIO.get(p.status, "Not quoted") if sin_precio
+                   else _mode_text(result, p.lineas[0]))
         ws.row_dimensions[row].height = _ALTO_SIMPLIFICADO
         valores = [p.nombre, p.servicio, _region_text(region),
                    p.lineas[0].availability_zone or "General AZ", billing, qty, unidad, qty,

@@ -112,13 +112,14 @@ def build_quote_lines(items: list[BillItem], region: str,
     passthrough: list[QuoteLine] = []
     not_covered: list[QuoteLine] = []
 
-    for item in items:
+    grupos = _grupos_unicos(items)
+    for item, grupo in zip(items, grupos, strict=True):
         if item.is_passthrough:
             _add_passthrough(passthrough, item, region)
             continue
 
         if item.kind == "ecs":
-            _build_ecs(cotizables, passthrough, item, region, resolve_flavor)
+            _build_ecs(cotizables, passthrough, item, region, resolve_flavor, grupo)
         elif item.kind == "evs":
             cotizables.append(QuoteLine(
                 kind="evs", spec=normalizar_tipo_disco(item.spec), region=region,
@@ -564,8 +565,26 @@ def _es_burstable(spec: str) -> bool:
     return "flex" in spec.lower()
 
 
+def _grupos_unicos(items: list[BillItem]) -> list[str]:
+    """Nombre de grupo (servidor) para cada item, único aunque el label se
+    repita. Dos filas del bill "EC2 t3.medium" son dos servidores: con el
+    mismo `group` el Excel las fundía en un solo producto "ECS 1" con dos
+    sub-líneas de ECS, y el lector veía un servidor donde hay dos."""
+    repetidos = {it.label for i, it in enumerate(items)
+                 if any(o.label == it.label for o in items[:i])}
+    visto: dict[str, int] = {}
+    out: list[str] = []
+    for it in items:
+        if it.label in repetidos:
+            visto[it.label] = visto.get(it.label, 0) + 1
+            out.append(f"{it.label} #{visto[it.label]}")
+        else:
+            out.append(it.label)
+    return out
+
+
 def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
-               region: str, resolve_flavor) -> None:
+               region: str, resolve_flavor, grupo: str = "") -> None:
     """Resuelve el flavor de Huawei para un ECS y arma las líneas."""
     if resolve_flavor is None or item.vcpus is None or item.ram_gb is None:
         _add_passthrough(passthrough, item, region)
@@ -597,7 +616,7 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
         lns = [ln for ln in lns if ln.kind != "evs"
                or not ln.label.startswith("System disk")]
     for ln in lns:
-        ln.group = item.label
+        ln.group = grupo or item.label
         # Solo la línea de compute lleva el source_cost del item original.
         # Las líneas auto-generadas (system disk, windows_license) no existen
         # en la factura de origen — ponerles el mismo source_cost infla

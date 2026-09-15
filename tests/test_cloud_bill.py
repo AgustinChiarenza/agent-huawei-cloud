@@ -863,3 +863,26 @@ def test_la_linea_evs_lleva_el_codigo_traducido():
     cot, _, _ = build_quote_lines(items, "la-south-2")
     assert cot[0].spec == "SAS"
     assert cot[0].size == 40
+
+
+def test_dos_filas_del_bill_con_el_mismo_label_son_dos_servidores_distintos():
+    """Dos "EC2 t3.medium" en la factura son dos instancias. Con el mismo
+    `group` el Excel las fundía en un solo producto "ECS 1" con dos
+    sub-líneas de ECS y el lector veía un servidor donde hay dos."""
+    from app import flavor_resolver as fr
+    from app.cloud_bill import build_quote_lines
+
+    def resolve_flavor(region, vcpus, ram_gb, os_type="linux", **kw):
+        elegido = fr.Candidato(fr.FlavorSpec("x0.2u.4g", 2, 4.0, "advanced_smb"), 0.046, "USD")
+        return fr.Resolucion(elegido=elegido)
+
+    items = [
+        BillItem(kind="ecs", label="EC2 t3.medium", vcpus=2, ram_gb=4, source_cost=30.0, source_ref="row 1"),
+        BillItem(kind="ecs", label="EC2 t3.medium", vcpus=2, ram_gb=4, source_cost=30.0, source_ref="row 2"),
+        BillItem(kind="ecs", label="EC2 m5.large", vcpus=2, ram_gb=8, source_cost=70.0, source_ref="row 3"),
+    ]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", resolve_flavor)
+    grupos = [ln.group for ln in cotizables if ln.kind == "ecs"]
+    assert grupos == ["EC2 t3.medium #1", "EC2 t3.medium #2", "EC2 m5.large"]
+    # El disco de cada instancia queda con su instancia, no con la homónima.
+    assert {ln.group for ln in cotizables} == set(grupos)

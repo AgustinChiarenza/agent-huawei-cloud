@@ -270,6 +270,14 @@ class QuoteLine:
     status: str = ""           # "" | "QUOTED" | "PASSTHROUGH" | "NOT_COVERED"
     source_cost: float = 0.0   # Costo original de esta línea en la factura de origen.
     arch: str = ""             # Arquitectura del flavor: "x86_64" | "aarch64"
+    # Con qué modo se rateó ESTA línea (lo pone `price_package`). Un inventario
+    # puede mezclar servidores prepagos y por demanda: la cotización entera
+    # queda "mixed" y sin esto el Excel no puede decir cuál es cuál, ni si
+    # el importe de la fila es de 730 horas o de un año. "" = el de la
+    # cotización (snapshots viejos).
+    billing_mode: str = ""
+    period_type: int | None = None
+    period_num: int | None = None
 
     @property
     def line_id(self) -> str:
@@ -894,6 +902,10 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
     """
     result = QuoteResult(lines=lines, billing_mode=billing_mode,
                          period_type=period_type, period_num=period_num)
+    for ln in lines:
+        ln.billing_mode = billing_mode
+        ln.period_type = period_type
+        ln.period_num = period_num
 
     ok = False
     if allow_bss:

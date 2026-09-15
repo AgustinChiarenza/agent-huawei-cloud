@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from app import quote_export, quote_fleet
 from app.database import Base, engine
 from app.main import app
+from app.quote_pricing import PERIOD_YEAR
 
 
 @pytest.fixture(autouse=True)
@@ -240,3 +241,26 @@ def test_la_api_guarda_y_exporta_la_infra(client, auth):
 def test_la_api_de_infra_exige_login(client):
     r = client.post("/api/quote/fleet", json={"region": "la-south-2", "items": INVENTARIO})
     assert r.status_code == 401
+
+
+def test_en_un_inventario_mixto_cada_servidor_dice_su_modo_en_el_excel():
+    """La cotización entera es "mixed", pero el lector necesita saber cuál
+    servidor es prepago y cuál por demanda: el modo va por línea y el Excel
+    lo escribe por producto — y a la sub-línea prepaga no le pone "730 hours"
+    al lado de un importe que es del año."""
+    items = [
+        {"name": "web", "qty": 1, "flavor": "s6.large.2",
+         "system_disk": {"size_gb": 40}, "billing_mode": "on_demand"},
+        {"name": "db", "qty": 1, "flavor": "s6.xlarge.4",
+         "system_disk": {"size_gb": 80}, "billing_mode": "prepaid",
+         "period_type": PERIOD_YEAR, "period_num": 1},
+    ]
+    flota = quote_fleet.quote_fleet(items, region="la-south-2", allow_bss=False)
+    ws = _hoja(flota.result)
+    filas = list(ws.iter_rows(min_row=3))
+    web = next(f for f in filas if f[1].value == "web")
+    db = next(f for f in filas if f[1].value == "db")
+    assert web[4].value == "Pay-per-use"
+    assert db[4].value == "Yearly/Monthly (1 year)"
+    sub_db = filas[filas.index(db) + 1]
+    assert "1 year" in sub_db[1].value and "730 hours" not in sub_db[1].value
