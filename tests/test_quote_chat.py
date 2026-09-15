@@ -267,3 +267,135 @@ async def test_estimar_costo_plan_delega_en_cost_estimate(monkeypatch):
     user_ctx.set_conversation_id(41)
     r = await local_tools.ejecutar("estimar_costo_plan", {"conversation_id": 999})
     assert r["ok"] and vistos == [41]
+
+
+# --- Pedir una cotización tiene que terminar en la tool ----------------------
+# Regresión de la falla real (conversación 10, 2026-09-15): el mismo pedido
+# "cotizame esto en un excel" un turno llamó cotizar_factura y el siguiente no.
+# El loop devolvió None, el turno cayó al modelo sin tools, y ése inventó una
+# tabla de precios, un link https://cloud-copilot/...xlsx y después dijo tres
+# veces "no puedo generar archivos".
+
+
+def test_es_pedido_cotizacion():
+    assert mcp_client.es_pedido_cotizacion("Me cotizas esto en un excel porfa")
+    assert mcp_client.es_pedido_cotizacion("cuánto me saldría una s6.large.2?")
+    assert mcp_client.es_pedido_cotizacion("pasame el presupuesto")
+    # "precio" o "vcpu" sueltos abren el agente (needs_tool) pero no obligan a cotizar.
+    assert not mcp_client.es_pedido_cotizacion("qué precio tiene el dólar hoy")
+    assert not mcp_client.es_pedido_cotizacion("listame las ECS")
+
+
+def _agente_sin_mcp(monkeypatch):
+    from app.agent import tools as agent_tools
+
+    async def sin_catalogo(*a, **kw):
+        return []
+
+    monkeypatch.setattr(mcp_client, "_hwc_ops_allowed", lambda: True)
+    monkeypatch.setattr(mcp_client, "AGENT_SUBAGENTS", False)
+    monkeypatch.setattr(agent_tools, "tools_disponibles", sin_catalogo)
+
+
+@pytest.mark.asyncio
+async def test_si_cotizo_de_cabeza_se_reintenta_forzando_la_tool(monkeypatch):
+    from app.agent import loop as agent_loop
+
+    llamadas = []
+
+    async def falso_loop(mensajes, herramientas, ejecutar, **kw):
+        llamadas.append(kw.get("tool_choice_inicial"))
+        if len(llamadas) == 1:
+            # Primera vuelta: el modelo no llamó nada y escribió precios.
+            return agent_loop.Resultado(texto="WAF 182.50 USD/mes, total 231.99 USD", pasos=[])
+        return agent_loop.Resultado(
+            texto="Listo: /api/quote/7/export.xlsx",
+            pasos=[agent_loop.Paso("cotizar_factura", {}, True, "{}", 10)],
+        )
+
+    _agente_sin_mcp(monkeypatch)
+    monkeypatch.setattr(agent_loop, "correr", falso_loop)
+
+    r = await mcp_client._correr_agente("Me cotizas esto en un excel porfa")
+    assert r["status"] == "success"
+    assert r["tools"] == ["cotizar_factura"]
+    # La segunda vuelta va con la tool forzada, la primera no.
+    assert llamadas[0] is None
+    assert llamadas[1] == {"type": "function", "function": {"name": "cotizar_factura"}}
+
+
+@pytest.mark.asyncio
+async def test_si_ni_forzada_cotiza_no_cae_al_modelo_sin_tools(monkeypatch):
+    """Devolver None acá es lo que dejaba responder al modelo sin tools."""
+    from app.agent import loop as agent_loop
+
+    async def falso_loop(mensajes, herramientas, ejecutar, **kw):
+        return agent_loop.Resultado(texto="Total mensual: 231.99 USD", pasos=[])
+
+    _agente_sin_mcp(monkeypatch)
+    monkeypatch.setattr(agent_loop, "correr", falso_loop)
+
+    r = await mcp_client._correr_agente("cotizame un WAF y una ECS en un excel")
+    assert r is not None
+    assert r["status"] == "error"
+    assert "NO se generó ninguna cotización" in r["result"]
+
+
+@pytest.mark.asyncio
+async def test_una_repregunta_no_se_fuerza(monkeypatch):
+    """«cotizame unas máquinas grandes» → preguntar cuántas y de qué tamaño
+    está bien; forzar la tool ahí cotizaría con datos inventados."""
+    from app.agent import loop as agent_loop
+
+    vueltas = []
+
+    async def falso_loop(mensajes, herramientas, ejecutar, **kw):
+        vueltas.append(1)
+        return agent_loop.Resultado(texto="¿Cuántas máquinas y de cuántos vCPU/RAM cada una?", pasos=[])
+
+    _agente_sin_mcp(monkeypatch)
+    monkeypatch.setattr(agent_loop, "correr", falso_loop)
+
+    r = await mcp_client._correr_agente("cotizame unas máquinas grandes")
+    assert len(vueltas) == 1
+    assert r["status"] == "success"
+    assert "vCPU" in r["result"]
+
+
+@pytest.mark.asyncio
+async def test_si_el_tool_choice_forzado_rompe_se_insiste_sin_forzar(monkeypatch):
+    """No todos los modelos de MaaS aceptan tool_choice con función fija."""
+    from app.agent import loop as agent_loop
+
+    llamadas = []
+
+    async def falso_loop(mensajes, herramientas, ejecutar, **kw):
+        llamadas.append(kw.get("tool_choice_inicial"))
+        if len(llamadas) == 1:
+            return agent_loop.Resultado(texto="Total: 231.99 USD", pasos=[])
+        if kw.get("tool_choice_inicial") is not None:
+            raise ValueError("400: tool_choice not supported")
+        return agent_loop.Resultado(
+            texto="ok", pasos=[agent_loop.Paso("cotizar_factura", {}, True, "{}", 10)],
+        )
+
+    _agente_sin_mcp(monkeypatch)
+    monkeypatch.setattr(agent_loop, "correr", falso_loop)
+
+    r = await mcp_client._correr_agente("cotizame esto en excel")
+    assert r["status"] == "success"
+    assert llamadas == [None, {"type": "function", "function": {"name": "cotizar_factura"}}, None]
+
+
+def test_un_link_de_excel_inventado_se_reemplaza_por_el_aviso():
+    from app.agent import loop as agent_loop
+
+    texto = ("Archivo generado: [cotizacion.xlsx](https://cloud-copilot/cotizacion/waf.xlsx)\n"
+             "y también /api/quote/abc/export.xlsx")
+    limpio = agent_loop.limpiar_urls_inventadas(texto)
+    assert "cloud-copilot" not in limpio
+    assert "/api/quote/abc" not in limpio
+    assert limpio.count("⚠️ Excel no generado") == 2
+    # El link real —relativo o absoluto— se deja tal cual.
+    real = "Listo: /api/quote/7/export.xlsx y https://localhost/api/quote/7/export.xlsx"
+    assert agent_loop.limpiar_urls_inventadas(real) == real

@@ -365,3 +365,23 @@ def test_normalizar_salida_respeta_las_formas_conocidas():
     assert agent_loop._normalizar_salida("t", {"status": "ok", "result": "r"}) == {"status": "success", "result": "r"}
     assert agent_loop._normalizar_salida("t", {"status": "skipped", "result": "r"})["status"] == "skipped"
     assert agent_loop._normalizar_salida("t", {"ok": False, "error": "e"}) == {"status": "error", "result": "e"}
+
+
+async def test_tool_choice_inicial_solo_en_la_primera_vuelta(modelo):
+    """Forzada en todas las vueltas, el modelo nunca podría cerrar con texto."""
+    modelo["respuestas"] = [_pide("ecs_list_servers"), _responde("listo")]
+    forzada = {"type": "function", "function": {"name": "ecs_list_servers"}}
+    vistos = []
+
+    async def fake(messages, model=None, temperature=0.7, tools=None, tool_choice=None):
+        vistos.append(tool_choice)
+        return modelo["respuestas"].pop(0), {"total_tokens": 1}
+
+    agent_loop.maas_client.chat_completion_message = fake
+
+    async def ejecutar(nombre, args):
+        return {"status": "success", "result": []}
+
+    res = await _correr(ejecutar, tool_choice_inicial=forzada)
+    assert res.tools_usadas == ["ecs_list_servers"]
+    assert vistos == [forzada, "auto"]

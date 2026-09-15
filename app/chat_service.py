@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session
 
 from . import maas_client, mcp_client, region_validator, terraform_executor, tf_hcl_check, tracing
+from .agent import loop as agent_loop
 from .models import Agent, Conversation, Message, ToolLog
 from .schemas import (
     ChatRequest,
@@ -226,6 +227,10 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     except Exception as e:
         logger.error("MaaS call failed: %r", e)
         answer = f"Error al consultar el modelo: {e}"
+
+    # El modelo sin tools no tiene guard: si escribió un link de Excel que no
+    # existe, se cambia por el aviso antes de guardar y de mostrar.
+    answer = agent_loop.limpiar_urls_inventadas(answer)
 
     # --- Save assistant message ---
     assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
@@ -826,6 +831,9 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         return
 
     answer = "".join(answer_parts)
+    # Los tokens ya salieron, pero el `done` trae la respuesta final y el chat
+    # la reemplaza con ésa: el link inventado no queda ni en pantalla ni en DB.
+    answer = agent_loop.limpiar_urls_inventadas(answer)
 
     file_set = terraform_executor.parse_file_output(answer)
     nota_region = _nota_region_invalida(file_set.files) if file_set.files else None

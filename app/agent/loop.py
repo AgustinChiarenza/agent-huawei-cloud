@@ -86,6 +86,38 @@ def _url_inventada(texto: str, pasos: list[Paso]) -> bool:
     return any(not _RE_URL_REAL.match(u) for u in urls)
 
 
+# El modelo también inventa links que no son de esta app: en producción
+# escribió "https://cloud-copilot/cotizacion/waf.xlsx". Cualquier URL a un
+# .xlsx/.csv que no sea /api/quote/N/export.xlsx es inventada por construcción:
+# el único Excel que existe es el que guarda el cotizador.
+_RE_URL_ARCHIVO = re.compile(r"\S*https?://\S+\.(?:xlsx|csv)\)?", re.IGNORECASE)
+_AVISO_URL_INVENTADA = "⚠️ Excel no generado — para generarlo, pedí cotizar_factura con los items."
+
+
+def limpiar_urls_inventadas(texto: str) -> str:
+    """Reemplaza links de Excel que no existen por un aviso claro.
+
+    Se aplica a la respuesta final del chat, no sólo dentro del loop: cuando el
+    turno no pasó por el loop (o su texto se descartó), el modelo sin tools es
+    el que escribe la respuesta, y no tiene ningún guard.
+    """
+    if not texto:
+        return texto
+
+    def _salvo_real(m: re.Match) -> str:
+        # Un link absoluto al export real (https://host/api/quote/7/export.xlsx)
+        # se deja: es el mismo archivo que ofrece el botón.
+        return m.group(0) if _RE_URL_REAL.search(m.group(0)) else _AVISO_URL_INVENTADA
+
+    texto = _RE_URL_ARCHIVO.sub(_salvo_real, texto)
+    if _url_inventada(texto, []):
+        texto = _RE_URL_QUOTE.sub(
+            lambda m: m.group(0) if _RE_URL_REAL.match(m.group(0)) else _AVISO_URL_INVENTADA,
+            texto,
+        )
+    return texto
+
+
 # Frases con las que el modelo afirma haber hecho algo que sólo una tool puede
 # hacer. Medido en producción: ante "tenés las credenciales, probá" contestó
 # "Acabo de usar tus credenciales para consultar en tiempo real la tarifa de
@@ -207,6 +239,7 @@ async def correr(
     max_pasos: int = MAX_PASOS,
     max_segundos: float = MAX_SEGUNDOS,
     on_paso: Callable[[Paso], None] | None = None,
+    tool_choice_inicial: str | dict | None = None,
 ) -> Resultado:
     """Corre el ciclo pedir → ejecutar → devolver hasta que el modelo termine.
 
@@ -218,6 +251,11 @@ async def correr(
     persistir la traza a medida que ocurre: sin esto, una corrida larga se ve
     como "running, 0 pasos" hasta que termina, que es justo cuando ya no sirve
     mirarla.
+
+    `tool_choice_inicial` fuerza una tool concreta SÓLO en la primera vuelta
+    (después vuelve a "auto"): si se forzara en todas, el modelo nunca podría
+    cerrar con texto y el turno se agotaría por pasos. Se usa cuando el pedido
+    exige una tool —cotizar— y el modelo, dejado a su criterio, no la llamó.
     """
     historial = list(messages)
     res = Resultado(texto="", model=model or maas_client.MAAS_DEFAULT_MODEL)
@@ -236,9 +274,15 @@ async def correr(
             logger.warning("agent.loop: cortado por tiempo tras %d pasos", paso_n)
             break
 
+        if not tools:
+            tool_choice = None
+        elif paso_n == 0 and tool_choice_inicial is not None:
+            tool_choice = tool_choice_inicial
+        else:
+            tool_choice = "auto"
         msg, uso = await maas_client.chat_completion_message(
             historial, model=model, temperature=temperature,
-            tools=tools or None, tool_choice="auto" if tools else None,
+            tools=tools or None, tool_choice=tool_choice,
         )
         res.tokens += int(uso.get("total_tokens") or 0)
 

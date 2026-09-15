@@ -628,6 +628,71 @@ _PROMPT_AGENTE = (
     "6. «qué es una EIP» → pregunta conceptual: respondé sin tools."
 )
 
+# Pedido de cotización: el usuario quiere números y el Excel. Es más angosto
+# que TOOL_KEYWORDS a propósito —"precio" o "vcpu" sueltos no obligan a nada—;
+# acá sólo entran las formas en que la gente pide que se le cotice algo.
+_RE_PEDIDO_COTIZACION = re.compile(
+    r"cotiz|presupuest|\bquote\b|cu[aá]nto (me )?(sale|cuesta|costar[ií]a|saldr[ií]a)|"
+    r"\bexcel\b|\bxlsx\b",
+    re.IGNORECASE,
+)
+
+# Señales de que el modelo cotizó "de cabeza": montos, mensualidades o un
+# archivo que sólo una tool puede producir. Una repregunta («¿cuántos vCPU?»)
+# no trae nada de esto y se deja pasar: preguntar antes de cotizar está bien.
+_RE_COTIZO_SIN_TOOL = re.compile(
+    r"\$\s?\d|\bUSD\b|/\s?mes\b|mensual|\.xlsx\b|\bexcel\b|\bcsv\b",
+    re.IGNORECASE,
+)
+
+_SIN_COTIZACION = (
+    "NO se generó ninguna cotización ni Excel en este turno: el cotizador "
+    "(cotizar_factura) no llegó a ejecutarse. Decíselo al usuario tal cual, "
+    "NO inventes precios ni tablas ni links, y pedile que repita el pedido "
+    "listando cada item con servicio, cantidad y tamaño."
+)
+
+_NUDGE_COTIZAR = (
+    "El usuario pidió una COTIZACIÓN. Es OBLIGATORIO llamar a `cotizar_factura` "
+    "con un item por renglón (kind, label, qty, size/vcpus/ram_gb según "
+    "corresponda). No respondas con texto, precios ni tablas: los precios y el "
+    "Excel salen de la tool. Si falta un dato, usá el default más razonable y "
+    "anotalo en `note`."
+)
+
+
+def es_pedido_cotizacion(mensaje: str) -> bool:
+    """¿El usuario pidió que se le cotice algo (y por ende el Excel)?"""
+    return bool(_RE_PEDIDO_COTIZACION.search(mensaje or ""))
+
+
+def _cotizo_sin_tool(texto: str) -> bool:
+    return bool(_RE_COTIZO_SIN_TOOL.search(texto or ""))
+
+
+async def _reintentar_cotizando(agent_loop, mensajes: list[dict], herramientas: list[dict],
+                                ejecutar, on_paso):
+    """Segunda vuelta con la tool forzada. Devuelve el Resultado del loop.
+
+    Primero con `tool_choice` apuntando a cotizar_factura (lo estándar de
+    OpenAI); si el backend de MaaS no lo acepta para este modelo, la llamada
+    rompe y se reintenta sólo con el aviso en el system prompt. Dos requests
+    como mucho, y sólo en el camino en que ya falló.
+    """
+    mensajes_forzados = list(mensajes)
+    mensajes_forzados.insert(1, {"role": "system", "content": _NUDGE_COTIZAR})
+    forzada = {"type": "function", "function": {"name": "cotizar_factura"}}
+    try:
+        return await agent_loop.correr(
+            mensajes_forzados, herramientas, ejecutar, on_paso=on_paso,
+            tool_choice_inicial=forzada,
+        )
+    except Exception as e:  # noqa: BLE001 — si el modelo no soporta forzar, se insiste sin forzar
+        logger.warning("agente: tool_choice forzado falló (%s); reintento con aviso solo", e)
+        return await agent_loop.correr(
+            mensajes_forzados, herramientas, ejecutar, on_paso=on_paso,
+        )
+
 
 async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
     """Corre el loop de tools sobre el MCP. None si no aplica (que siga el ruteo).
@@ -759,7 +824,24 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                          "ms": paso.ms, "label": legible})
 
         res = await agent_loop.correr(mensajes, herramientas, ejecutar, on_paso=_aviso)
+        cotizacion = es_pedido_cotizacion(user_message)
+        if not res.pasos and cotizacion and _cotizo_sin_tool(res.texto):
+            # Medido en producción: el mismo pedido ("cotizame esto en un
+            # excel") un turno llamó cotizar_factura y el siguiente no, y el
+            # modelo sin tools inventó precios, una URL de Excel falsa y después
+            # dijo tres veces "no puedo generar archivos". Cotizar sin la tool
+            # no es una opción: se vuelve a correr forzando la tool.
+            logger.warning("agente: cotizó sin tool — reintento forzando cotizar_factura")
+            res = await _reintentar_cotizando(agent_loop, mensajes, herramientas, ejecutar, _aviso)
         if not res.pasos:
+            if cotizacion:
+                # Que NO caiga al modelo sin tools: ése es el que alucina la
+                # tabla y el link. Si el modelo repreguntó (faltan vCPU, cantidad)
+                # esa pregunta es la respuesta; si insistió en cotizar de cabeza,
+                # la respuesta dice la verdad: no hubo cotización.
+                if res.texto and not _cotizo_sin_tool(res.texto):
+                    return {"status": "success", "result": res.texto}
+                return {"status": "error", "result": _SIN_COTIZACION}
             # El modelo no pidió ninguna tool: no es una consulta de infra. Si
             # además el MCP estaba vedado, la respuesta sigue siendo la de
             # siempre — decir por qué no se consultó la cuenta.
@@ -781,6 +863,10 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
         }
     except Exception as e:  # noqa: BLE001 — si falla, cae al ruteo de siempre
         logger.warning("agente: falló el loop (%s); sigo con el ruteo por regex", e)
+        # Un pedido de cotización tampoco cae al ruteo cuando el loop rompió:
+        # terminaría en el modelo sin tools, que inventa la planilla.
+        if es_pedido_cotizacion(user_message):
+            return {"status": "error", "result": _SIN_COTIZACION}
         # Con el MCP vedado no se cae al ruteo: ese ruteo termina consultando
         # hwc-ops, que es justo lo que la barrera de cuenta impide. Devolver el
         # skip acá deja el aislamiento igual de firme que antes de habilitar las
