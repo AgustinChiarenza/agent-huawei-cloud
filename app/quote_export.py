@@ -33,7 +33,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from .quote_pricing import HOURS_PER_MONTH, PERIOD_MONTH, PERIOD_YEAR, QuoteLine, QuoteResult, period_label
+from .quote_pricing import HOURS_PER_MONTH, PERIOD_MONTH, PERIOD_YEAR, QuoteLine, QuoteResult
 
 # --- Estilo: calcado del export de la calculadora ---------------------------
 # La calculadora usa 微软雅黑 (Microsoft YaHei). En Windows es la misma fuente
@@ -137,14 +137,20 @@ def _region_text(region: str) -> str:
 
 
 def _periodo(result: QuoteResult) -> str:
-    return period_label(result.billing_mode, result.period_type, result.period_num)
+    """Lo que compra una línea en este modo: "730 hours" en pago por uso, "1
+    year" / "3 months" en prepago. El `amount` prepago es el total DEL PERIODO;
+    escribirle "730 hours" al lado lo hace leer como un mensual que no es."""
+    if result.billing_mode == "prepaid" and result.period_type is not None:
+        n = result.period_num or 1
+        per = _PERIOD_LABEL.get(result.period_type, str(result.period_type))
+        return f"{n} {per}" + ("s" if n != 1 else "")
+    return f"{HOURS_PER_MONTH} hours"
 
 
 def _mode_text(result: QuoteResult) -> str:
     txt = _MODE_LABEL.get(result.billing_mode, result.billing_mode)
     if result.billing_mode == "prepaid" and result.period_type is not None:
-        per = _PERIOD_LABEL.get(result.period_type, str(result.period_type))
-        txt += f" ({result.period_num} {per})"
+        txt += f" ({_periodo(result)})"
     return txt
 
 
@@ -176,21 +182,28 @@ def _corta(nota: str) -> str:
         return nota
     primera = nota.split(" · ")[0].strip()
     if len(primera) > _NOTA_MAX:
-        primera = primera[:_NOTA_MAX - 1].rstrip() + "…"
+        # El "…" del corte ya dice que sigue; sumarle " (…)" lo duplicaba.
+        return primera[:_NOTA_MAX - 1].rstrip() + "…"
     if primera != nota.strip():
         primera += " (…)"
     return primera
 
 
-def _detalle(ln: QuoteLine) -> str:
-    """Descripción de una sub-línea: spec, tamaño y horas, como la calculadora
-    escribe "DeepSeek-V4-Pro | 100million tokens"."""
+# Servicios que se cobran por consumo (tráfico, requests), no por tiempo: no
+# llevan "730 hours" al lado.
+_KINDS_POR_CONSUMO = {"obs_bw", "dli", "cdn", "ga", "vod", "eg", "image_rec"}
+
+
+def _detalle(ln: QuoteLine, periodo: str) -> str:
+    """Descripción de una sub-línea: spec, tamaño y periodo, como la calculadora
+    escribe "DeepSeek-V4-Pro | 100million tokens". El periodo sólo va en una
+    línea con precio de Huawei: un costo de origen no compró 730 horas de nada."""
     partes = [ln.spec or _KIND_LABEL.get(ln.kind, ln.kind)]
     if ln.size is not None:
         unidad = _KIND_UNIT.get(ln.kind, "")
         partes.append(f"{ln.size} {unidad}".strip())
-    if ln.amount is not None and ln.kind not in ("obs_bw", "dli", "cdn", "ga", "vod", "eg", "image_rec"):
-        partes.append(f"{HOURS_PER_MONTH} hours")
+    if _precio_huawei(ln) and ln.kind not in _KINDS_POR_CONSUMO:
+        partes.append(periodo)
     return " | ".join(partes)
 
 
@@ -217,9 +230,15 @@ class _Producto:
             return "QUOTED"
         return self.lineas[0].status or "" if self.lineas else ""
 
-    def suma(self, campo: str) -> float | None:
-        vals = [getattr(ln, campo) for ln in self.lineas if getattr(ln, campo) is not None]
-        return round(sum(vals), 2) if vals else None
+    @property
+    def lineas_con_precio(self) -> list[QuoteLine]:
+        """Las que suman al precio del producto. Un producto cotizado suma SÓLO
+        sus precios de Huawei: si la ECS quedó passthrough (amount = costo de
+        AWS) y el disco sí se cotizó, sumar los dos da un número en rojo que
+        no es ni una cosa ni la otra."""
+        if self.cotizado:
+            return [ln for ln in self.lineas if _precio_huawei(ln)]
+        return [ln for ln in self.lineas if ln.amount is not None]
 
     @property
     def qty(self) -> int:
@@ -375,11 +394,18 @@ def _precios(ln_o_prod) -> tuple[float | None, float | None, float | None]:
     exactamente lo que la calculadora muestra en "Discount Amount".
     """
     if isinstance(ln_o_prod, _Producto):
-        final = ln_o_prod.suma("amount")
-        orig = ln_o_prod.suma("official_amount")
-    else:
-        final = ln_o_prod.amount
-        orig = ln_o_prod.official_amount
+        # Sumar los "original" línea por línea. Sumar `official_amount` crudo
+        # perdía el descuento en cuanto una sub-línea no lo traía: el original
+        # del producto quedaba por debajo del final y el descuento salía en 0
+        # mientras la sub-línea de abajo mostraba 20.
+        trios = [_precios(ln) for ln in ln_o_prod.lineas_con_precio]
+        if not trios:
+            return None, None, None
+        orig = round(sum(t[0] for t in trios), 2)
+        final = round(sum(t[2] for t in trios), 2)
+        return orig, round(orig - final, 2), final
+    final = ln_o_prod.amount
+    orig = ln_o_prod.official_amount
     if final is None:
         return None, None, None
     if orig is None or orig < final:
@@ -474,6 +500,7 @@ def _build_detailed_sheet(wb: Workbook, result: QuoteResult, name: str, region: 
     _cabecera(ws, cols)
 
     productos = _productos(result)
+    periodo = _periodo(result)
     row = 3
     for p in productos:
         orig, desc, final = _precios(p)
@@ -488,7 +515,7 @@ def _build_detailed_sheet(wb: Workbook, result: QuoteResult, name: str, region: 
         for ln in p.lineas:
             o, d, f = _precios(ln)
             etiqueta = _KIND_LABEL.get(ln.kind, ln.kind)
-            detalle = _detalle(ln)
+            detalle = _detalle(ln, periodo)
             nota = _nota(ln)
             if ln.amount is None:
                 # Sin precio: se dice por qué, y en la columna de precio no va
@@ -557,6 +584,7 @@ def _build_simplified_sheet(wb: Workbook, result: QuoteResult, name: str, region
     _cabecera(ws, cols)
 
     productos = _productos(result)
+    periodo = _periodo(result)
     row = 3
     for p in productos:
         orig, desc, final = _precios(p)
@@ -566,7 +594,7 @@ def _build_simplified_sheet(wb: Workbook, result: QuoteResult, name: str, region
         # muestra la calculadora (por unidad comprada, no por hora).
         unit = round(orig / qty, 2) if orig is not None and qty else None
         unit_desc = round(final / qty, 2) if final is not None and qty else None
-        specs = "; ".join(_detalle(ln) + (f" — {_corta(_nota(ln))}" if _nota(ln) else "")
+        specs = "; ".join(_detalle(ln, periodo) + (f" — {_corta(_nota(ln))}" if _nota(ln) else "")
                           for ln in p.lineas)
         unidad = "Per hour" if not sin_precio else ""
         billing = _BILLING_SIN_PRECIO.get(p.status, "Not quoted") if sin_precio else _mode_text(result)
@@ -592,6 +620,9 @@ def _build_simplified_sheet(wb: Workbook, result: QuoteResult, name: str, region
                        descuentos, negrita=True)
     if result.passthrough_totals:
         row = _totales(ws, row, "Not quoted (source cost)", result.passthrough_totals,
+                       precio_cols, ncols, {}, negrita=False, gris=True)
+    if result.not_covered_totals:
+        row = _totales(ws, row, "Not covered (no mapping)", result.not_covered_totals,
                        precio_cols, ncols, {}, negrita=False, gris=True)
     _pie(ws, row, result, region, created_at, ncols)
 

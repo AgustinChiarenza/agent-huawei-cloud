@@ -523,6 +523,64 @@ def test_export_no_pinta_de_rojo_un_costo_de_origen_sin_cotizar():
     assert wb.sheetnames[-1] == "Reconciliation"
 
 
+def test_export_el_descuento_del_producto_es_la_suma_del_de_sus_lineas():
+    """BSS devuelve `official_amount` para la ECS pero no para el disco. Sumar
+    los oficiales crudos daba un "original" del producto (100) menor que su
+    final (85): el descuento salía 15 arriba y 20 en la sub-línea de abajo."""
+    from app.quote_pricing import QuoteLine, QuoteResult
+    ecs = QuoteLine(kind="ecs", spec="x0.2u.4g.linux", region="la-south-2", qty=1, label="ECS",
+                    amount=80.0, official_amount=100.0, currency="USD", status="QUOTED", group="web")
+    evs = QuoteLine(kind="evs", spec="GPSSD", region="la-south-2", qty=1, size=40, label="EVS",
+                    amount=5.0, currency="USD", status="QUOTED", group="web")
+    r = QuoteResult(lines=[ecs, evs], quoted_totals={"USD": 85.0}, totals={"USD": 85.0})
+    ws = _wb(r)
+    prod = _fila(ws, "ECS 1")
+    assert (prod[6].value, prod[7].value, prod[8].value) == (105.0, 20.0, 85.0)
+    total = _fila(ws, "Total Price")
+    assert (total[6].value, total[7].value, total[8].value) == (105.0, 20.0, 85.0)
+
+
+def test_export_un_producto_cotizado_no_suma_el_costo_de_origen_de_una_linea_passthrough():
+    """En una migración la ECS puede quedar passthrough (amount = costo de AWS)
+    y el disco del mismo servidor cotizado en Huawei. El producto sumaba los
+    dos y los mostraba en rojo como precio de Huawei."""
+    from app.quote_pricing import QuoteLine, QuoteResult
+    ecs = QuoteLine(kind="ecs", spec="x0.2u.4g.linux", region="la-south-2", qty=1, label="ECS",
+                    amount=65.0, currency="USD", status="PASSTHROUGH", source_cost=65.0,
+                    source="cloud_bill", group="web")
+    evs = QuoteLine(kind="evs", spec="GPSSD", region="la-south-2", qty=1, size=40, label="EVS",
+                    amount=5.0, currency="USD", status="QUOTED", group="web")
+    r = QuoteResult(lines=[ecs, evs], quoted_totals={"USD": 5.0},
+                    passthrough_totals={"USD": 65.0}, totals={"USD": 70.0})
+    ws = _wb(r)
+    prod = _fila(ws, "ECS 1")
+    assert prod[8].value == 5.0
+    assert prod[8].font.color.rgb.endswith("CD2626")
+    # El costo de origen no compró horas de nada: sin "730 hours".
+    assert "730 hours" not in _fila(ws, "  ECS")[1].value
+    assert "730 hours" in _fila(ws, "  EVS")[1].value
+
+
+def test_export_en_prepago_la_sublinea_dice_el_periodo_y_no_730_horas():
+    """El `amount` prepago es el total del año; "730 hours" al lado lo hacía
+    leer como un mensual."""
+    from app.quote_pricing import PERIOD_YEAR, QuoteLine, QuoteResult
+    ln = QuoteLine(kind="ecs", spec="x0.2u.4g.linux", region="la-south-2", qty=1, label="ECS",
+                   amount=300.0, currency="USD", status="QUOTED")
+    r = QuoteResult(lines=[ln], billing_mode="prepaid", period_type=PERIOD_YEAR, period_num=1,
+                    quoted_totals={"USD": 300.0}, totals={"USD": 300.0})
+    sub = _fila(_wb(r), "  ECS")
+    assert "1 year" in sub[1].value and "730 hours" not in sub[1].value
+
+
+def test_export_una_nota_larga_recortada_no_duplica_los_puntos_suspensivos():
+    """Cortar en 140 y además agregar " (…)" dejaba "… (…)" al final."""
+    from app.quote_export import _corta
+    corta = _corta("x" * 200 + " · otra")
+    assert corta.endswith("…") and not corta.endswith("… (…)")
+    assert _corta("corta · otra") == "corta (…)"
+
+
 # --- Lenguaje coloquial: alias de disco y defaults --------------------------
 
 
