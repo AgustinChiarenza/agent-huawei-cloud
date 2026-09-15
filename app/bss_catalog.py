@@ -958,23 +958,36 @@ def save_catalog(catalog: dict, db_path: str | Path | None = None) -> Path:
 
 def load_prices(db_path: str | Path | None = None,
                 region: str = "") -> dict[str, tuple[float, str]]:
-    """Devuelve {resource_spec: (hourly_price, currency)} para una región."""
+    """Devuelve {resource_spec: (hourly_price, currency)} para una región.
+
+    Lee de la DB local y merguea _KNOWN_PRICES (specs que BSS no ratea
+    pero sí tienen precio de la calculadora pública — WAF, ELB, NAT, etc.).
+    Sin este merge, el cotizador offline no encuentra esos specs y reporta
+    "sin precio en catálogo".
+    """
     path = Path(db_path) if db_path else _DEFAULT_DB
-    if not path.exists():
-        return {}
-    conn = sqlite3.connect(str(path))
-    try:
-        # Filtrar por billing_mode='on_demand': la tabla prices tiene
-        # múltiples modos por spec/region y sin este filter se devuelve
-        # el último que aparece (podría ser reserved en vez de on-demand).
-        rows = conn.execute(
-            "SELECT resource_spec, hourly_price, currency FROM prices "
-            "WHERE region = ? AND billing_mode = 'on_demand'",
-            (region,),
-        ).fetchall()
-    finally:
-        conn.close()
-    return {spec: (price, cur) for spec, price, cur in rows if price is not None}
+    prices: dict[str, tuple[float, str]] = {}
+    if path.exists():
+        conn = sqlite3.connect(str(path))
+        try:
+            # Filtrar por billing_mode='on_demand': la tabla prices tiene
+            # múltiples modos por spec/region y sin este filter se devuelve
+            # el último que aparece (podría ser reserved en vez de on-demand).
+            rows = conn.execute(
+                "SELECT resource_spec, hourly_price, currency FROM prices "
+                "WHERE region = ? AND billing_mode = 'on_demand'",
+                (region,),
+            ).fetchall()
+        finally:
+            conn.close()
+        prices = {spec: (price, cur) for spec, price, cur in rows if price is not None}
+    # Merge de _KNOWN_PRICES — specs que no están en la DB pero sí tienen
+    # precio de la calculadora pública (WAF Cloud, ELB, NAT, ER, etc.).
+    for kp in _KNOWN_PRICES:
+        spec = kp["resource_spec"]
+        if spec not in prices:
+            prices[spec] = (kp["hourly_price"], kp.get("currency", "USD"))
+    return prices
 
 
 def load_flavors(db_path: str | Path | None = None,
