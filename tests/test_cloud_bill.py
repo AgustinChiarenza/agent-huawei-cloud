@@ -819,3 +819,47 @@ def test_des_va_a_cotizables():
     cot, pas, nc = build_quote_lines(items, "la-south-2")
     assert len(cot) == 1
     assert cot[0].kind == "des"
+
+
+# --- Tipo de disco: nombre comercial → código de BSS --------------------------
+
+
+def test_high_io_es_sas_y_no_ssd():
+    """Falla real: "40 GB high I/O" fue como spec=SSD (Ultra-high, 0.175/GB) y
+    la cotización dio 7.01 cuando la calculadora pública daba 3.80 (GPSSD)."""
+    from app.cloud_bill import normalizar_tipo_disco
+
+    assert normalizar_tipo_disco("High I/O") == "SAS"
+    assert normalizar_tipo_disco("high io") == "SAS"
+    assert normalizar_tipo_disco("Ultra-high I/O") == "SSD"
+    assert normalizar_tipo_disco("General Purpose SSD") == "GPSSD"
+    assert normalizar_tipo_disco("Common I/O") == "SATA"
+    assert normalizar_tipo_disco("Extreme SSD") == "ESSD"
+
+
+def test_codigos_y_tipos_de_aws_se_respetan():
+    from app.cloud_bill import normalizar_tipo_disco
+
+    for codigo in ("GPSSD", "SSD", "SAS", "SATA", "ESSD"):
+        assert normalizar_tipo_disco(codigo) == codigo
+    assert normalizar_tipo_disco("gpssd") == "GPSSD"
+    assert normalizar_tipo_disco("gp3") == "GPSSD"
+    assert normalizar_tipo_disco("io1") == "SSD"
+    assert normalizar_tipo_disco("st1") == "SAS"
+    assert normalizar_tipo_disco("sc1") == "SATA"
+
+
+def test_tipo_desconocido_o_vacio_cae_a_gpssd():
+    """GPSSD es el criterio del usuario para todo lo que no se pida explícito."""
+    from app.cloud_bill import normalizar_tipo_disco
+
+    assert normalizar_tipo_disco("") == "GPSSD"
+    assert normalizar_tipo_disco(None) == "GPSSD"
+    assert normalizar_tipo_disco("standard") == "GPSSD"
+
+
+def test_la_linea_evs_lleva_el_codigo_traducido():
+    items = [BillItem(kind="evs", label="EVS 40 GB high I/O", spec="high I/O", size=40)]
+    cot, _, _ = build_quote_lines(items, "la-south-2")
+    assert cot[0].spec == "SAS"
+    assert cot[0].size == 40

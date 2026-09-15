@@ -255,8 +255,10 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
         },
         "label": {"type": "string", "description": "Descripción del item, ej. 'r5b.8xlarge Windows'."},
         "spec": {"type": "string", "description": (
-            "Especificación: flavor para ECS, tipo de disco para EVS (GPSSD, SSD, SATA), "
-            "tipo de bandwidth para EIP. Omitir si no aplica."
+            "Especificación: flavor para ECS, tipo de disco para EVS (código o nombre "
+            "comercial de Huawei: 'General Purpose SSD'=GPSSD, 'High I/O'=SAS, "
+            "'Ultra-high I/O'=SSD, 'Common I/O'=SATA), tipo de bandwidth para EIP. "
+            "Omitir si no aplica."
         )},
         "qty": {"type": "integer", "minimum": 1, "default": 1, "description": "Cantidad de instancias/unidades."},
         "size": {"type": "number", "description": (
@@ -414,9 +416,12 @@ def definiciones() -> list[dict]:
                 "No inventes un código de flavor de Huawei — pero "
                 "SÍ mandá spec con el tipo de instancia ORIGEN (ej: 't3.medium', "
                 "'t3a.medium', 'm5.large') para que la tool detecte si es burstable.\n"
-                "2. Para discos (kind=evs): mandá spec (GPSSD, SSD, SATA) y size en "
-                "GB. Si no sabés el tipo, omití spec — se usa GPSSD. "
-                "MAPEO AWS: gp3/gp2→GPSSD, io1/io2→SSD, st1→SAS, sc1→SATA.\n"
+                "2. Para discos (kind=evs): mandá size en GB y spec con el tipo TAL "
+                "CUAL lo dijo el usuario (código o nombre comercial: 'General Purpose "
+                "SSD', 'High I/O', 'Ultra-high I/O', 'Common I/O', o gp3/io1/st1/sc1 de "
+                "AWS) — la tool lo traduce al código de Huawei; NO lo traduzcas vos "
+                "(OJO: 'High I/O' es SAS, no SSD). Si no sabés el tipo, omití spec — "
+                "se usa GPSSD.\n"
                 "3. Para bases de datos (kind=rds): mandá vcpus, ram_gb y spec "
                 "(flavor de RDS). Para el storage, kind=rds_storage con size en GB.\n"
                 "4. Para data transfer/egress de S3 (kind=obs_bw): mandá size "
