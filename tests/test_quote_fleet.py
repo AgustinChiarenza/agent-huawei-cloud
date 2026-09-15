@@ -123,20 +123,31 @@ def test_el_subtotal_por_servidor_suma_las_lineas_de_ese_servidor():
 
 
 def _hoja(result, nombre="Infra"):
-    """La hoja "Quote": el Excel tiene tres (Summary, Quote, Reconciliation) y
-    la columna de servidor y el costo por servidor viven en la del detalle."""
+    """La hoja "Price Calculator (Detailed)": cada servidor de la infra es un
+    producto "ECS n" con su nombre en Description y su costo en la fila."""
     from openpyxl import load_workbook
     buf = io.BytesIO(quote_export.to_bytes(result, nombre, "la-south-2"))
-    return load_workbook(buf)["Quote"]
+    return load_workbook(buf)["Price Calculator (Detailed)"]
 
 
-def test_el_excel_de_una_infra_trae_la_columna_de_servidor_y_el_costo_de_cada_uno():
+def _productos(ws):
+    """(Service, Description, Discounted Price) de cada fila de producto: las
+    que no son sub-línea (indentada), hasta la fila de total."""
+    out = []
+    for f in ws.iter_rows(min_row=3):
+        if str(f[0].value or "").startswith(("Total", "No priced")):
+            break
+        if f[0].value and not str(f[0].value).startswith(" "):
+            out.append((f[0].value, f[1].value, f[8].value))
+    return out
+
+
+def test_el_excel_de_una_infra_trae_un_producto_por_servidor_con_su_costo():
     flota = quote_fleet.quote_fleet(INVENTARIO, region="la-south-2", allow_bss=False)
-    ws = _hoja(flota.result)
-    celdas = [c.value for fila in ws.iter_rows() for c in fila if c.value is not None]
-    assert "Server" in celdas
-    assert "Cost per server" in celdas
-    assert "web" in celdas and "db" in celdas
+    productos = _productos(_hoja(flota.result))
+    assert [p[0] for p in productos] == ["ECS 1", "ECS 2"]
+    assert [p[1] for p in productos] == ["web", "db"]
+    assert all(p[2] for p in productos)
 
 
 # --- Multi-región ----------------------------------------------------------
@@ -191,15 +202,14 @@ def test_inventario_todo_on_demand_no_dice_mixed():
 
 
 
-def test_el_excel_de_un_paquete_suelto_no_agrega_la_columna():
-    """Una cotización de una sola máquina no tiene por qué mostrar una columna
-    repetida y vacía."""
+def test_el_excel_de_un_paquete_suelto_es_un_solo_producto():
+    """Una cotización de una sola máquina (ECS + disco) es un producto, no uno
+    por línea: así lo agrupa la calculadora."""
     from app.quote_service import Disk, EcsQuoteRequest, quote_ecs
     req = EcsQuoteRequest(region="la-south-2", flavor="s6.large.2",
                           system_disk=Disk("GPSSD", 40))
-    ws = _hoja(quote_ecs(req, allow_bss=False), "Suelta")
-    celdas = [c.value for fila in ws.iter_rows() for c in fila if c.value is not None]
-    assert "Server" not in celdas
+    productos = _productos(_hoja(quote_ecs(req, allow_bss=False), "Suelta"))
+    assert len(productos) == 1
 
 
 # --- API -------------------------------------------------------------------

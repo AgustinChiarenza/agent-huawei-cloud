@@ -219,8 +219,8 @@ def test_el_prepago_anual_no_se_rotula_como_mensual():
 
     r = quote_ecs(_req(billing_mode="prepaid", period_type=PERIOD_YEAR), allow_bss=False)
     textos = [str(c.value) for row in _wb(r).iter_rows() for c in row if c.value]
-    assert not any("Monthly" in t and "Quoted" in t for t in textos)
-    assert any("Quoted in Huawei" in t and "Per year" in t for t in textos)
+    assert not any("Pay-per-use" in t for t in textos)
+    assert any("Yearly/Monthly (1 year)" in t for t in textos)
 
 
 def test_flavor_inexistente_no_rompe_deja_la_linea_sin_precio():
@@ -368,56 +368,159 @@ def test_si_bss_falla_cae_al_catalogo_y_avisa(monkeypatch):
 
 
 def _wb(r, name="Cotización test", region="la-south-2"):
-    """Devuelve la hoja Quote (detalle) — la que tiene las columnas de línea."""
+    """Devuelve la hoja "Price Calculator (Detailed)": una fila por producto con
+    su subtotal y, debajo, las sub-líneas grises con el detalle y el pie."""
     import io
 
     from openpyxl import load_workbook
-    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region)))["Quote"]
+    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region)))[
+        "Price Calculator (Detailed)"]
 
 
-def _wb_summary(r, name="Cotización test", region="la-south-2"):
-    """Devuelve la hoja Summary — cobertura, totales, fuente del precio."""
-    import io
+def _textos(ws):
+    return [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
 
-    from openpyxl import load_workbook
-    return load_workbook(io.BytesIO(quote_export.to_bytes(r, name, region)))["Summary"]
+
+def _fila(ws, col_a):
+    """La primera fila cuya columna A empieza con `col_a` (p. ej. "ECS 1" o "  EVS")."""
+    return [row for row in ws.iter_rows() if str(row[0].value or "").startswith(col_a)][0]
 
 
 def test_export_genera_un_xlsx_legible():
     r = quote_ecs(_req(eip_mbps=5), allow_bss=False)
-    ws = _wb(r)
-    valores = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+    valores = _textos(_wb(r))
     assert "Service" in valores and "Description" in valores
     assert any("s6.large.2" in v for v in valores)
+
+
+def test_export_tiene_la_forma_del_export_de_la_calculadora():
+    """El usuario recibe de Huawei planillas del Price Calculator y quiere que las
+    nuestras se lean igual: título en banda azul, cabecera gris con las nueve
+    columnas, una fila por producto con el precio en rojo y sub-líneas grises."""
+    r = quote_ecs(_req(eip_mbps=5), allow_bss=False)
+    ws = _wb(r)
+    assert ws["A1"].value == "Cotización test"
+    assert ws["A1"].fill.fgColor.rgb.endswith("1874CD")
+    assert ws.row_dimensions[1].height == 50
+    cabecera = [c.value for c in ws[2]]
+    assert cabecera == ["Service", "Description", "Region", "AZ", "Billing Mode",
+                        "Purchase Amount", "Original Price (USD)",
+                        "Discount Amount (USD)", "Discounted Price (USD)"]
+    assert ws["A2"].fill.fgColor.rgb.endswith("DBDBDB")
+    producto = _fila(ws, "ECS 1")
+    assert producto[2].value == "LA-Santiago"
+    assert producto[4].value == "Pay-per-use"
+    assert producto[8].font.color.rgb.endswith("CD2626")
+    assert producto[8].value == pytest.approx(r.quoted_totals["USD"])
+    # Las sub-líneas van indentadas y en gris, con el detalle mergeado B:D.
+    sub = _fila(ws, "  ECS")
+    assert sub[0].fill.fgColor.rgb.endswith("F5F5F5")
+    assert sub[0].font.color.rgb.endswith("8F8F8F")
+    assert "s6.large.2" in sub[1].value and "730 hours" in sub[1].value
+    assert any(m.min_col == 2 and m.max_col == 4 and m.min_row == sub[0].row
+               for m in ws.merged_cells.ranges)
+    # Anchos y altos distintos, como el export real.
+    assert ws.column_dimensions["A"].width == 30
+    assert ws.column_dimensions["C"].width == 50
+    assert ws.row_dimensions[producto[0].row].height == 40
 
 
 def test_export_pone_el_total_por_moneda():
     r = quote_ecs(_req(), allow_bss=False)
     ws = _wb(r)
-    textos = [str(c.value) for row in ws.iter_rows() for c in row if c.value]
-    assert any("Quoted in Huawei" in t and "Monthly" in t for t in textos)
+    total = _fila(ws, "Total Price")
+    assert total[8].value == pytest.approx(r.quoted_totals["USD"])
+    assert total[8].font.color.rgb.endswith("CD2626")
+    assert any("Pay-per-use" in t and "730 hours/month" in t for t in _textos(ws))
 
 
 def test_export_deja_vacia_la_celda_de_una_linea_sin_precio():
     """Vacía, no 0: un 0 se suma y abarata la cotización."""
     r = quote_ecs(_req(), allow_bss=False)
     ws = _wb(r)
-    fila_disco = [row for row in ws.iter_rows()
-                  if row[0].value and "EVS" in str(row[0].value)][0]
-    assert fila_disco[7].value in (None, "")     # columna Subtotal
-    assert fila_disco[15].value                  # columna Note, con el motivo
+    fila_disco = _fila(ws, "  EVS")
+    assert fila_disco[8].value in (None, "")     # columna Discounted Price
+    assert "no price" in fila_disco[1].value     # el motivo, en la descripción
 
 
 def test_export_declara_la_fuente_del_precio():
     r = quote_ecs(_req(), allow_bss=False)
-    textos = [str(c.value) for row in _wb_summary(r).iter_rows() for c in row if c.value]
-    assert any("Offline list catalog" in t for t in textos)
+    assert any("Offline list catalog" in t for t in _textos(_wb(r)))
 
 
 def test_export_sin_lineas_con_precio_no_inventa_un_total():
     r = quote_ecs(_req(flavor="no.existe.99"), allow_bss=False)
-    textos = [str(c.value) for row in _wb(r).iter_rows() for c in row if c.value]
+    textos = _textos(_wb(r))
     assert any("No priced lines" in t for t in textos)
+    assert not any(t.startswith("Total Price") for t in textos)
+
+
+def test_export_trae_la_hoja_simplified_con_una_fila_por_producto():
+    """La calculadora exporta dos hojas; la Simplified resume cada producto en
+    una fila con las specs de sus sub-líneas y el precio unitario."""
+    import io
+
+    from openpyxl import load_workbook
+    r = quote_ecs(_req(eip_mbps=5), allow_bss=False)
+    wb = load_workbook(io.BytesIO(quote_export.to_bytes(r, "x", "la-south-2")))
+    assert wb.sheetnames == ["Price Calculator (Detailed)", "Price Calculator (Simplified)"]
+    ws = wb["Price Calculator (Simplified)"]
+    assert [c.value for c in ws[2]][:9] == ["Service", "Description", "Region", "AZ",
+                                            "Billing Mode", "Purchase Amount", "Unit",
+                                            "Quantity", "Specifications"]
+    productos = []
+    for row in ws.iter_rows(min_row=3):
+        if str(row[0].value or "").startswith(("Total", "No priced")):
+            break
+        productos.append(row)
+    assert len(productos) == 1                    # ECS + EVS + EIP: un solo producto
+    assert "s6.large.2" in productos[0][8].value
+    assert ws.row_dimensions[productos[0][0].row].height == 100
+
+
+def test_export_recorta_las_notas_largas_y_las_deja_en_un_comentario():
+    """El resolver escribe tres veces "t7.x is cheaper … but was not chosen";
+    en la celda va la primera y el resto en el comentario, si no la fila se
+    vuelve un párrafo."""
+    from app.quote_pricing import QuoteLine, QuoteResult
+    nota = " · ".join(f"t7.large.{i} is cheaper but was not chosen: burstable" for i in (1, 2, 3))
+    ln = QuoteLine(kind="ecs", spec="x0.2u.4g.linux", region="la-south-2", qty=1,
+                   label="ECS", amount=33.58, currency="USD", note=nota, status="QUOTED")
+    r = QuoteResult(lines=[ln], quoted_totals={"USD": 33.58}, totals={"USD": 33.58})
+    ws = _wb(r)
+    sub = _fila(ws, "  ECS")
+    assert "t7.large.1" in sub[1].value and "t7.large.2" not in sub[1].value
+    assert sub[1].value.endswith("(…)")
+    assert sub[1].comment is not None and "t7.large.3" in sub[1].comment.text
+
+
+def test_export_no_pinta_de_rojo_un_costo_de_origen_sin_cotizar():
+    """Una línea passthrough trae amount = costo de AWS para que cierre la
+    reconciliación; en la planilla no puede ir en rojo junto a los precios de
+    Huawei como si lo fuera, ni sumarse al Total Price."""
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.quote_pricing import QuoteLine, QuoteResult, compute_totals_by_status
+    lineas = [
+        QuoteLine(kind="ecs", spec="x0.2u.4g.linux", region="la-south-2", qty=1,
+                  label="ECS", amount=33.58, currency="USD", status="QUOTED", source_cost=65.0),
+        QuoteLine(kind="passthrough", spec="n/a", region="la-south-2", qty=1,
+                  label="Lambda", amount=35.0, currency="USD", status="PASSTHROUGH",
+                  source_cost=35.0),
+    ]
+    r = QuoteResult(lines=lineas, source="catalog")
+    r.quoted_totals, r.passthrough_totals, r.not_covered_totals = compute_totals_by_status(lineas)
+    wb = load_workbook(io.BytesIO(quote_export.to_bytes(r, "x", "la-south-2")))
+    ws = wb["Price Calculator (Detailed)"]
+    lambda_ = _fila(ws, "Not quoted 1")
+    assert lambda_[4].value == "Source cost (not quoted)"
+    assert lambda_[8].font.color.rgb.endswith("8F8F8F")
+    assert _fila(ws, "Total Price")[8].value == pytest.approx(33.58)
+    assert _fila(ws, "Not quoted (source cost)")[8].value == pytest.approx(35.0)
+    # Con costo de origen aparece la tercera hoja, la de reconciliación.
+    assert wb.sheetnames[-1] == "Reconciliation"
 
 
 # --- Lenguaje coloquial: alias de disco y defaults --------------------------
