@@ -100,13 +100,18 @@ def test_save_load_prices_roundtrip():
 
 
 def test_load_prices_region_vacia():
-    """Una región sin precios devuelve dict vacío, no error."""
+    """Una región sin precios en la DB no da error ni trae los specs de otra
+    región. Sí trae _KNOWN_PRICES: desde c9afbd6 load_prices los merguea
+    siempre, porque son precios de la calculadora pública, no de la región."""
+    from app.bss_catalog import _KNOWN_PRICES
+
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
         path = f.name
     try:
         save_catalog(_sample_catalog(), path)
         prices = load_prices(path, "us-east-1")
-        assert prices == {}
+        assert "s6.large.2.linux" not in prices and "GPSSD" not in prices
+        assert set(prices) == {kp["resource_spec"] for kp in _KNOWN_PRICES}
     finally:
         os.unlink(path)
 
@@ -210,8 +215,8 @@ def test_known_prices_tiene_obs_storage_y_egress():
     storage = next(p for p in _KNOWN_PRICES if p["resource_spec"] == "STANDARD")
     assert storage["service_type_code"] == "hws.service.type.obs"
     assert storage["resource_type_code"] == "hws.resource.type.bucket"
-    # $0.023/GB/mes → hourly = 0.023/730
-    assert abs(storage["hourly_price"] - 0.023 / 730) < 1e-10
+    # $0.02/GB/mes (confirmado por el usuario, 3262844) → hourly = 0.02/730
+    assert abs(storage["hourly_price"] - 0.02 / 730) < 1e-10
 
     egress = next(p for p in _KNOWN_PRICES if p["resource_spec"] == "internet")
     assert egress["resource_type_code"] == "hws.resource.type.bandwidth"
@@ -238,7 +243,7 @@ def test_obs_prices_se_cargan_al_guardar_catalogo():
 
         prices = load_prices(path, "la-south-2")
         assert "STANDARD" in prices
-        assert abs(prices["STANDARD"][0] - 0.023 / 730) < 1e-10
+        assert abs(prices["STANDARD"][0] - 0.02 / 730) < 1e-10
         assert "internet" in prices
         assert abs(prices["internet"][0] - 0.05 / 730) < 1e-10
     finally:

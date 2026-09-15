@@ -97,12 +97,15 @@ def test_a_igual_precio_gana_la_generacion_mas_nueva():
     assert FlavorSpec("c7n.large.2", 2, 4.0, "computingv3").generacion == 7
 
 
-def test_si_el_ratio_no_existe_en_computo_general_cede_y_lo_dice():
-    """4 vCPU con 2 GB sólo existe en la línea SMB: ninguna s/c baja de 1 GB/vCPU."""
+def test_un_ratio_que_solo_existe_en_flexus_se_elige_directo_sin_salvedad():
+    """4 vCPU con 2 GB sólo existe en la línea SMB (x0). Desde que el usuario
+    estandarizó en Flexus, esa línea es cómputo general: se elige directo, es
+    exacto y no lleva la salvedad de "specialised family" que llevaba antes."""
     r = flavor_resolver.resolve("la-south-2", vcpus=4, ram_gb=2)
     assert r.elegido.flavor.name == "x0.4u.2g"       # el más barato de los dos
-    assert r.elegido.flavor.salvedad                  # con la salvedad escrita
-    assert any("only exists in specialised families" in n for n in r.notas)
+    assert r.exacto
+    assert r.elegido.flavor.salvedad is None
+    assert not any("specialised families" in n for n in r.notas)
 
 
 def test_si_no_hay_exacto_cede_y_avisa():
