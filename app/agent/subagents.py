@@ -24,6 +24,7 @@ hacer nada que el principal no pudiera.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -56,9 +57,13 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "prompt": (
             "Sos un analista FinOps de Huawei Cloud. Respondé la pregunta usando las "
             "herramientas de facturación. Sé concreto con los montos y el período. "
+            "Todas las tools aceptan `cycle` (YYYY-MM): si el usuario nombra un mes "
+            "o un ciclo, pasalo; los meses cerrados están disponibles, no sólo el "
+            "corriente. Si no nombra ninguno, es el mes en curso. "
             "Si la pregunta es sobre un recurso puntual, buscá el detalle por recurso. "
             "Devolvé una respuesta corta en español, con los números que importan — "
-            "no vuelques listados completos."
+            "no vuelques listados completos. Si la tool falla o no trae datos, "
+            "decilo; nunca completes con cifras propias."
         ),
         "max_pasos": 8,
     },
@@ -141,8 +146,12 @@ async def delegar(
     if not suyas:
         return {"status": "error", "result": f"el especialista {especialista} no tiene herramientas disponibles"}
 
+    # La fecha va en el prompt: "cuánto gasté en diciembre" no dice el año, y
+    # un modelo sin fecha lo resuelve con el año de su entrenamiento.
+    hoy = _dt.datetime.now(_dt.UTC)
+    prompt = f"{spec['prompt']} Hoy es {hoy:%Y-%m-%d}; el ciclo corriente es {hoy:%Y-%m}."
     res = await agent_loop.correr(
-        [{"role": "system", "content": spec["prompt"]},
+        [{"role": "system", "content": prompt},
          {"role": "user", "content": pregunta}],
         suyas, ejecutar_tool, max_pasos=spec["max_pasos"],
     )

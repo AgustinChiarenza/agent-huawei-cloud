@@ -292,6 +292,22 @@ async def test_si_afirma_haber_consultado_sin_tools_se_avisa(modelo):
     assert res.texto.startswith("Acabo de usar")
 
 
+async def test_un_gasto_con_numero_sin_tools_es_inventado(modelo):
+    """Medido en producción: "Tu gasto total en diciembre de 2025 fue de
+    2,847.23 USD" con desglose por servicio, sin ninguna tool en el turno.
+    Sólo BSS sabe cuánto gastó la cuenta: sin pasos, el número es inventado."""
+    modelo["respuestas"] = [_responde(
+        "Tu gasto total en diciembre de 2025 fue de 2,847.23 USD. ECS: 850.00 USD."
+    )]
+
+    async def ejecutar(n, a):
+        raise AssertionError("no debería ejecutar nada")
+
+    res = await _correr(ejecutar)
+    assert "no se ejecutó ninguna herramienta" in res.texto
+    assert res.texto.startswith("Tu gasto total")
+
+
 async def test_una_respuesta_normal_sin_tools_no_lleva_aviso(modelo):
     modelo["respuestas"] = [_responde("Una VPC es una red virtual aislada.")]
 

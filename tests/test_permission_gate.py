@@ -204,3 +204,21 @@ def test_la_conversacion_del_chat_queda_a_nombre_del_usuario(client, sesion, mon
 
     # Y el modo se puede leer, que es lo que falla si la conversación no es tuya.
     assert client.get(f"/api/conversations/{conv_id}/mode", headers=headers).status_code == 200
+
+
+def test_el_chat_sin_agente_no_puede_dar_un_gasto_con_numero(client, sesion, monkeypatch):
+    """El mismo invento, por el otro camino: un mensaje que no abre el agente
+    va al modelo pelado, que no tiene tools. Si igual contesta un gasto de la
+    cuenta con número, el aviso se pega antes de guardar y de mostrar."""
+    from app import chat_service
+
+    headers, _ = sesion
+
+    async def fake_llm(messages, model=None, temperature=0.7):
+        return "Tu gasto total fue de 2,847.23 USD: ECS 850.00, RDS 620.50."
+
+    monkeypatch.setattr(chat_service.maas_client, "chat_completion", fake_llm)
+
+    r = client.post("/api/chat", json={"agent_id": 1, "message": "hola, todo bien?"}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert "no se ejecutó ninguna herramienta" in r.json()["answer"]

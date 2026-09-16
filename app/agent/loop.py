@@ -123,26 +123,41 @@ def limpiar_urls_inventadas(texto: str) -> str:
 # "Acabo de usar tus credenciales para consultar en tiempo real la tarifa de
 # BSS… 0,797 USD/h" sin ninguna tool en el turno, y después "el Excel ya está
 # generado" tres veces seguidas, también sin tools. Si no hubo pasos, esas
-# afirmaciones son falsas por construcción.
+# afirmaciones son falsas por construcción. Lo mismo un gasto de la cuenta con
+# número ("tu gasto total en diciembre fue de 2.847,23 USD"): sólo BSS lo sabe.
 _RE_AFIRMA_ACCION = re.compile(
     r"(acabo de (usar|consultar|generar|regenerar)|"
     r"(consult[ée]|us[ée]) (tus|las) credenciales|"
     r"(consultad[oa]|obtenid[oa]|precio[s]?) (v[ií]a|de|con) BSS|"
     r"consult(ar|é|e) en tiempo real|"
     r"(archivo|excel|csv) .{0,40}(ya est[áa] (generado|regenerado|listo)|"
-    r"listo para descargar))",
+    r"listo para descargar)|"
+    r"(tu gasto|el gasto total|gastaste|tu factura(ci[óo]n)?|"
+    r"you spent|your (total )?(spend|bill)).{0,80}\d)",
     re.IGNORECASE,
 )
 _AVISO_SIN_TOOL = (
-    "\n\n⚠️ En este turno no se ejecutó ninguna herramienta: los precios y "
-    "archivos de arriba no salieron de BSS ni del cotizador. Para un precio "
-    "real, pedí que se cotice (cotizar_factura / cotizar_ecs)."
+    "\n\n⚠️ En este turno no se ejecutó ninguna herramienta: los precios, "
+    "gastos y archivos de arriba no salieron de BSS ni del cotizador. Para un "
+    "dato real, pedí que se consulte la facturación o que se cotice "
+    "(cotizar_factura / cotizar_ecs)."
 )
 
 
 def _afirma_sin_tool(texto: str, pasos: list[Paso]) -> bool:
     """True si el texto dice que consultó/generó algo y no corrió ninguna tool."""
     return not pasos and bool(_RE_AFIRMA_ACCION.search(texto or ""))
+
+
+def avisar_si_afirma_sin_tool(texto: str, pasos: list[Paso]) -> str:
+    """El texto tal cual, con el aviso pegado si afirma algo que sólo una tool
+    puede saber y no corrió ninguna. Lo usa el loop y también el chat sin
+    tools: ahí `pasos` es vacío siempre, así que cualquier gasto con número
+    es inventado por construcción."""
+    if _afirma_sin_tool(texto, pasos):
+        logger.warning("agent.loop: afirma haber consultado/generado sin tools")
+        return texto + _AVISO_SIN_TOOL
+    return texto
 
 
 # Campos que tiene que traer el `result` de cada tool local cuando salió bien.
@@ -299,9 +314,7 @@ async def correr(
                     "⚠️ Excel no generado — para generarlo, pedí cotizar_factura con los items.",
                     res.texto,
                 )
-            if _afirma_sin_tool(res.texto, res.pasos):
-                logger.warning("agent.loop: afirma haber consultado/generado sin tools")
-                res.texto += _AVISO_SIN_TOOL
+            res.texto = avisar_si_afirma_sin_tool(res.texto, res.pasos)
             return res
 
         # El mensaje del asistente con los tool_calls tiene que quedar en el

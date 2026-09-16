@@ -112,6 +112,18 @@ def test_pedir_una_cotizacion_dispara_las_tools():
     assert not mcp_client.needs_tool("hola, todo bien?")
 
 
+def test_preguntar_por_plata_en_ingles_o_con_un_ciclo_llega_al_agente():
+    """Medido en producción: "How much did I spend in 2025-12?" no matcheaba
+    ninguna keyword (había "gasté" y "cost", no "spend"), el turno fue al
+    modelo pelado y contestó un desglose de 2.847 USD que no salió de ningún
+    lado. Un ciclo escrito alcanza solo, sin palabra clave."""
+    assert mcp_client.needs_tool("How much did I spend in 2025-12?")
+    assert mcp_client.needs_tool("what was my bill last month? spending by service")
+    assert mcp_client.needs_tool("cuánto pagué en agosto?")
+    assert mcp_client.needs_tool("y en 2026-03?")
+    assert not mcp_client.needs_tool("y en 2026-13?"), "13 no es un mes"
+
+
 # --- Cotizar desde el chat deja el Excel ------------------------------------
 
 

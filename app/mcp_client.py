@@ -127,9 +127,13 @@ TOOL_KEYWORDS = [
     "imagen", "image", "ims", "elb", "loadbalancer", "dns", "zona",
     "cbr", "backup", "ces", "alarma", "cts", "trace", "lts", "log",
     "iam", "proyecto", "project", "rds",
-    # costos / billing (→ BSS tools)
-    "costo", "cost", "gasté", "gaste", "gasto", "billing", "facturación",
+    # costos / billing (→ BSS tools). Medido en producción: "How much did I
+    # spend in 2025-12?" no matcheaba nada y el modelo pelado inventó un
+    # desglose de 2.847 USD. Lo que pregunta por plata tiene que llegar al agente.
+    "costo", "cost", "gasté", "gaste", "gasto", "gastamos", "billing", "facturación",
     "facturacion", "factura", "presupuesto", "budget",
+    "spend", "spent", "spending", "invoice", "expense", "how much",
+    "pagué", "pague", "pagamos", "consumo", "consumí", "consumi",
     # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
     # cotizar (tool local, no MCP): sin esto "cotizame 3 máquinas de 4 vCPU"
@@ -140,9 +144,14 @@ TOOL_KEYWORDS = [
 ]
 
 
+# Un ciclo de facturación escrito ("2025-12") es una pregunta de billing
+# aunque no traiga ninguna palabra de la lista.
+_CICLO_RE = re.compile(r"\b20\d\d-(0[1-9]|1[0-2])\b")
+
+
 def needs_tool(message: str) -> bool:
     lower = message.lower()
-    return any(kw in lower for kw in TOOL_KEYWORDS)
+    return any(kw in lower for kw in TOOL_KEYWORDS) or bool(_CICLO_RE.search(lower))
 
 
 def get_mcp_url_for_agent(agent_name: str) -> str:
@@ -595,6 +604,11 @@ _PROMPT_AGENTE = (
     "la pida), sistema operativo (Linux), modo de pago (on-demand) y región "
     "(la de la cuenta). Si la tool devuelve un error diciendo qué falta, "
     "preguntáselo al usuario en vez de inventarlo.\n"
+    "- Si preguntan cuánto se GASTÓ o FACTURÓ (este mes, un mes pasado, un "
+    "servicio, un recurso), usá `consultar_finops` pasándole la pregunta con el "
+    "mes tal cual lo dijo el usuario. Los meses cerrados están disponibles. "
+    "NUNCA inventes un monto ni un desglose: si no ejecutaste la tool, no hay "
+    "cifra que dar.\n"
     "- Si es una pregunta conceptual, respondé sin herramientas.\n"
     "- Respondé en español, conciso, con los datos concretos que obtuviste."
     "\n\nEJEMPLOS de cómo se usan las tools (los argumentos son los que van):\n"

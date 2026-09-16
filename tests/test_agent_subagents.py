@@ -78,6 +78,31 @@ async def test_el_especialista_solo_ve_sus_tools(modelo):
     assert "ecs_list_servers" not in vistas, "el de finops no tiene por qué ver el inventario"
 
 
+async def test_el_finops_sabe_que_dia_es_y_que_hay_meses_cerrados(modelo, monkeypatch):
+    """"Cuánto gasté en diciembre" no dice el año, y un modelo sin fecha lo
+    resuelve con el año de su entrenamiento. Y en producción contestó "sólo
+    tengo visibilidad del mes actual" cuando las tools aceptan `cycle` y
+    cachean los meses cerrados: eso tiene que estar dicho en su prompt."""
+    visto = {}
+
+    async def fake(messages, model=None, temperature=0.7, tools=None, tool_choice=None):
+        visto["system"] = messages[0]["content"]
+        return {"content": "Gastaste 412 USD."}, {"total_tokens": 5}
+
+    monkeypatch.setattr(agent_loop.maas_client, "chat_completion_message", fake)
+
+    async def ejecutar(n, a):
+        raise AssertionError("no hace falta ejecutar nada")
+
+    await subagents.delegar("consultar_finops", {"pregunta": "cuánto gasté en diciembre?"},
+                            CATALOGO, ejecutar)
+    import datetime as dt
+    hoy = dt.datetime.now(dt.UTC)
+    assert f"Hoy es {hoy:%Y-%m-%d}" in visto["system"]
+    assert f"ciclo corriente es {hoy:%Y-%m}" in visto["system"]
+    assert "`cycle`" in visto["system"] and "meses cerrados" in visto["system"]
+
+
 async def test_al_principal_vuelve_el_texto_no_el_ruido(modelo):
     """El resultado crudo se queda adentro del sub-agente. Ése es el objetivo."""
     crudo = "x" * 5000

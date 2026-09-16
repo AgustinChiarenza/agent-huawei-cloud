@@ -229,8 +229,12 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
         answer = f"Error al consultar el modelo: {e}"
 
     # El modelo sin tools no tiene guard: si escribió un link de Excel que no
-    # existe, se cambia por el aviso antes de guardar y de mostrar.
+    # existe, se cambia por el aviso antes de guardar y de mostrar. Y si dio
+    # un gasto de la cuenta con número sin que corriera el agente, es inventado
+    # (pasó en producción: 2.847 USD de "diciembre 2025" salidos de la nada).
     answer = agent_loop.limpiar_urls_inventadas(answer)
+    if not should_use_tool:
+        answer = agent_loop.avisar_si_afirma_sin_tool(answer, [])
 
     # --- Save assistant message ---
     assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
