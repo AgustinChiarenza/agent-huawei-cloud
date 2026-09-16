@@ -423,3 +423,58 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
                 f"but was not chosen: {c.flavor.salvedad}."
             )
     return res
+
+
+def _breve(c: Candidato) -> dict:
+    d: dict[str, Any] = {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
+                         "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly}
+    if c.currency:
+        d["currency"] = c.currency
+    if c.flavor.salvedad:
+        d["salvedad"] = c.flavor.salvedad
+    return d
+
+
+def resumen(r: Resolucion) -> dict:
+    """Cómo se eligió el flavor, en un dict serializable.
+
+    Esto lo leen tres consumidores distintos (la ruta HTTP, la herramienta del
+    agente y el cotizador de flota) y cada uno tenía su propia copia del
+    serializador, con claves que se fueron separando. Una sola versión para que
+    `anotar_flavor` y quien lea `flavor_choice` encuentren siempre las mismas
+    claves. Las claves van en castellano porque el modelo del agente las lee
+    como parte de su respuesta; la API HTTP las traduce con `en_ingles`.
+
+    Se llama después de comprobar que hay un `elegido`: sin él no hay nada
+    que contar (los tres consumidores ya respondieron con error).
+    """
+    return {
+        "elegido": _breve(r.elegido),
+        "alternativas": [_breve(c) for c in r.alternativas],
+        "descartados_por_familia": [_breve(c) for c in r.descartados],
+        "coincidencia_exacta": r.exacto,
+        "notas": list(r.notas),
+    }
+
+
+# quote.js lee chosen/alternatives/rejected/exact/notes y, por candidato, caveat.
+_CLAVES_EN = {"elegido": "chosen", "alternativas": "alternatives",
+              "descartados_por_familia": "rejected", "coincidencia_exacta": "exact",
+              "notas": "notes"}
+
+
+def en_ingles(eleccion: dict) -> dict:
+    """La misma elección con las claves que espera el front (ver `_CLAVES_EN`)."""
+    def cand(d: dict) -> dict:
+        return {("caveat" if k == "salvedad" else k): v for k, v in d.items()}
+
+    out: dict[str, Any] = {}
+    for k, v in eleccion.items():
+        k_en = _CLAVES_EN.get(k, k)
+        if k == "elegido":
+            out[k_en] = cand(v)
+        elif k in ("alternativas", "descartados_por_familia"):
+            out[k_en] = [cand(c) for c in v]
+        else:
+            out[k_en] = v
+    return out

@@ -112,21 +112,7 @@ def _resolver(raw: dict, req: EcsQuoteRequest) -> dict | None:
     if r.elegido is None or r.elegido.flavor is None:
         raise FlavorError("; ".join(r.notas) or "no hay flavor que cumpla esos specs")
     req.flavor = r.elegido.flavor.name
-
-    def breve(c) -> dict:
-        d = {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
-             "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly}
-        if c.flavor.salvedad:
-            d["salvedad"] = c.flavor.salvedad
-        return d
-
-    return {
-        "elegido": breve(r.elegido),
-        "alternativas": [breve(c) for c in r.alternativas],
-        "descartados_por_familia": [breve(c) for c in r.descartados],
-        "coincidencia_exacta": r.exacto,
-        "notas": r.notas,
-    }
+    return flavor_resolver.resumen(r)
 
 
 def preparar(items: list[dict], region: str = "", billing_mode: str = "on_demand",
@@ -226,12 +212,12 @@ def quote_fleet(items: list[dict], region: str = "", billing_mode: str = "on_dem
         # ECS (para que se vea al lado del flavor) y como warning del bloque
         # Notes de abajo. Sin esto el Excel sale mudo: cotizó 32 vCPU cuando se
         # pidió 16 y no lo dice.
-        eleccion = it.flavor_choice or {}
-        notas = eleccion.get("notas") or []
+        if not it.flavor_choice:
+            continue
         # Mismo criterio que un paquete suelto (`anotar_flavor`), sobre las
         # líneas de ESTE servidor y con su nombre delante en los warnings.
         parcial = QuoteResult(lines=lns)
-        anotar_flavor(parcial, notas, (eleccion.get("elegido") or {}).get("salvedad"))
+        anotar_flavor(parcial, it.flavor_choice)
         total.warnings.extend(f"{it.name}: {nota}" for nota in parcial.warnings)
 
     for nombre, motivo in errores:

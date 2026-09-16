@@ -97,19 +97,7 @@ def _resolver_flavor(body: QuoteIn) -> tuple[str, dict | None]:
                                 ram_gb=body.ram_gb, os_type=body.os_type)
     if r.elegido is None or r.elegido.flavor is None:
         raise QuoteError("; ".join(r.notas) or "no flavor matches those specs")
-
-    def breve(c) -> dict:
-        return {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
-                "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly,
-                "currency": c.currency, "caveat": c.flavor.salvedad}
-
-    return r.elegido.flavor.name, {
-        "chosen": breve(r.elegido),
-        "alternatives": [breve(c) for c in r.alternativas],
-        "rejected": [breve(c) for c in r.descartados],
-        "exact": r.exacto,
-        "notes": r.notas,
-    }
+    return r.elegido.flavor.name, flavor_resolver.resumen(r)
 
 
 def _to_request(body: QuoteIn, flavor: str | None = None) -> EcsQuoteRequest:
@@ -211,12 +199,12 @@ async def create_quote(
     if eleccion:
         # Lo que el resolver decidió tiene que quedar en la cotización misma
         # (snapshot y Excel), no sólo en esta respuesta.
-        quote_service.anotar_flavor(result, eleccion["notes"], eleccion["chosen"].get("caveat"))
+        quote_service.anotar_flavor(result, eleccion)
     out = _result_dict(result)
     if eleccion:
         # Como se eligio el flavor: la UI lo muestra para que "el mas barato"
-        # se pueda ver contra que compitio.
-        out["flavor_choice"] = eleccion
+        # se pueda ver contra que compitio. La API habla inglés.
+        out["flavor_choice"] = flavor_resolver.en_ingles(eleccion)
     if save:
         out["id"] = _persist(db, user, body, result)
     return out
@@ -277,7 +265,8 @@ async def create_fleet_quote(
     out = _result_dict(flota.result)
     out["servers"] = [{
         "name": it.name, "flavor": it.req.flavor, "qty": it.req.qty,
-        "totals": it.totals, "flavor_choice": it.flavor_choice,
+        "totals": it.totals,
+        "flavor_choice": flavor_resolver.en_ingles(it.flavor_choice) if it.flavor_choice else None,
     } for it in flota.items]
     out["not_quoted"] = [{"name": n, "reason": m} for n, m in flota.errores]
     if save:

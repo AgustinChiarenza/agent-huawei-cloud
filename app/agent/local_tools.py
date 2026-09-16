@@ -586,7 +586,7 @@ async def _ejecutar_ecs(args: dict, on_artifact=None) -> dict:
     if notas_flavor:
         # Lo que el resolver decidió queda en la cotización (snapshot y Excel),
         # no sólo en la respuesta al modelo.
-        anotar_flavor(result, notas_flavor["notas"], notas_flavor["elegido"].get("salvedad"))
+        anotar_flavor(result, notas_flavor)
     salida = _a_dict(result)
     if notas_flavor:
         # Que el modelo pueda decir POR QUE eligio ese flavor y que descarto:
@@ -886,22 +886,11 @@ def _resolver_flavor(args: dict) -> tuple[str | None, dict | None]:
     )
     if r.elegido is None or r.elegido.flavor is None:
         raise FlavorError("; ".join(r.notas) or "no se encontró un flavor que cumpla")
-
-    def breve(c) -> dict:
-        d = {"flavor": c.flavor.name, "vcpus": c.flavor.vcpus,
-             "ram_gb": round(c.flavor.ram_gb, 2), "hourly": c.hourly}
-        if c.flavor.salvedad:
-            d["salvedad"] = c.flavor.salvedad
-        return d
-
+    # El criterio va escrito para que el modelo lo repita tal cual y no invente otro.
     return r.elegido.flavor.name, {
-        "elegido": breve(r.elegido),
+        **flavor_resolver.resumen(r),
         "criterio": "el más barato entre los de cómputo general que cumplen "
                     "los vCPU y la RAM pedidos",
-        "alternativas": [breve(c) for c in r.alternativas],
-        "descartados_por_familia": [breve(c) for c in r.descartados],
-        "coincidencia_exacta": r.exacto,
-        "notas": r.notas,
     }
 
 

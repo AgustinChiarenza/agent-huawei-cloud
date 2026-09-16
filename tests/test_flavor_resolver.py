@@ -173,3 +173,30 @@ def test_ac8_es_amd_x86_no_kunpeng():
     # Catálogo viejo con el dato mal guardado: se corrige al leer.
     assert bss_catalog._arch_guardado("ac8.8xlarge.4", "aarch64") == "x86_64"
     assert bss_catalog._arch_guardado("kc1.large.2", "aarch64") == "aarch64"
+
+
+def test_el_resumen_es_uno_solo_y_la_api_lo_traduce_sin_perder_nada():
+    """La ruta HTTP, la herramienta del agente y la flota tenían cada una su
+    copia del serializador: una decía `chosen`/`caveat` y las otras
+    `elegido`/`salvedad`, y `anotar_flavor` leía claves distintas según quién
+    lo llamara. Ahora hay un `resumen` y la API lo traduce: cada candidato y
+    cada nota tiene que llegar al inglés tal cual, sólo con la clave cambiada.
+    """
+    r = flavor_resolver.resolve("la-south-2", vcpus=2, ram_gb=4)
+    es = flavor_resolver.resumen(r)
+    en = flavor_resolver.en_ingles(es)
+
+    assert set(es) == {"elegido", "alternativas", "descartados_por_familia",
+                       "coincidencia_exacta", "notas"}
+    assert set(en) == {"chosen", "alternatives", "rejected", "exact", "notes"}
+    assert en["chosen"]["flavor"] == es["elegido"]["flavor"] == "x0.2u.4g"
+    assert [c["flavor"] for c in en["rejected"]] == \
+        [c["flavor"] for c in es["descartados_por_familia"]]
+    assert en["rejected"][0]["flavor"] == "t7.large.2"
+    assert en["rejected"][0]["caveat"] == es["descartados_por_familia"][0]["salvedad"]
+    assert "burstable" in en["rejected"][0]["caveat"]
+    assert "salvedad" not in en["rejected"][0]
+    assert en["notes"] == es["notas"] == r.notas
+    # Sin salvedad no hay clave, ni en castellano ni en inglés (x0 es general):
+    # quote.js pregunta `x.caveat ?`, y al modelo no se le manda un null.
+    assert "salvedad" not in es["elegido"] and "caveat" not in en["chosen"]
