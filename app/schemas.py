@@ -35,6 +35,9 @@ class ChatResponse(BaseModel):
     tool_used: bool
     tool_result: Optional[str] = None
     error: Optional[str] = None
+    # Qué herramientas corrieron en el turno: el chat lo muestra al pie de la
+    # respuesta. Vacío = respuesta del modelo solo, sin datos de la cuenta.
+    tools: list[str] = []
 
 
 # --- Conversation ---
@@ -56,6 +59,8 @@ class MessageOut(BaseModel):
     role: str
     content: str
     created_at: datetime
+    # Ver ChatResponse.tools: lo mismo, reconstruido de la traza al recargar.
+    tools: list[str] = []
 
     class Config:
         from_attributes = True

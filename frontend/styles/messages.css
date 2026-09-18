@@ -179,3 +179,16 @@
   .msg.quote-card { max-width: 100%; }
   .quote-card-head { flex-wrap: wrap; gap: var(--space-1); }
 }
+
+/* --- procedencia: de dónde salió la respuesta ------------------------------
+   Texto secundario, sin color de estado: "sin herramientas" no es un error,
+   es información — y el contrato (§7) pide que ningún estado vaya sólo por
+   color. El caso sin herramientas lleva un guion largo delante para que se
+   distinga a golpe de vista del "Fuentes:". */
+.msg-provenance {
+  margin-top: var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.msg-provenance.is-untooled::before { content: "— "; color: var(--text-placeholder); }

@@ -1,7 +1,7 @@
 import { state, CONST } from "./state.js";
 import { api, authHeaders } from "./api.js";
 import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
-import { appendMessage, renderContentWithFiles } from "./render.js";
+import { appendMessage, appendProvenance, renderContentWithFiles } from "./render.js";
 import { showTfActionBar } from "./terraform.js";
 import { saveDraft } from "./draft.js";
 import { buildMessage } from "./files.js";
@@ -62,7 +62,7 @@ async function sendSingleAgentMessage(rawText, text) {
       saveDraft(rawText);
     } else {
       state.currentConversationId = result.conversation_id;
-      appendMessage("assistant", result.answer);
+      appendMessage("assistant", result.answer, { tools: result.tools || [] });
 
       if (result.tool_used) {
         const toolText = `Herramienta usada: ${result.agent} | Resultado: ${truncate(result.tool_result || "", 200)}`;
@@ -95,6 +95,9 @@ async function sendTerraformStream(rawText, text) {
   // Track del pipeline server-side (corre durante el stream) para habilitar
   // el botón Apply sin necesidad de correr el pipeline client-side de nuevo.
   const pipelineOk = { init: false, validate: false, plan: false };
+  // Qué corrió en el turno, según el server (el evento `done` es la verdad;
+  // los `tool_step` son sólo el progreso).
+  let toolsTurno = [];
 
   const renderLive = (force = false) => {
     const now = performance.now();
@@ -191,6 +194,10 @@ async function sendTerraformStream(rawText, text) {
         } else if (ev.type === "done") {
           accumulated = ev.answer || accumulated;
           state.currentConversationId = ev.conversation_id || state.currentConversationId;
+          toolsTurno = ev.tools || [];
+          // El progreso ("Consultando facturación — listo") deja lugar al pie
+          // de procedencia, que es la versión definitiva de lo mismo.
+          stageLabel = "";
           renderLive(true);
         } else if (ev.type === "error") {
           bubble.classList.remove("typing-msg");
@@ -210,7 +217,9 @@ async function sendTerraformStream(rawText, text) {
     // creamos a partir de los archivos parseados del answer, igual que hace
     // appendMessage para el path no-streaming.
     const { files: parsedFiles } = renderContentWithFiles(accumulated);
-    if (parsedFiles && Object.keys(parsedFiles).length > 0) {
+    const hasFiles = !!parsedFiles && Object.keys(parsedFiles).length > 0;
+    appendProvenance(bubble, toolsTurno, hasFiles);
+    if (hasFiles) {
       state.tfFiles = { ...state.tfFiles, ...parsedFiles };
       state.tfConversationId = state.currentConversationId;
       showTfActionBar();

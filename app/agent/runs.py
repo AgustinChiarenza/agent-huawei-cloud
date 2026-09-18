@@ -218,6 +218,44 @@ def cancelar(run_id: int) -> bool:
     return True
 
 
+def herramientas_por_mensaje(db, conversation_id: int, mensajes: list) -> dict[int, list[str]]:
+    """Qué tools corrieron antes de cada respuesta del asistente, por id de mensaje.
+
+    Al recargar una conversación el chat tiene que poder decir "esto salió de
+    BSS" o "esto lo contestó el modelo solo", igual que en vivo. La traza está
+    en AgentRun (`registrar_turno` guarda una corrida por turno con tools) y
+    se cruza por el `goal`, que es el mensaje del usuario tal cual: no por
+    timestamp, que entre aware/naive y SQLite/Postgres es una trampa. Si el
+    mismo mensaje se mandó varias veces, cada respuesta consume una corrida en
+    orden.
+    """
+    pendientes = (
+        db.query(AgentRun)
+        .filter(AgentRun.conversation_id == conversation_id, AgentRun.steps_json.isnot(None))
+        .order_by(AgentRun.id)
+        .all()
+    )
+    salida: dict[int, list[str]] = {}
+    ultimo_pedido: str | None = None
+    for m in sorted(mensajes, key=lambda x: x.id):
+        if m.role == "user":
+            ultimo_pedido = (m.content or "")[:2000]
+            continue
+        if m.role != "assistant":
+            continue
+        tools: list[str] = []
+        for r in pendientes:
+            if r.goal == ultimo_pedido:
+                try:
+                    tools = [p["tool"] for p in json.loads(r.steps_json or "[]") if p.get("tool")]
+                except (ValueError, TypeError, AttributeError):
+                    tools = []
+                pendientes.remove(r)
+                break
+        salida[m.id] = tools
+    return salida
+
+
 def como_dict(run: AgentRun) -> dict:
     return {
         "id": run.id,

@@ -804,8 +804,12 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                 # Las locales se suman a los especialistas en vez de esconderse
                 # detrás de uno: cotizar necesita los vCPU, los discos y las
                 # cantidades que dijo el usuario, y a un sub-agente sólo le
-                # llega una pregunta en texto.
-                herramientas = delegables + local_tools.definiciones()
+                # llega una pregunta en texto. Las de finops no: van adentro
+                # del especialista, que es quien sabe leer la facturación.
+                herramientas = delegables + [
+                    d for d in local_tools.definiciones()
+                    if not subagents.es_de_finops(d["function"]["name"])
+                ]
 
                 async def ejecutar(nombre: str, args: dict) -> dict:
                     if subagents.es_delegacion(nombre):

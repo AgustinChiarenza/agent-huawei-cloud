@@ -47,3 +47,33 @@ test("clasifica keywords y recursos", () => {
 test("un archivo vacío no rompe", () => {
   assert.equal(highlightHcl(""), "");
 });
+
+// --- Procedencia de la respuesta --------------------------------------------
+// Pasó en producción: un gasto de "diciembre 2025" inventado se veía igual que
+// uno que vino de BSS. El pie tiene que distinguirlos, y callarse sólo cuando
+// la respuesta es Terraform generado.
+const { provenanceText } = await cargarModulo("render.js", {
+  "./state.js": "export const state = {};",
+  "./dom.js": `export const esc = (s) => String(s ?? "");
+               export const renderContent = (s) => s;
+               export const scrollToBottom = () => {};`,
+  "./terraform.js": "export const showTfActionBar = () => {};",
+  "./icons.js": "export const file = () => ''; export const pencil = () => ''; export const download = () => '';",
+});
+
+test("sin herramientas lo dice, y no con un color", () => {
+  assert.equal(provenanceText([]), "Sin herramientas: lo contestó el modelo, sin datos de la cuenta");
+});
+
+test("las tools se traducen a fuentes legibles, sin repetir", () => {
+  assert.equal(provenanceText(["consultar_finops", "bss_total_cost", "cotizar_ecs"]),
+               "Fuentes: Facturación (BSS), Cotizador");
+});
+
+test("una tool desconocida sale con su nombre antes que esconderse", () => {
+  assert.equal(provenanceText(["ecs_list_servers"]), "Fuentes: ecs_list_servers");
+});
+
+test("Terraform generado sin tools no lleva pie: no hay dato que verificar", () => {
+  assert.equal(provenanceText([], true), "");
+});

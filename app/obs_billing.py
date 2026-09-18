@@ -582,6 +582,13 @@ def billing_history(months: int = 6) -> dict[str, Any]:
                 "cycle": cyc,
                 "total": bd.get("total"),
                 "resource_count": bd.get("resource_count"),
+                # Por servicio, sin los recursos: es lo que hace falta para decir
+                # "MaaS pasó de 12 a 60" sin volver a pedir cada ciclo.
+                "by_service": [
+                    {"service_type": sv.get("service_type"), "label": sv.get("label"),
+                     "amount": sv.get("amount")}
+                    for sv in bd.get("by_service", [])
+                ],
             })
         else:
             series.append({"cycle": cyc, "total": None, "resource_count": None})

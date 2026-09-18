@@ -116,3 +116,39 @@ def test_las_corridas_de_un_usuario_no_son_de_otro():
     with SessionLocal() as db:
         mias = db.query(AgentRun).filter(AgentRun.user_id == 1).all()
     assert [r.goal for r in mias] == ["de uno"]
+
+
+def test_al_recargar_cada_respuesta_sabe_que_herramientas_corrieron():
+    """El chat muestra al pie de cada respuesta de dónde salió. En vivo lo
+    trae el evento `done`; al recargar la conversación se reconstruye de la
+    traza, cruzando por el mensaje del usuario (no por timestamp). El mismo
+    pedido mandado dos veces consume una corrida por respuesta, en orden; y
+    la respuesta que no tuvo corrida queda con la lista vacía — que es la
+    que hay que poder ver."""
+    from app.models import Conversation, Message
+
+    with SessionLocal() as db:
+        conv = Conversation(title="t", agent_id=1)
+        db.add(conv); db.commit()
+        cid = conv.id
+        m = []
+        for role, texto in [("user", "cuánto gasté?"), ("assistant", "63 USD."),
+                            ("user", "How much did I spend in 2025-12?"),
+                            ("assistant", "2.847 USD (inventado)."),
+                            ("user", "cuánto gasté?"), ("assistant", "63 USD otra vez.")]:
+            msg = Message(conversation_id=cid, role=role, content=texto)
+            db.add(msg); db.commit(); m.append(msg.id)
+
+    runs.registrar_turno(1, cid, "cuánto gasté?", [Paso("consultar_finops", {}, True, "63", 10)], 5, "")
+    runs.registrar_turno(1, cid, "cuánto gasté?",
+                         [Paso("consultar_finops", {}, True, "63", 10),
+                          Paso("cotizar_ecs", {}, True, "", 10)], 5, "")
+
+    with SessionLocal() as db:
+        conv = db.query(Conversation).filter(Conversation.id == cid).first()
+        por_msg = runs.herramientas_por_mensaje(db, cid, conv.messages)
+
+    assert por_msg[m[1]] == ["consultar_finops"]
+    assert por_msg[m[3]] == [], "la respuesta sin corrida tiene que verse sin herramientas"
+    assert por_msg[m[5]] == ["consultar_finops", "cotizar_ecs"]
+    assert m[0] not in por_msg, "los mensajes del usuario no llevan procedencia"

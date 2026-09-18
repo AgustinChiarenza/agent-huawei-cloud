@@ -667,7 +667,13 @@ def get_conversation(conv_id: int, db: Session = Depends(get_db), user: User = D
     if not conv:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Conversación no encontrada")
-    return conv
+    from .agent import runs as agent_runs
+
+    tools = agent_runs.herramientas_por_mensaje(db, conv.id, conv.messages)
+    detalle = ConversationDetail.model_validate(conv)
+    for m in detalle.messages:
+        m.tools = tools.get(m.id, [])
+    return detalle
 
 
 @app.get("/api/conversations/{conv_id}/mode")

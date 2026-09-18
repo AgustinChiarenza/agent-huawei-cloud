@@ -139,6 +139,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     tool_used = False
     tool_result_str = None
     tool_name = None
+    tools_turno: list[str] = []
 
     mcp_url = mcp_client.get_mcp_url_for_agent(agent.name)
     should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
@@ -158,6 +159,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
         if call_result.get("_pasos"):
             from .agent import runs as agent_runs
 
+            tools_turno = [p.tool for p in call_result["_pasos"]]
             agent_runs.registrar_turno(
                 user_id, conv.id, req.message,
                 call_result["_pasos"], call_result.get("_tokens", 0),
@@ -249,6 +251,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
         tool_used=tool_used,
         tool_result=tool_result_str,
         error=None,
+        tools=tools_turno,
     )
 
 
@@ -681,6 +684,7 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         tool_used=response.tool_used,
         tool_result=response.tool_result,
         error=response.error,
+        tools=response.tools,
     )
 
 
@@ -723,6 +727,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     # consultar costos") aunque el MCP esté cableado en call_tool.
     tool_used = False
     tool_result_str = None
+    tools_turno: list[str] = []
     mcp_url = mcp_client.get_mcp_url_for_agent(agent.name)
     should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
 
@@ -759,6 +764,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             if call_result.get("_pasos"):
                 from .agent import runs as agent_runs
 
+                tools_turno = [p.tool for p in call_result["_pasos"]]
                 agent_runs.registrar_turno(
                     user_id, conv.id, req.message,
                     call_result["_pasos"], call_result.get("_tokens", 0),
@@ -906,4 +912,5 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
     db.add(assistant_msg); db.commit()
 
-    yield {"type": "done", "conversation_id": conv.id, "answer": answer, "tool_used": tool_used}
+    yield {"type": "done", "conversation_id": conv.id, "answer": answer, "tool_used": tool_used,
+           "tools": tools_turno}

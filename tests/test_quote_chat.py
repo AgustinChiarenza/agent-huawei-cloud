@@ -60,7 +60,8 @@ def usuario():
 
 def test_las_tools_locales_existen():
     nombres = {d["function"]["name"] for d in local_tools.definiciones()}
-    assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura", "estimar_costo_plan"}
+    assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura", "estimar_costo_plan",
+                       "finops_historial"}
     for n in nombres:
         assert local_tools.es_local(n)
 
@@ -76,6 +77,54 @@ def test_cotizar_no_se_delega_a_un_subagente():
     nombres = {d["function"]["name"] for d in delegables}
     assert "cotizar_ecs" not in nombres
     assert "consultar_inventario" in nombres  # el resto sí se delega
+    # La local de finops sí va adentro del especialista: con ella sola ya hay
+    # un FinOps que ofrecer, aunque el MCP de billing no esté.
+    assert "consultar_finops" in nombres
+
+
+@pytest.mark.asyncio
+async def test_finops_historial_compara_meses_en_una_llamada(monkeypatch):
+    """"Compará los últimos 6 meses" eran 6 llamadas en serie a
+    bss_cycle_breakdown con presupuesto de 8 pasos (una tardó 78 s en
+    producción). Una llamada trae los ciclos, el desglose y el delta."""
+    from app import obs_billing
+
+    def falso_historial(months=6):
+        assert months == 3
+        return {"cycles": ["2026-07", "2026-08", "2026-09"], "series": [
+            {"cycle": "2026-07", "total": None, "resource_count": None},
+            {"cycle": "2026-08", "total": 12.5, "resource_count": 3,
+             "by_service": [{"service_type": "hws.service.type.modelarts",
+                             "label": "ModelArts", "amount": 10.0},
+                            {"service_type": "hws.service.type.ebs", "label": "EVS", "amount": 2.5}]},
+            {"cycle": "2026-09", "total": 63.0, "resource_count": 5,
+             "by_service": [{"service_type": "hws.service.type.modelarts",
+                             "label": "ModelArts", "amount": 60.56}]},
+        ], "total": 75.5, "peak": {"cycle": "2026-09", "total": 63.0}, "fetched_at": 0}
+
+    monkeypatch.setattr(obs_billing, "billing_history", falso_historial)
+    r = await local_tools.ejecutar("finops_historial", {"months": 3})
+    assert r["ok"], r
+    ciclos = r["result"]["cycles"]
+    assert [c["cycle"] for c in ciclos] == ["2026-07", "2026-08", "2026-09"]
+    assert ciclos[0]["total"] is None and "sin datos" in ciclos[0]["note"]
+    assert "delta_vs_previous" not in ciclos[1], "sin mes anterior con datos no hay delta"
+    assert ciclos[2]["delta_vs_previous"] == 50.5
+    assert ciclos[2]["by_service"] == [{"service": "ModelArts", "amount": 60.56}]
+    assert r["result"]["peak"] == {"cycle": "2026-09", "total": 63.0}
+
+
+@pytest.mark.asyncio
+async def test_finops_historial_sin_bss_devuelve_el_error_no_una_excepcion(monkeypatch):
+    from app import obs_billing
+    from app.obs_client import ObsError
+
+    def rompe(months=6):
+        raise ObsError("No hay credenciales")
+
+    monkeypatch.setattr(obs_billing, "billing_history", rompe)
+    r = await local_tools.ejecutar("finops_historial", {})
+    assert r == {"ok": False, "error": "No hay credenciales"}
 
 
 @pytest.mark.asyncio
@@ -103,6 +152,9 @@ async def test_el_chat_le_ofrece_cotizar_al_modelo(monkeypatch):
     await mcp_client._correr_agente("che cotizame 3 ECS de 4 vCPU")
     assert "cotizar_ecs" in visto["nombres"]
     assert "cotizar_infra" in visto["nombres"]
+    # La local de finops NO: va adentro de consultar_finops, como las bss_*.
+    assert "finops_historial" not in visto["nombres"]
+    assert "consultar_finops" in visto["nombres"]
 
 
 def test_pedir_una_cotizacion_dispara_las_tools():

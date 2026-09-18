@@ -44,6 +44,8 @@ COTIZAR_ECS = "cotizar_ecs"
 COTIZAR_INFRA = "cotizar_infra"
 COTIZAR_FACTURA = "cotizar_factura"
 ESTIMAR_COSTO_PLAN = "estimar_costo_plan"
+# Prefijo `finops_`: el sub-agente de FinOps la ve (ver subagents._es_finops).
+FINOPS_HISTORIAL = "finops_historial"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -516,11 +518,35 @@ def definiciones() -> list[dict]:
             ),
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
+    }, {
+        "type": "function",
+        "function": {
+            "name": FINOPS_HISTORIAL,
+            "description": (
+                "Gasto mensual de la cuenta en los últimos N ciclos (BSS, incluye el "
+                "corriente), con el desglose por servicio de cada mes y la variación "
+                "contra el mes anterior. UNA llamada trae todos los meses: usala para "
+                "comparar meses, ver la tendencia, o saber cuánto se gastó en un mes "
+                "pasado. Para el detalle por recurso de UN ciclo usá bss_cycle_breakdown."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "months": {
+                        "type": "integer",
+                        "description": "Cuántos ciclos hacia atrás, contando el corriente. "
+                                       "Default 6, máximo 24.",
+                    },
+                },
+                "required": [],
+            },
+        },
     }]
 
 
 def es_local(nombre: str) -> bool:
-    return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA, ESTIMAR_COSTO_PLAN)
+    return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA, ESTIMAR_COSTO_PLAN,
+                      FINOPS_HISTORIAL)
 
 
 async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
@@ -539,6 +565,8 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
             return await _ejecutar_factura(args, on_artifact)
         if nombre == ESTIMAR_COSTO_PLAN:
             return await _ejecutar_estimar_plan()
+        if nombre == FINOPS_HISTORIAL:
+            return await _ejecutar_finops_historial(args)
     except RegionInvalida as e:
         # Se corta ANTES de resolver flavors o llamar a BSS: una región
         # inventada (`sa-east-1` es de AWS) terminaba en un 400 críptico de BSS
@@ -561,6 +589,55 @@ async def _ejecutar_estimar_plan() -> dict:
     if cid is None:
         return {"ok": False, "error": "no hay conversación en contexto para estimar"}
     return await cost_estimate.estimar_conversacion(cid)
+
+
+async def _ejecutar_finops_historial(args: dict) -> dict:
+    """Serie mensual de gasto con desglose por servicio y delta contra el mes
+    anterior.
+
+    Sin esto, "compará los últimos 6 meses" eran 6 llamadas en serie a
+    bss_cycle_breakdown con un presupuesto de 8 pasos, y una sola tardó 78 s
+    en producción. `billing_history` ya pide los ciclos en paralelo y cachea
+    en disco los cerrados; acá sólo se le da la forma que el modelo necesita.
+    """
+    import asyncio
+
+    from .. import obs_billing
+    from ..obs_client import ObsError
+
+    try:
+        meses = int(args.get("months") or 6)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "months tiene que ser un entero"}
+    try:
+        hist = await asyncio.to_thread(obs_billing.billing_history, meses)
+    except ObsError as e:
+        return {"ok": False, "error": str(e)}
+
+    ciclos = []
+    anterior: float | None = None
+    for s in hist.get("series", []):
+        total = s.get("total")
+        fila: dict[str, Any] = {"cycle": s["cycle"], "total": total}
+        if total is None:
+            fila["note"] = "sin datos en BSS para este ciclo"
+        else:
+            fila["by_service"] = [
+                {"service": sv.get("label") or sv.get("service_type"), "amount": sv.get("amount")}
+                for sv in s.get("by_service", [])
+            ]
+            if anterior is not None:
+                fila["delta_vs_previous"] = round(total - anterior, 2)
+        if total is not None:
+            anterior = total
+        ciclos.append(fila)
+    pico = hist.get("peak") or {}
+    return {"ok": True, "result": {
+        "cycles": ciclos,
+        "total": hist.get("total"),
+        "peak": {"cycle": pico.get("cycle"), "total": pico.get("total")} if pico else None,
+        "currency": "USD",
+    }}
 
 
 async def _ejecutar_ecs(args: dict, on_artifact=None) -> dict:

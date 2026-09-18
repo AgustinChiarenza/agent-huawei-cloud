@@ -79,6 +79,6 @@ export async function openConversation(id) {
   state.tfFiles = {};
   state.tfConversationId = id;
   hideTfActionBar();
-  conv.messages.forEach((m) => appendMessage(m.role, m.content));
+  conv.messages.forEach((m) => appendMessage(m.role, m.content, { tools: m.tools || [] }));
   scrollToBottom();
 }

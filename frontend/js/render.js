@@ -4,7 +4,13 @@ import { showTfActionBar } from "./terraform.js";
 import { file as fileIcon, pencil, download } from "./icons.js";
 
 /** Agrega un mensaje al contenedor. Devuelve el elemento creado. */
-export function appendMessage(role, content) {
+/**
+ * @param {object} [opts]
+ * @param {string[]} [opts.tools] Herramientas que corrieron en el turno. Si
+ *   viene (aunque sea vacío) se muestra la procedencia al pie; si no viene,
+ *   no se sabe y no se dice nada (p. ej. el placeholder "Pensando...").
+ */
+export function appendMessage(role, content, opts = {}) {
   const container = document.getElementById("messages");
   const div = document.createElement("div");
   div.className = `msg ${role}`;
@@ -13,11 +19,13 @@ export function appendMessage(role, content) {
     const { html, files } = renderContentWithFiles(content);
     div.innerHTML = html;
 
-    if (files && Object.keys(files).length > 0) {
+    const hasFiles = !!files && Object.keys(files).length > 0;
+    if (hasFiles) {
       state.tfFiles = { ...state.tfFiles, ...files };
       state.tfConversationId = state.currentConversationId;
       showTfActionBar();
     }
+    if (Array.isArray(opts.tools)) appendProvenance(div, opts.tools, hasFiles);
   } else {
     div.textContent = content;
   }
@@ -25,6 +33,44 @@ export function appendMessage(role, content) {
   container.appendChild(div);
   scrollToBottom();
   return div;
+}
+
+/** De dónde salió una respuesta.
+ *
+ *  Pasó en producción: el modelo contestó un gasto de "diciembre 2025" con
+ *  desglose por servicio sin haber corrido ninguna herramienta, y en el chat
+ *  esa respuesta se veía igual que una que sí vino de BSS. El pie dice qué
+ *  corrió; y si no corrió nada, lo dice también — es el caso que importa.
+ */
+const TOOL_LABELS = {
+  consultar_finops: "Facturación (BSS)",
+  consultar_inventario: "Inventario de la cuenta",
+  estimar_costo_plan: "Estimación del plan",
+};
+
+function toolLabel(name) {
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  if (name.startsWith("cotizar_")) return "Cotizador";
+  if (name.startsWith("bss_") || name.startsWith("finops_")) return "Facturación (BSS)";
+  return name;
+}
+
+/** Texto del pie, o "" si no corresponde mostrarlo (Terraform generado: el
+ *  modelo escribe código, no hay dato de la cuenta que verificar). */
+export function provenanceText(tools, hasFiles = false) {
+  const labels = [...new Set((tools || []).map(toolLabel))];
+  if (labels.length) return `Fuentes: ${labels.join(", ")}`;
+  if (hasFiles) return "";
+  return "Sin herramientas: lo contestó el modelo, sin datos de la cuenta";
+}
+
+export function appendProvenance(div, tools, hasFiles = false) {
+  const text = provenanceText(tools, hasFiles);
+  if (!text || !div) return;
+  const foot = document.createElement("div");
+  foot.className = `msg-provenance ${(tools || []).length ? "is-tooled" : "is-untooled"}`;
+  foot.textContent = text;
+  div.appendChild(foot);
 }
 
 /**

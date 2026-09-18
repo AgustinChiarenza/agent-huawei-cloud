@@ -222,3 +222,39 @@ def test_el_chat_sin_agente_no_puede_dar_un_gasto_con_numero(client, sesion, mon
     r = client.post("/api/chat", json={"agent_id": 1, "message": "hola, todo bien?"}, headers=headers)
     assert r.status_code == 200, r.text
     assert "no se ejecutó ninguna herramienta" in r.json()["answer"]
+
+
+def test_cada_respuesta_dice_que_herramientas_corrieron(client, sesion, monkeypatch):
+    """El chat muestra al pie de cada respuesta de dónde salió: en vivo lo
+    trae la respuesta del POST, al recargar lo trae el GET de la conversación
+    (reconstruido de la traza). Un turno con agente lista sus tools; uno sin
+    agente lista vacío — que es el que hay que poder ver."""
+    from app import chat_service, mcp_client
+    from app.agent.loop import Paso
+
+    headers, _ = sesion
+
+    async def fake_llm(messages, model=None, temperature=0.7):
+        return "63 USD este mes."
+
+    async def fake_call_tool(url, tool_name, arguments, **kw):
+        return {"status": "success", "result": {"total": 63.0},
+                "_pasos": [Paso("consultar_finops", {}, True, "63", 10)], "_tokens": 5}
+
+    monkeypatch.setattr(chat_service.maas_client, "chat_completion", fake_llm)
+    monkeypatch.setattr(mcp_client, "MCP_TERRAFORM_URL", "http://mcp.test")
+    monkeypatch.setattr(chat_service.mcp_client, "call_tool", fake_call_tool)
+
+    r = client.post("/api/chat", json={"agent_id": 1, "message": "cuánto gasté?"}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["tools"] == ["consultar_finops"]
+    conv_id = r.json()["conversation_id"]
+
+    r = client.post("/api/chat", json={"agent_id": 1, "message": "hola, todo bien?",
+                                       "conversation_id": conv_id}, headers=headers)
+    assert r.json()["tools"] == []
+
+    msgs = client.get(f"/api/conversations/{conv_id}", headers=headers).json()["messages"]
+    assert [(m["role"], m["tools"]) for m in msgs] == [
+        ("user", []), ("assistant", ["consultar_finops"]), ("user", []), ("assistant", []),
+    ]

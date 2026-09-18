@@ -34,8 +34,9 @@ logger = logging.getLogger(__name__)
 PREFIJO = "consultar_"
 
 
-def _es_finops(nombre: str) -> bool:
-    return nombre.startswith("bss_")
+def es_de_finops(nombre: str) -> bool:
+    # `bss_*` son las del MCP; `finops_*` las locales (finops_historial).
+    return nombre.startswith(("bss_", "finops_"))
 
 
 def _es_inventario(nombre: str) -> bool:
@@ -43,7 +44,7 @@ def _es_inventario(nombre: str) -> bool:
     # parámetros (vCPU, discos, cantidades) los tiene que llenar el agente
     # principal con lo que dijo el usuario. Un sub-agente sólo recibe una
     # pregunta en texto, así que perdería el detalle del pedido.
-    return not nombre.startswith(("bss_", "cotizar_"))
+    return not nombre.startswith(("bss_", "finops_", "cotizar_"))
 
 
 ESPECIALISTAS: dict[str, dict[str, Any]] = {
@@ -53,11 +54,13 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "ciclo, en qué servicios, qué recurso cuesta más, comparar meses. "
             "Pasale la pregunta del usuario tal cual."
         ),
-        "filtro": _es_finops,
+        "filtro": es_de_finops,
         "prompt": (
             "Sos un analista FinOps de Huawei Cloud. Respondé la pregunta usando las "
             "herramientas de facturación. Sé concreto con los montos y el período. "
-            "Todas las tools aceptan `cycle` (YYYY-MM): si el usuario nombra un mes "
+            "Para comparar meses o ver la tendencia usá `finops_historial` (una "
+            "llamada trae todos los ciclos con su desglose). "
+            "Las tools `bss_*` aceptan `cycle` (YYYY-MM): si el usuario nombra un mes "
             "o un ciclo, pasalo; los meses cerrados están disponibles, no sólo el "
             "corriente. Si no nombra ninguno, es el mes en curso. "
             "Si la pregunta es sobre un recurso puntual, buscá el detalle por recurso. "
