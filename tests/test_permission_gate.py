@@ -258,3 +258,90 @@ def test_cada_respuesta_dice_que_herramientas_corrieron(client, sesion, monkeypa
     assert [(m["role"], m["tools"]) for m in msgs] == [
         ("user", []), ("assistant", ["consultar_finops"]), ("user", []), ("assistant", []),
     ]
+
+
+def test_la_cotizacion_del_chat_sigue_ahi_al_reabrir_la_conversacion(client, sesion, monkeypatch):
+    """El botón de descarga del Excel vivía sólo en el evento del stream: al
+    salir y volver al chat, la tarjeta desaparecía. La cotización queda
+    colgada de la respuesta en la que se hizo, y el GET de la conversación
+    la devuelve con la misma forma que el evento en vivo."""
+    from app import chat_service, mcp_client
+    from app.agent import local_tools
+    from app.agent.loop import Paso
+
+    headers, _ = sesion
+
+    async def fake_llm(messages, model=None, temperature=0.7):
+        return "Cotizado: 2 ECS."
+
+    async def fake_call_tool(url, tool_name, arguments, **kw):
+        # El agente cotiza con la tool local, con el usuario y la conversación
+        # del request ya en contexto — igual que en producción.
+        r = await local_tools.ejecutar(
+            "cotizar_ecs", {"region": "la-south-2", "flavor": "s6.large.2", "qty": 2, "name": "Web"})
+        assert r["ok"], r
+        return {"status": "success", "result": r["result"],
+                "_pasos": [Paso("cotizar_ecs", {}, True, "", 10)], "_tokens": 5}
+
+    monkeypatch.setattr(chat_service.maas_client, "chat_completion", fake_llm)
+    monkeypatch.setattr(mcp_client, "MCP_TERRAFORM_URL", "http://mcp.test")
+    monkeypatch.setattr(chat_service.mcp_client, "call_tool", fake_call_tool)
+
+    r = client.post("/api/chat", json={"agent_id": 1, "message": "cotizame 2 ECS s6.large.2"},
+                    headers=headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["quotes"]) == 1, "la respuesta del POST trae la tarjeta"
+    tarjeta = body["quotes"][0]
+    assert tarjeta["name"] == "Web" and tarjeta["url"] == f"/api/quote/{tarjeta['quote_id']}/export.xlsx"
+    assert tarjeta["totals"] and tarjeta["source"]
+    conv_id = body["conversation_id"]
+
+    # Un turno después sin cotizar: la tarjeta no se mueve de respuesta.
+    r = client.post("/api/chat", json={"agent_id": 1, "message": "hola, todo bien?",
+                                       "conversation_id": conv_id}, headers=headers)
+    assert r.json()["quotes"] == []
+
+    msgs = client.get(f"/api/conversations/{conv_id}", headers=headers).json()["messages"]
+    assert [(m["role"], len(m["quotes"])) for m in msgs] == [
+        ("user", 0), ("assistant", 1), ("user", 0), ("assistant", 0),
+    ]
+    assert msgs[1]["quotes"][0] == tarjeta, "al recargar se ve exactamente lo mismo que en vivo"
+
+    # Y el Excel de esa tarjeta se baja con el bearer, como el botón lo hace.
+    x = client.get(tarjeta["url"], headers=headers)
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+
+
+def test_un_turno_por_stream_sube_la_conversacion_en_la_lista(client, sesion, monkeypatch):
+    """El sidebar ordena por `updated_at`, pero el path con stream (el del
+    Copilot) guardaba el mensaje sin tocar la conversación: una charla vieja
+    con un mensaje nuevo seguía abajo, bajo la fecha de la última vez que se
+    usó el path sin stream."""
+    from datetime import UTC, datetime, timedelta
+
+    from app import chat_service
+    from app.models import Conversation
+
+    headers, conv_id = sesion
+    hace_una_semana = datetime.now(UTC) - timedelta(days=7)
+    with SessionLocal() as db:
+        conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+        conv.updated_at = hace_una_semana
+        db.commit()
+
+    async def fake_stream(*a, **kw):
+        yield "Hola."
+
+    monkeypatch.setattr(chat_service.maas_client, "chat_completion_stream", fake_stream)
+
+    with client.stream("POST", "/api/chat/stream", headers=headers,
+                       json={"agent_id": 1, "message": "hola, todo bien?",
+                             "conversation_id": conv_id}) as r:
+        assert r.status_code == 200
+        cuerpo = "".join(r.iter_text())
+    assert '"type": "done"' in cuerpo, cuerpo
+
+    with SessionLocal() as db:
+        conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+        assert conv.updated_at.replace(tzinfo=None) > hace_una_semana.replace(tzinfo=None) + timedelta(days=6)

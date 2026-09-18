@@ -35,12 +35,15 @@ def line_from_dict(d: dict) -> QuoteLine:
 
 
 def guardar(db: Session, user_id: int | None, name: str, region: str,
-            request_payload: dict, result: QuoteResult) -> int:
+            request_payload: dict, result: QuoteResult,
+            conversation_id: int | None = None) -> int:
     """Persiste el snapshot y devuelve el id. Ver `models.Quote`: se guardan el
-    pedido (para recotizar) y el resultado (para exportar lo que se coteó)."""
+    pedido (para recotizar) y el resultado (para exportar lo que se coteó).
+    `conversation_id` viene cuando cotiza el agente desde el chat."""
     monedas = list(result.totals)
     q = Quote(
         user_id=user_id,
+        conversation_id=conversation_id,
         name=name,
         region=region,
         billing_mode=result.billing_mode,
@@ -62,3 +65,48 @@ def export_url(quote_id: int) -> str:
     """La URL del Excel. Está acá para que el chat no la arme a mano: si la ruta
     cambia, cambia en un solo lugar."""
     return f"/api/quote/{quote_id}/export.xlsx"
+
+
+def vincular_al_mensaje(db: Session, conversation_id: int, message_id: int) -> int:
+    """Cuelga de la respuesta recién guardada las cotizaciones del turno.
+
+    Cuando la tool cotiza, el mensaje del asistente todavía no existe: se
+    guarda al final del turno con la respuesta completa. Las cotizaciones de
+    la conversación que quedaron sin mensaje son las de este turno (los turnos
+    de una conversación son secuenciales). Devuelve cuántas vinculó.
+    """
+    n = (
+        db.query(Quote)
+        .filter(Quote.conversation_id == conversation_id, Quote.message_id.is_(None))
+        .update({Quote.message_id: message_id}, synchronize_session=False)
+    )
+    db.commit()
+    return n
+
+
+def tarjeta(q: Quote) -> dict:
+    """Lo que el chat necesita para dibujar la tarjeta de descarga: la misma
+    forma que el evento `quote_ready` del stream, así el front la pinta igual
+    en vivo y al recargar."""
+    return {
+        "quote_id": q.id,
+        "url": export_url(q.id),
+        "name": q.name,
+        "totals": json.loads(q.totals_json or "{}"),
+        "source": q.source,
+    }
+
+
+def tarjetas_por_mensaje(db: Session, conversation_id: int) -> dict[int, list[dict]]:
+    """Cotizaciones de la conversación agrupadas por el mensaje al que
+    pertenecen, en orden de creación."""
+    out: dict[int, list[dict]] = {}
+    filas = (
+        db.query(Quote)
+        .filter(Quote.conversation_id == conversation_id, Quote.message_id.isnot(None))
+        .order_by(Quote.id)
+        .all()
+    )
+    for q in filas:
+        out.setdefault(q.message_id, []).append(tarjeta(q))
+    return out

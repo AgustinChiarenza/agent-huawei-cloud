@@ -253,4 +253,11 @@ class Quote(Base):
     totals_json = Column(Text, nullable=False)
     currency = Column(String(16), nullable=True)
     source = Column(String(16), nullable=False, default="bss")  # bss|catalog
+    # De qué conversación salió (None si vino de la vista del cotizador) y a qué
+    # respuesta del asistente pertenece. El mensaje no existe todavía cuando se
+    # cotiza —se guarda al cerrar el turno—, así que `message_id` se completa
+    # después: ver `quote_store.vincular_al_mensaje`. Con esto la conversación
+    # vuelve a mostrar el botón de descarga al recargarse.
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    message_id = Column(Integer, ForeignKey("messages.id"), nullable=True)
     created_at = Column(DateTime, default=_utcnow, index=True)

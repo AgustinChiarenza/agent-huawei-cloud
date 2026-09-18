@@ -11,7 +11,7 @@ import os
 
 from sqlalchemy.orm import Session
 
-from .models import Agent, Conversation, Message, ToolLog
+from .models import Agent, AgentRun, Conversation, Message, Quote, ToolLog
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +328,14 @@ def seed_agents(db: Session):
     legacy_ids = [a.id for a in legacy]
     if legacy_ids:
         # Borrar primero los hijos para no violar FK NOT NULL de conversations.agent_id.
+        conv_legacy = db.query(Conversation.id).filter(Conversation.agent_id.in_(legacy_ids))
+        # Las cotizaciones y las corridas apuntan a la conversación con FK
+        # nullable: se desprenden en vez de borrarse — una cotización sigue
+        # valiendo aunque el chat donde se hizo ya no exista.
+        db.query(Quote).filter(Quote.conversation_id.in_(conv_legacy)).update(
+            {Quote.conversation_id: None, Quote.message_id: None}, synchronize_session=False)
+        db.query(AgentRun).filter(AgentRun.conversation_id.in_(conv_legacy)).update(
+            {AgentRun.conversation_id: None}, synchronize_session=False)
         db.query(ToolLog).filter(ToolLog.conversation_id.in_(
             db.query(Conversation.id).filter(Conversation.agent_id.in_(legacy_ids))
         )).delete(synchronize_session=False)

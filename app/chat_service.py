@@ -92,6 +92,22 @@ def _get_terraform_agent(db: Session, agent_id: int | None = None) -> Agent | No
     return db.query(Agent).filter(Agent.name.ilike("%terraform%")).first()
 
 
+def _cerrar_cotizaciones_del_turno(db: Session, conversation_id: int, message_id: int) -> list:
+    """Vincula al mensaje recién guardado las cotizaciones que el agente hizo
+    en el turno y devuelve sus tarjetas. Si falla no rompe la respuesta: la
+    cotización ya está guardada y el link sigue en el texto."""
+    from . import quote_store
+    from .schemas import QuoteCard
+
+    try:
+        if quote_store.vincular_al_mensaje(db, conversation_id, message_id):
+            tarjetas = quote_store.tarjetas_por_mensaje(db, conversation_id).get(message_id, [])
+            return [QuoteCard.model_validate(t) for t in tarjetas]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("no se pudieron vincular las cotizaciones del turno: %s", e)
+    return []
+
+
 async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None) -> ChatResponse:
     agent = db.query(Agent).filter(Agent.id == req.agent_id).first()
     if not agent:
@@ -243,6 +259,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
     db.add(assistant_msg)
     conv.updated_at = datetime.now(UTC)
     db.commit()
+    cotizaciones = _cerrar_cotizaciones_del_turno(db, conv.id, assistant_msg.id)
 
     return ChatResponse(
         conversation_id=conv.id,
@@ -252,6 +269,7 @@ async def handle_chat(db: Session, req: ChatRequest, user_id: int | None = None)
         tool_result=tool_result_str,
         error=None,
         tools=tools_turno,
+        quotes=cotizaciones,
     )
 
 
@@ -685,6 +703,7 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         tool_result=response.tool_result,
         error=response.error,
         tools=response.tools,
+        quotes=response.quotes,
     )
 
 
@@ -910,7 +929,14 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         answer = answer + pipeline_summary
 
     assistant_msg = Message(conversation_id=conv.id, role="assistant", content=answer)
-    db.add(assistant_msg); db.commit()
+    db.add(assistant_msg)
+    # Sin esto la conversación del Copilot no subía en la lista: el sidebar
+    # ordena por updated_at y el `onupdate` sólo corre si la fila cambia.
+    conv.updated_at = datetime.now(UTC)
+    db.commit()
+    # El stream ya mostró cada cotización con `quote_ready`; acá sólo se las
+    # cuelga del mensaje para que sigan ahí al recargar la conversación.
+    _cerrar_cotizaciones_del_turno(db, conv.id, assistant_msg.id)
 
     yield {"type": "done", "conversation_id": conv.id, "answer": answer, "tool_used": tool_used,
            "tools": tools_turno}

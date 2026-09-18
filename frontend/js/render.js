@@ -2,6 +2,7 @@ import { state } from "./state.js";
 import { esc, renderContent, scrollToBottom } from "./dom.js";
 import { showTfActionBar } from "./terraform.js";
 import { file as fileIcon, pencil, download } from "./icons.js";
+import { downloadXlsx } from "./quote.js?v=4";
 
 /** Agrega un mensaje al contenedor. Devuelve el elemento creado. */
 /**
@@ -9,6 +10,8 @@ import { file as fileIcon, pencil, download } from "./icons.js";
  * @param {string[]} [opts.tools] Herramientas que corrieron en el turno. Si
  *   viene (aunque sea vacío) se muestra la procedencia al pie; si no viene,
  *   no se sabe y no se dice nada (p. ej. el placeholder "Pensando...").
+ * @param {object[]} [opts.quotes] Cotizaciones del turno (ver appendQuoteCard):
+ *   cada una va como tarjeta de descarga debajo del mensaje.
  */
 export function appendMessage(role, content, opts = {}) {
   const container = document.getElementById("messages");
@@ -31,6 +34,68 @@ export function appendMessage(role, content, opts = {}) {
   }
 
   container.appendChild(div);
+  for (const q of opts.quotes || []) appendQuoteCard(q);
+  scrollToBottom();
+  return div;
+}
+
+/** Tarjeta de descarga de una cotización que hizo el agente.
+ *
+ *  Recibe la forma del evento `quote_ready` del stream, que es la misma que
+ *  `MessageOut.quotes` al recargar: la tarjeta se ve igual en vivo y al volver
+ *  a la conversación. El endpoint del Excel pide el bearer, así que un link
+ *  común devolvería 401: la descarga va por fetch con auth, igual que en la
+ *  vista del cotizador.
+ */
+const QUOTE_SOURCE_LABEL = {
+  bss: "Priced with your account rate",
+  catalog_db: "Priced with the BSS catalog snapshot",
+  catalog: "Priced with the list catalog",
+};
+
+export function quoteCardText(ev) {
+  const totales = Object.entries(ev.totals || {});
+  const monto = totales.length
+    ? totales.map(([cur, val]) => `${cur} ${Number(val).toFixed(2)}`).join(" + ")
+    : "no priced lines";
+  return {
+    name: ev.name || "Quote",
+    total: monto,
+    source: QUOTE_SOURCE_LABEL[ev.source] || "Mixed price sources",
+  };
+}
+
+export function appendQuoteCard(ev) {
+  const { name, total, source } = quoteCardText(ev);
+  const div = document.createElement("div");
+  div.className = "msg quote-card";
+  div.innerHTML = `
+    <div class="quote-card-head">
+      <span class="quote-card-name">${esc(name)}</span>
+      <span class="quote-card-total">${esc(total)}</span>
+    </div>
+    <div class="quote-card-foot">
+      <span class="quote-card-source">${esc(source)}</span>
+      <button type="button" class="quote-card-btn">Download .xlsx</button>
+    </div>`;
+
+  const btn = div.querySelector(".quote-card-btn");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const antes = btn.textContent;
+    btn.textContent = "Building the file…";
+    try {
+      await downloadXlsx(ev.url, { method: "GET" }, `${name}.xlsx`);
+      btn.textContent = "Downloaded";
+    } catch (err) {
+      btn.textContent = `Failed: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      setTimeout(() => { btn.textContent = antes; }, 4000);
+    }
+  });
+
+  document.getElementById("messages").appendChild(div);
   scrollToBottom();
   return div;
 }

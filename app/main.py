@@ -53,6 +53,7 @@ from .schemas import (
     LoginAppRequest,
     LoginRequest,
     LoginResponse,
+    QuoteCard,
     TokenOut,
     TTSRequest,
     UserCreate,
@@ -667,12 +668,15 @@ def get_conversation(conv_id: int, db: Session = Depends(get_db), user: User = D
     if not conv:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Conversación no encontrada")
+    from . import quote_store
     from .agent import runs as agent_runs
 
     tools = agent_runs.herramientas_por_mensaje(db, conv.id, conv.messages)
+    cotizaciones = quote_store.tarjetas_por_mensaje(db, conv.id)
     detalle = ConversationDetail.model_validate(conv)
     for m in detalle.messages:
         m.tools = tools.get(m.id, [])
+        m.quotes = [QuoteCard.model_validate(t) for t in cotizaciones.get(m.id, [])]
     return detalle
 
 

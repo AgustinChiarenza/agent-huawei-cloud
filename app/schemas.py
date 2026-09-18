@@ -28,6 +28,16 @@ class ChatRequest(BaseModel):
     conversation_id: Optional[int] = None
 
 
+class QuoteCard(BaseModel):
+    """Una cotización hecha en el turno, para el botón de descarga del chat.
+    Misma forma que el evento `quote_ready` del stream."""
+    quote_id: int
+    url: str
+    name: str
+    totals: dict[str, float] = {}
+    source: str = "bss"
+
+
 class ChatResponse(BaseModel):
     conversation_id: int
     answer: str
@@ -38,6 +48,9 @@ class ChatResponse(BaseModel):
     # Qué herramientas corrieron en el turno: el chat lo muestra al pie de la
     # respuesta. Vacío = respuesta del modelo solo, sin datos de la cuenta.
     tools: list[str] = []
+    # Cotizaciones guardadas en el turno. El stream las manda como evento
+    # `quote_ready` a medida que salen; acá van todas juntas al final.
+    quotes: list[QuoteCard] = []
 
 
 # --- Conversation ---
@@ -61,6 +74,9 @@ class MessageOut(BaseModel):
     created_at: datetime
     # Ver ChatResponse.tools: lo mismo, reconstruido de la traza al recargar.
     tools: list[str] = []
+    # Cotizaciones que se hicieron en este turno: sin esto el botón de descarga
+    # vivía sólo en el evento del stream y desaparecía al reabrir el chat.
+    quotes: list[QuoteCard] = []
 
     class Config:
         from_attributes = True

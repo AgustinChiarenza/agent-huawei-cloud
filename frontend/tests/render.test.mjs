@@ -14,6 +14,7 @@ const { highlightHcl } = await cargarModulo("render.js", {
                export const scrollToBottom = () => {};`,
   "./terraform.js": "export const showTfActionBar = () => {};",
   "./icons.js": "export const file = () => ''; export const pencil = () => ''; export const download = () => '';",
+  "./quote.js?v=4": "export const downloadXlsx = async () => {};",
 });
 
 test("no anida spans dentro de un atributo class", () => {
@@ -59,6 +60,7 @@ const { provenanceText } = await cargarModulo("render.js", {
                export const scrollToBottom = () => {};`,
   "./terraform.js": "export const showTfActionBar = () => {};",
   "./icons.js": "export const file = () => ''; export const pencil = () => ''; export const download = () => '';",
+  "./quote.js?v=4": "export const downloadXlsx = async () => {};",
 });
 
 test("sin herramientas lo dice, y no con un color", () => {
@@ -76,4 +78,29 @@ test("una tool desconocida sale con su nombre antes que esconderse", () => {
 
 test("Terraform generado sin tools no lleva pie: no hay dato que verificar", () => {
   assert.equal(provenanceText([], true), "");
+});
+
+// --- Tarjeta de cotización --------------------------------------------------
+// El botón de descarga vivía sólo en el evento del stream: al reabrir el chat
+// desaparecía. Ahora la misma tarjeta se dibuja desde `MessageOut.quotes`, así
+// que el texto tiene que salir igual de las dos formas (que son la misma).
+const { quoteCardText } = await cargarModulo("render.js", {
+  "./state.js": "export const state = {};",
+  "./dom.js": `export const esc = (s) => String(s ?? "");
+               export const renderContent = (s) => s;
+               export const scrollToBottom = () => {};`,
+  "./terraform.js": "export const showTfActionBar = () => {};",
+  "./icons.js": "export const file = () => ''; export const pencil = () => ''; export const download = () => '';",
+  "./quote.js?v=4": "export const downloadXlsx = async () => {};",
+});
+
+test("la tarjeta muestra nombre, total por moneda y de dónde salió el precio", () => {
+  const t = quoteCardText({ quote_id: 7, url: "/api/quote/7/export.xlsx", name: "web-3x",
+                            totals: { USD: 123.456 }, source: "bss" });
+  assert.deepEqual(t, { name: "web-3x", total: "USD 123.46", source: "Priced with your account rate" });
+});
+
+test("sin líneas cotizadas lo dice en vez de mostrar un total vacío", () => {
+  const t = quoteCardText({ name: "", totals: {}, source: "otro" });
+  assert.deepEqual(t, { name: "Quote", total: "no priced lines", source: "Mixed price sources" });
 });

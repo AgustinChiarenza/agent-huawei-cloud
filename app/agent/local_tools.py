@@ -1044,7 +1044,8 @@ def _publicar(salida: dict, nombre: str, region: str, pedido: dict,
         return
     try:
         with SessionLocal() as db:
-            qid = quote_store.guardar(db, uid, nombre, region, pedido, result)
+            qid = quote_store.guardar(db, uid, nombre, region, pedido, result,
+                                      conversation_id=user_ctx.get_conversation_id())
     except Exception as e:  # noqa: BLE001 — el Excel es un extra, la cotización no
         logger.warning("no se pudo guardar la cotización del chat: %s", e)
         return
@@ -1056,6 +1057,8 @@ def _publicar(salida: dict, nombre: str, region: str, pedido: dict,
     )
     if on_artifact is not None:
         try:
+            # Misma forma que `quote_store.tarjeta`: el front dibuja la tarjeta
+            # igual en vivo (este evento) y al recargar (MessageOut.quotes).
             on_artifact({"type": "quote_ready", "quote_id": qid, "url": url,
                          "name": nombre, "totals": result.totals,
                          "source": result.source})
