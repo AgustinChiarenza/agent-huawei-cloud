@@ -46,6 +46,7 @@ COTIZAR_FACTURA = "cotizar_factura"
 ESTIMAR_COSTO_PLAN = "estimar_costo_plan"
 # Prefijo `finops_`: el sub-agente de FinOps la ve (ver subagents._es_finops).
 FINOPS_HISTORIAL = "finops_historial"
+FINOPS_DIARIO = "finops_diario"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -541,12 +542,44 @@ def definiciones() -> list[dict]:
                 "required": [],
             },
         },
+    }, {
+        "type": "function",
+        "function": {
+            "name": FINOPS_DIARIO,
+            "description": (
+                "Gasto de la cuenta día por día en un rango de fechas (BSS), con el "
+                "total y el desglose por servicio de cada día, el día más caro y el "
+                "promedio diario. Usala para 'cuánto gasté ayer / esta semana / "
+                "los últimos N días', para ver si el gasto diario subió o bajó, o "
+                "para ubicar en qué día se disparó. Para totales por mes usá "
+                "finops_historial."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Cuántos días hacia atrás contando hoy. Default 30, "
+                                       "máximo 90. Se ignora si pasás start_date.",
+                    },
+                    "start_date": {
+                        "type": "string",
+                        "description": "Primer día del rango, YYYY-MM-DD.",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "description": "Último día del rango, YYYY-MM-DD. Default hoy.",
+                    },
+                },
+                "required": [],
+            },
+        },
     }]
 
 
 def es_local(nombre: str) -> bool:
     return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA, ESTIMAR_COSTO_PLAN,
-                      FINOPS_HISTORIAL)
+                      FINOPS_HISTORIAL, FINOPS_DIARIO)
 
 
 async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
@@ -567,6 +600,8 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
             return await _ejecutar_estimar_plan()
         if nombre == FINOPS_HISTORIAL:
             return await _ejecutar_finops_historial(args)
+        if nombre == FINOPS_DIARIO:
+            return await _ejecutar_finops_diario(args)
     except RegionInvalida as e:
         # Se corta ANTES de resolver flavors o llamar a BSS: una región
         # inventada (`sa-east-1` es de AWS) terminaba en un 400 críptico de BSS
@@ -637,6 +672,87 @@ async def _ejecutar_finops_historial(args: dict) -> dict:
         "total": hist.get("total"),
         "peak": {"cycle": pico.get("cycle"), "total": pico.get("total")} if pico else None,
         "currency": "USD",
+    }}
+
+
+_MAX_DIAS_DIARIO = 90
+
+
+async def _ejecutar_finops_diario(args: dict) -> dict:
+    """Gasto día por día en un rango, con el desglose por servicio de cada día.
+
+    `finops_historial` responde por mes; "cuánto gasté ayer" o "en qué día se
+    disparó" no tenían tool y el modelo contestaba con el total del ciclo o,
+    peor, con una cifra propia. `bss_daily_breakdown` ya arma la serie diaria
+    para el dashboard; acá se le pone el rango que pidió el modelo y se le
+    suma lo que necesita para contestar sin hacer cuentas: pico y promedio.
+    """
+    import asyncio
+    import datetime as dt
+
+    from .. import obs_billing
+    from ..obs_client import ObsError
+
+    def _fecha(valor: Any, campo: str) -> dt.date | None:
+        if not valor:
+            return None
+        try:
+            return dt.date.fromisoformat(str(valor))
+        except ValueError:
+            raise ValueError(f"{campo} tiene que ser YYYY-MM-DD") from None
+
+    hoy = dt.datetime.now(dt.UTC).date()
+    try:
+        desde = _fecha(args.get("start_date"), "start_date")
+        hasta = _fecha(args.get("end_date"), "end_date") or hoy
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    if desde is None:
+        try:
+            dias = int(args.get("days") or 30)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "days tiene que ser un entero"}
+        if dias < 1:
+            return {"ok": False, "error": "days tiene que ser al menos 1"}
+        desde = hasta - dt.timedelta(days=min(dias, _MAX_DIAS_DIARIO) - 1)
+    if desde > hasta:
+        return {"ok": False, "error": "start_date es posterior a end_date"}
+    if (hasta - desde).days >= _MAX_DIAS_DIARIO:
+        # BSS trae fee records de a página y el modelo no necesita un trimestre
+        # día por día: para eso está finops_historial.
+        return {"ok": False, "error": f"el rango no puede superar {_MAX_DIAS_DIARIO} días; "
+                                      "para más tiempo usá finops_historial"}
+
+    try:
+        data = await asyncio.to_thread(
+            obs_billing.bss_daily_breakdown, desde.isoformat(), hasta.isoformat(),
+        )
+    except ObsError as e:
+        return {"ok": False, "error": str(e)}
+    if not data.get("available"):
+        return {"ok": False, "error": data.get("error") or "BSS no disponible"}
+
+    dias_serie = [
+        {"date": d["date"], "total": d["total"], "by_service": d.get("by_service", {})}
+        for d in data.get("days", [])
+    ]
+    con_gasto = [d for d in dias_serie if d["total"]]
+    pico = max(con_gasto, key=lambda d: d["total"]) if con_gasto else None
+    total_dias = round(sum(d["total"] for d in dias_serie), 2)
+    return {"ok": True, "result": {
+        "start_date": desde.isoformat(),
+        "end_date": hasta.isoformat(),
+        "days": dias_serie,
+        "total": total_dias,
+        "days_with_spend": len(con_gasto),
+        "avg_per_day": round(total_dias / len(con_gasto), 2) if con_gasto else 0.0,
+        "peak_day": {"date": pico["date"], "total": pico["total"]} if pico else None,
+        "by_service": [
+            {"service": sv.get("label") or sv.get("service_type"), "amount": sv.get("amount")}
+            for sv in data.get("by_service", [])
+        ],
+        "currency": "USD",
+        **({"note": "sin serie diaria de BSS para este rango"} if not dias_serie else {}),
     }}
 
 

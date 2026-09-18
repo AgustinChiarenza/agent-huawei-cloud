@@ -61,7 +61,7 @@ def usuario():
 def test_las_tools_locales_existen():
     nombres = {d["function"]["name"] for d in local_tools.definiciones()}
     assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura", "estimar_costo_plan",
-                       "finops_historial"}
+                       "finops_historial", "finops_diario"}
     for n in nombres:
         assert local_tools.es_local(n)
 
@@ -128,6 +128,100 @@ async def test_finops_historial_sin_bss_devuelve_el_error_no_una_excepcion(monke
 
 
 @pytest.mark.asyncio
+async def test_finops_diario_trae_el_dia_a_dia_con_pico_y_promedio(monkeypatch):
+    """"¿Cuánto gasté ayer?" no tenía tool: el FinOps contestaba con el total
+    del ciclo o con una cifra propia. Una llamada trae la serie diaria del
+    rango, el día más caro y el promedio, ya calculados."""
+    from app import obs_billing
+
+    visto = {}
+
+    def falso_diario(start_date=None, end_date=None):
+        visto["rango"] = (start_date, end_date)
+        return {"available": True, "start_date": start_date, "end_date": end_date,
+                "currency": "USD", "total": 9.0, "resource_count": 2,
+                "days": [
+                    {"date": "2026-09-14", "total": 2.0, "by_service": {"ECS": 2.0}},
+                    {"date": "2026-09-15", "total": 5.0, "by_service": {"ECS": 2.0, "EVS": 3.0}},
+                    {"date": "2026-09-16", "total": 2.0, "by_service": {"ECS": 2.0}},
+                ],
+                "by_service": [{"service_type": "hws.service.type.ec2", "label": "ECS",
+                                "amount": 6.0, "resource_count": 1, "resources": []},
+                               {"service_type": "hws.service.type.ebs", "label": "EVS",
+                                "amount": 3.0, "resource_count": 1, "resources": []}],
+                "fetched_at": 0}
+
+    monkeypatch.setattr(obs_billing, "bss_daily_breakdown", falso_diario)
+    r = await local_tools.ejecutar("finops_diario",
+                                   {"start_date": "2026-09-14", "end_date": "2026-09-16"})
+    assert r["ok"], r
+    assert visto["rango"] == ("2026-09-14", "2026-09-16")
+    res = r["result"]
+    assert [d["date"] for d in res["days"]] == ["2026-09-14", "2026-09-15", "2026-09-16"]
+    assert res["total"] == 9.0 and res["days_with_spend"] == 3
+    assert res["peak_day"] == {"date": "2026-09-15", "total": 5.0}
+    assert res["avg_per_day"] == 3.0
+    assert res["by_service"] == [{"service": "ECS", "amount": 6.0}, {"service": "EVS", "amount": 3.0}]
+    # Los recursos por servicio del dashboard no viajan: el modelo no los necesita.
+    assert "resources" not in str(res["by_service"])
+
+
+@pytest.mark.asyncio
+async def test_finops_diario_con_days_cuenta_desde_hoy(monkeypatch):
+    """Sin fechas, `days` arma el rango terminando hoy e incluyéndolo: 7 días
+    son 7 fechas, no 8."""
+    import datetime as dt
+
+    from app import obs_billing
+
+    visto = {}
+
+    def falso_diario(start_date=None, end_date=None):
+        visto["rango"] = (start_date, end_date)
+        return {"available": True, "days": [], "by_service": []}
+
+    monkeypatch.setattr(obs_billing, "bss_daily_breakdown", falso_diario)
+    r = await local_tools.ejecutar("finops_diario", {"days": 7})
+    assert r["ok"], r
+    hoy = dt.datetime.now(dt.UTC).date()
+    assert visto["rango"] == ((hoy - dt.timedelta(days=6)).isoformat(), hoy.isoformat())
+    assert r["result"]["peak_day"] is None and r["result"]["avg_per_day"] == 0.0
+    assert "sin serie diaria" in r["result"]["note"]
+
+
+@pytest.mark.asyncio
+async def test_finops_diario_rechaza_rangos_malos_sin_llamar_a_bss(monkeypatch):
+    from app import obs_billing
+
+    def no_deberia(start_date=None, end_date=None):
+        raise AssertionError("no tenía que llegar a BSS")
+
+    monkeypatch.setattr(obs_billing, "bss_daily_breakdown", no_deberia)
+    r = await local_tools.ejecutar("finops_diario", {"start_date": "ayer"})
+    assert not r["ok"] and "YYYY-MM-DD" in r["error"]
+    r = await local_tools.ejecutar("finops_diario",
+                                   {"start_date": "2026-09-10", "end_date": "2026-09-01"})
+    assert not r["ok"] and "posterior" in r["error"]
+    r = await local_tools.ejecutar("finops_diario",
+                                   {"start_date": "2026-01-01", "end_date": "2026-09-01"})
+    assert not r["ok"] and "finops_historial" in r["error"]
+    r = await local_tools.ejecutar("finops_diario", {"days": "muchos"})
+    assert not r["ok"] and "entero" in r["error"]
+
+
+@pytest.mark.asyncio
+async def test_finops_diario_sin_bss_devuelve_el_error_no_una_excepcion(monkeypatch):
+    from app import obs_billing
+
+    def sin_bss(start_date=None, end_date=None):
+        return {"available": False, "error": "BSS no disponible o SDK no instalado"}
+
+    monkeypatch.setattr(obs_billing, "bss_daily_breakdown", sin_bss)
+    r = await local_tools.ejecutar("finops_diario", {})
+    assert r == {"ok": False, "error": "BSS no disponible o SDK no instalado"}
+
+
+@pytest.mark.asyncio
 async def test_el_chat_le_ofrece_cotizar_al_modelo(monkeypatch):
     """Regresión de la falla real: con sub-agentes prendidos el principal veía
     sólo `consultar_*` y cotizar era inalcanzable desde el chat."""
@@ -154,6 +248,7 @@ async def test_el_chat_le_ofrece_cotizar_al_modelo(monkeypatch):
     assert "cotizar_infra" in visto["nombres"]
     # La local de finops NO: va adentro de consultar_finops, como las bss_*.
     assert "finops_historial" not in visto["nombres"]
+    assert "finops_diario" not in visto["nombres"]
     assert "consultar_finops" in visto["nombres"]
 
 
@@ -174,6 +269,9 @@ def test_preguntar_por_plata_en_ingles_o_con_un_ciclo_llega_al_agente():
     assert mcp_client.needs_tool("cuánto pagué en agosto?")
     assert mcp_client.needs_tool("y en 2026-03?")
     assert not mcp_client.needs_tool("y en 2026-13?"), "13 no es un mes"
+    # Lo diario también es plata: sin "gasto" en la frase igual tiene que entrar.
+    assert mcp_client.needs_tool("mostrame la evolución por día de septiembre")
+    assert mcp_client.needs_tool("daily breakdown of this week")
 
 
 # --- Cotizar desde el chat deja el Excel ------------------------------------

@@ -134,6 +134,7 @@ TOOL_KEYWORDS = [
     "facturacion", "factura", "presupuesto", "budget",
     "spend", "spent", "spending", "invoice", "expense", "how much",
     "pagué", "pague", "pagamos", "consumo", "consumí", "consumi",
+    "diario", "daily", "por día", "por dia",
     # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
     # cotizar (tool local, no MCP): sin esto "cotizame 3 máquinas de 4 vCPU"

@@ -35,7 +35,8 @@ PREFIJO = "consultar_"
 
 
 def es_de_finops(nombre: str) -> bool:
-    # `bss_*` son las del MCP; `finops_*` las locales (finops_historial).
+    # `bss_*` son las del MCP; `finops_*` las locales (finops_historial,
+    # finops_diario).
     return nombre.startswith(("bss_", "finops_"))
 
 
@@ -59,7 +60,9 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "Sos un analista FinOps de Huawei Cloud. Respondé la pregunta usando las "
             "herramientas de facturación. Sé concreto con los montos y el período. "
             "Para comparar meses o ver la tendencia usá `finops_historial` (una "
-            "llamada trae todos los ciclos con su desglose). "
+            "llamada trae todos los ciclos con su desglose). Para 'ayer', 'esta "
+            "semana', 'los últimos N días' o ubicar el día en que se disparó el "
+            "gasto usá `finops_diario`. "
             "Las tools `bss_*` aceptan `cycle` (YYYY-MM): si el usuario nombra un mes "
             "o un ciclo, pasalo; los meses cerrados están disponibles, no sólo el "
             "corriente. Si no nombra ninguno, es el mes en curso. "
