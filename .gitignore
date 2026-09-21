@@ -28,3 +28,9 @@ prometheus/scrape_token
 
 # Historia de corridas de evals (local, por máquina)
 evals/history/*.json
+
+# Planillas de precios de Huawei (import_rds_excel.py las lee de acá). Son
+# material interno con contactos de Huawei: se quedan en cada máquina.
+archivos/
+# Cotizaciones de prueba generadas en la raíz
+/quote_*.xlsx
