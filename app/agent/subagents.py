@@ -36,7 +36,7 @@ PREFIJO = "consultar_"
 
 def es_de_finops(nombre: str) -> bool:
     # `bss_*` son las del MCP; `finops_*` las locales (finops_historial,
-    # finops_diario).
+    # finops_diario, finops_comparar, finops_top_recursos).
     return nombre.startswith(("bss_", "finops_"))
 
 
@@ -62,7 +62,11 @@ ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "Para comparar meses o ver la tendencia usá `finops_historial` (una "
             "llamada trae todos los ciclos con su desglose). Para 'ayer', 'esta "
             "semana', 'los últimos N días' o ubicar el día en que se disparó el "
-            "gasto usá `finops_diario`. "
+            "gasto usá `finops_diario`. Para explicar POR QUÉ un mes salió más "
+            "caro o más barato que otro usá `finops_comparar` (trae el delta por "
+            "servicio y qué recursos aparecieron, desaparecieron o cambiaron). "
+            "Para 'qué recurso me cuesta más' o un ranking usá "
+            "`finops_top_recursos`. "
             "Las tools `bss_*` aceptan `cycle` (YYYY-MM): si el usuario nombra un mes "
             "o un ciclo, pasalo; los meses cerrados están disponibles, no sólo el "
             "corriente. Si no nombra ninguno, es el mes en curso. "

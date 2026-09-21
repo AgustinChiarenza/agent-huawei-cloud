@@ -26,7 +26,7 @@ def _tool(nombre):
 
 CATALOGO = [
     _tool("bss_total_cost"), _tool("bss_cycle_breakdown"), _tool("finops_historial"),
-    _tool("finops_diario"),
+    _tool("finops_diario"), _tool("finops_comparar"), _tool("finops_top_recursos"),
     _tool("ecs_list_servers"), _tool("vpc_list_vpcs"), _tool("evs_list_volumes"),
 ]
 
@@ -76,7 +76,7 @@ async def test_el_especialista_solo_ve_sus_tools(modelo):
 
     vistas = modelo["tools_vistas"][0]
     assert set(vistas) == {"bss_total_cost", "bss_cycle_breakdown", "finops_historial",
-                           "finops_diario"}
+                           "finops_diario", "finops_comparar", "finops_top_recursos"}
     assert "ecs_list_servers" not in vistas, "el de finops no tiene por qué ver el inventario"
 
 

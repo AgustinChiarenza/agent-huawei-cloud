@@ -116,3 +116,17 @@ def sin_descubrir_regiones_por_red(monkeypatch):
 
     monkeypatch.setattr(obs_client, "_regiones_por_rms", _sin_red)
     monkeypatch.setattr(obs_client, "_regiones_por_iam", _sin_red)
+
+
+@pytest.fixture(autouse=True)
+def sin_prewarm_de_bss(monkeypatch):
+    """`POST /api/auth/login` lanza un thread que pre-calienta el cache de BSS
+    con las credenciales recién guardadas. En tests esas credenciales son de
+    juguete y el thread salía a internet igual: 12 ciclos × IAM real → 401
+    (APIGW.0301), y como es daemon nadie lo espera: seguía vivo cuando el
+    intérprete ya cerraba y llenaba el final de la corrida con tracebacks
+    ("cannot schedule new futures after interpreter shutdown"). Acá el prewarm
+    no hace nada; su lógica se testea llamándolo directo, no vía login."""
+    from app import observability_service as obs
+
+    monkeypatch.setattr(obs, "prewarm_bss_cache", lambda months=12: None)

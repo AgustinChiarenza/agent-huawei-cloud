@@ -47,6 +47,8 @@ ESTIMAR_COSTO_PLAN = "estimar_costo_plan"
 # Prefijo `finops_`: el sub-agente de FinOps la ve (ver subagents._es_finops).
 FINOPS_HISTORIAL = "finops_historial"
 FINOPS_DIARIO = "finops_diario"
+FINOPS_COMPARAR = "finops_comparar"
+FINOPS_TOP_RECURSOS = "finops_top_recursos"
 
 _DISK_SCHEMA = {
     "type": "object",
@@ -574,12 +576,72 @@ def definiciones() -> list[dict]:
                 "required": [],
             },
         },
+    }, {
+        "type": "function",
+        "function": {
+            "name": FINOPS_COMPARAR,
+            "description": (
+                "Explica POR QUÉ cambió el gasto entre dos ciclos (BSS): total de cada "
+                "uno, el delta, qué servicios subieron o bajaron y cuánto, y a nivel "
+                "recurso qué apareció nuevo, qué desapareció y qué cambió de precio, "
+                "ordenado por impacto. Usala para 'por qué subió / bajó', 'qué cambió "
+                "respecto al mes pasado', 'de dónde sale la diferencia'. Para la "
+                "serie completa de meses usá finops_historial."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cycle": {
+                        "type": "string",
+                        "description": "Ciclo a explicar, YYYY-MM. Default el corriente.",
+                    },
+                    "previous_cycle": {
+                        "type": "string",
+                        "description": "Ciclo contra el que se compara, YYYY-MM. Default "
+                                       "el mes anterior a `cycle`.",
+                    },
+                },
+                "required": [],
+            },
+        },
+    }, {
+        "type": "function",
+        "function": {
+            "name": FINOPS_TOP_RECURSOS,
+            "description": (
+                "Los recursos más caros de un ciclo (BSS): nombre, servicio, región, "
+                "monto, horas facturadas, precio unitario y qué porcentaje del total "
+                "se lleva cada uno; marca los que ya fueron dados de baja. Usala para "
+                "'qué recurso me cuesta más', 'cuáles son los 10 que más gastan', "
+                "'cuál es el ECS más caro'. Para el total por servicio sin bajar a "
+                "recurso alcanza con bss_cycle_breakdown."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cycle": {
+                        "type": "string",
+                        "description": "Ciclo YYYY-MM. Default el corriente.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Cuántos recursos devolver. Default 10, máximo 50.",
+                    },
+                    "service": {
+                        "type": "string",
+                        "description": "Filtrar por servicio (ECS, EVS, RDS, ELB, NAT, "
+                                       "OBS…). Sin esto, todos.",
+                    },
+                },
+                "required": [],
+            },
+        },
     }]
 
 
 def es_local(nombre: str) -> bool:
     return nombre in (COTIZAR_ECS, COTIZAR_INFRA, COTIZAR_FACTURA, ESTIMAR_COSTO_PLAN,
-                      FINOPS_HISTORIAL, FINOPS_DIARIO)
+                      FINOPS_HISTORIAL, FINOPS_DIARIO, FINOPS_COMPARAR, FINOPS_TOP_RECURSOS)
 
 
 async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
@@ -602,6 +664,10 @@ async def ejecutar(nombre: str, args: dict, on_artifact=None) -> dict:
             return await _ejecutar_finops_historial(args)
         if nombre == FINOPS_DIARIO:
             return await _ejecutar_finops_diario(args)
+        if nombre == FINOPS_COMPARAR:
+            return await _ejecutar_finops_comparar(args)
+        if nombre == FINOPS_TOP_RECURSOS:
+            return await _ejecutar_finops_top_recursos(args)
     except RegionInvalida as e:
         # Se corta ANTES de resolver flavors o llamar a BSS: una región
         # inventada (`sa-east-1` es de AWS) terminaba en un 400 críptico de BSS
@@ -709,7 +775,7 @@ async def _ejecutar_finops_diario(args: dict) -> dict:
         return {"ok": False, "error": str(e)}
     if desde is None:
         try:
-            dias = int(args.get("days") or 30)
+            dias = int(args.get("days") if args.get("days") is not None else 30)
         except (TypeError, ValueError):
             return {"ok": False, "error": "days tiene que ser un entero"}
         if dias < 1:
@@ -753,6 +819,213 @@ async def _ejecutar_finops_diario(args: dict) -> dict:
         ],
         "currency": "USD",
         **({"note": "sin serie diaria de BSS para este rango"} if not dias_serie else {}),
+    }}
+
+
+def _ciclo_o_error(valor: Any, campo: str, default: str) -> tuple[str | None, str | None]:
+    """YYYY-MM validado por `obs_billing._parse_cycle`. Devuelve (ciclo, error)."""
+    from .. import obs_billing
+
+    if not valor:
+        return default, None
+    try:
+        return obs_billing._parse_cycle(str(valor)).strftime("%Y-%m"), None
+    except ValueError:
+        return None, f"{campo} tiene que ser YYYY-MM"
+
+
+def _ciclo_anterior(ciclo: str) -> str:
+    y, m = (int(x) for x in ciclo.split("-"))
+    return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+
+
+async def _breakdown_o_error(ciclo: str) -> tuple[dict | None, str | None]:
+    """`bss_cycle_breakdown` en un thread. Devuelve (breakdown, error): un
+    ObsError o BSS no disponible son error, no excepción, para que el modelo
+    lo diga en vez de cortar el turno."""
+    import asyncio
+
+    from .. import obs_billing
+    from ..obs_client import ObsError
+
+    try:
+        bd = await asyncio.to_thread(obs_billing.bss_cycle_breakdown, ciclo)
+    except ObsError as e:
+        return None, str(e)
+    if not bd.get("available"):
+        return None, f"BSS no tiene datos para {ciclo}"
+    return bd, None
+
+
+def _recursos_planos(bd: dict) -> list[dict]:
+    """Los recursos de todos los servicios en una sola lista, cada uno con su
+    servicio. `bss_cycle_breakdown` los agrupa por servicio porque así los
+    pinta el dashboard; al modelo le sirve la lista chata."""
+    out = []
+    for sv in bd.get("by_service", []):
+        etiqueta = sv.get("label") or sv.get("service_type")
+        for r in sv.get("resources", []):
+            out.append({
+                "id": r.get("id"),
+                "name": r.get("name") or r.get("id"),
+                "service": etiqueta,
+                "resource_type": r.get("resource_type"),
+                "region": r.get("region"),
+                "amount": r.get("amount") or 0.0,
+                "hours": r.get("hours"),
+                "unit_price": r.get("unit_price"),
+                "deleted": r.get("deleted"),
+            })
+    return out
+
+
+_TOP_CAMBIOS = 10
+
+
+async def _ejecutar_finops_comparar(args: dict) -> dict:
+    """Delta entre dos ciclos, por servicio y por recurso.
+
+    Con `finops_historial` el modelo ve que agosto salió más caro que julio,
+    pero para decir POR QUÉ tenía que pedir los dos breakdowns y restar
+    recurso por recurso — y restando 200 líneas se equivoca. Acá la resta la
+    hace el código: qué servicio explica el delta, qué recurso es nuevo, cuál
+    desapareció, cuál cambió de monto. Ordenado por impacto y recortado: el
+    modelo necesita los diez que importan, no el diff completo.
+    """
+    import asyncio
+    import datetime as dt
+
+    hoy = dt.datetime.now(dt.UTC).strftime("%Y-%m")
+    ciclo, err = _ciclo_o_error(args.get("cycle"), "cycle", hoy)
+    if err:
+        return {"ok": False, "error": err}
+    anterior, err = _ciclo_o_error(args.get("previous_cycle"), "previous_cycle",
+                                   _ciclo_anterior(ciclo))
+    if err:
+        return {"ok": False, "error": err}
+    if anterior == ciclo:
+        return {"ok": False, "error": "previous_cycle tiene que ser distinto de cycle"}
+
+    (bd_act, err_act), (bd_ant, err_ant) = await asyncio.gather(
+        _breakdown_o_error(ciclo), _breakdown_o_error(anterior),
+    )
+    if err_act or err_ant:
+        return {"ok": False, "error": err_act or err_ant}
+
+    def _por_servicio(bd: dict) -> dict[str, float]:
+        return {(sv.get("label") or sv.get("service_type")): sv.get("amount") or 0.0
+                for sv in bd.get("by_service", [])}
+
+    svc_act, svc_ant = _por_servicio(bd_act), _por_servicio(bd_ant)
+    servicios = []
+    for nombre in set(svc_act) | set(svc_ant):
+        a, b = svc_act.get(nombre, 0.0), svc_ant.get(nombre, 0.0)
+        servicios.append({"service": nombre, "amount": round(a, 2),
+                          "previous_amount": round(b, 2), "delta": round(a - b, 2)})
+    servicios.sort(key=lambda x: abs(x["delta"]), reverse=True)
+
+    # Por recurso: la clave es el id de BSS. Un recurso sin id (pasa con
+    # algunos cargos por tráfico) no se puede aparear entre ciclos y queda
+    # afuera del detalle; su monto igual está en el delta por servicio.
+    act = {r["id"]: r for r in _recursos_planos(bd_act) if r["id"]}
+    ant = {r["id"]: r for r in _recursos_planos(bd_ant) if r["id"]}
+
+    def _fila(r: dict) -> dict:
+        return {k: r[k] for k in ("name", "service", "region", "amount")}
+
+    nuevos = sorted((_fila(r) for i, r in act.items() if i not in ant),
+                    key=lambda x: x["amount"], reverse=True)
+    idos = sorted((_fila(r) for i, r in ant.items() if i not in act),
+                  key=lambda x: x["amount"], reverse=True)
+    cambiados = []
+    for i, r in act.items():
+        if i in ant:
+            delta = round(r["amount"] - ant[i]["amount"], 2)
+            if delta:
+                cambiados.append({**_fila(r), "previous_amount": ant[i]["amount"], "delta": delta})
+    cambiados.sort(key=lambda x: abs(x["delta"]), reverse=True)
+
+    total_act, total_ant = bd_act.get("total") or 0.0, bd_ant.get("total") or 0.0
+    delta = round(total_act - total_ant, 2)
+    return {"ok": True, "result": {
+        "cycle": ciclo,
+        "previous_cycle": anterior,
+        "total": total_act,
+        "previous_total": total_ant,
+        "delta": delta,
+        "delta_pct": round(delta / total_ant * 100, 1) if total_ant else None,
+        "by_service": servicios,
+        "resources": {
+            "new": nuevos[:_TOP_CAMBIOS],
+            "gone": idos[:_TOP_CAMBIOS],
+            "changed": cambiados[:_TOP_CAMBIOS],
+            "new_count": len(nuevos),
+            "gone_count": len(idos),
+            "changed_count": len(cambiados),
+        },
+        "currency": "USD",
+    }}
+
+
+_MAX_TOP_RECURSOS = 50
+
+
+async def _ejecutar_finops_top_recursos(args: dict) -> dict:
+    """Ranking de recursos por monto en un ciclo.
+
+    `bss_cycle_breakdown` ya trae los recursos, pero agrupados por servicio y
+    completos: para "cuál es el ECS más caro" el modelo recibía 200 recursos
+    en 12 grupos y tenía que ordenarlos él. Acá vienen chatos, ordenados,
+    recortados y con su porcentaje del total ya calculado.
+    """
+    import datetime as dt
+
+    hoy = dt.datetime.now(dt.UTC).strftime("%Y-%m")
+    ciclo, err = _ciclo_o_error(args.get("cycle"), "cycle", hoy)
+    if err:
+        return {"ok": False, "error": err}
+    try:
+        # `or 10` convertiría un 0 explícito en el default; 0 tiene que rebotar.
+        limite = int(args.get("limit") if args.get("limit") is not None else 10)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "limit tiene que ser un entero"}
+    if limite < 1:
+        return {"ok": False, "error": "limit tiene que ser al menos 1"}
+    limite = min(limite, _MAX_TOP_RECURSOS)
+
+    bd, err = await _breakdown_o_error(ciclo)
+    if err:
+        return {"ok": False, "error": err}
+
+    recursos = _recursos_planos(bd)
+    filtro = str(args.get("service") or "").strip().lower()
+    if filtro:
+        # Se acepta la etiqueta ("ECS") o el service_type de BSS
+        # ("hws.service.type.ec2"): el modelo usa cualquiera de las dos.
+        tipos = {(sv.get("label") or "").lower(): (sv.get("service_type") or "").lower()
+                 for sv in bd.get("by_service", [])}
+        recursos = [r for r in recursos
+                    if (r["service"] or "").lower() == filtro
+                    or tipos.get((r["service"] or "").lower()) == filtro]
+        if not recursos:
+            return {"ok": False, "error": f"no hay recursos de '{args.get('service')}' en {ciclo}; "
+                                          f"servicios con gasto: {', '.join(sorted(tipos)) or 'ninguno'}"}
+
+    total = bd.get("total") or 0.0
+    recursos.sort(key=lambda r: r["amount"], reverse=True)
+    top = recursos[:limite]
+    for r in top:
+        r["share_pct"] = round(r["amount"] / total * 100, 1) if total else None
+    top_total = round(sum(r["amount"] for r in top), 2)
+    return {"ok": True, "result": {
+        "cycle": ciclo,
+        "total": total,
+        "resource_count": len(recursos),
+        "top": top,
+        "top_total": top_total,
+        "top_share_pct": round(top_total / total * 100, 1) if total else None,
+        "currency": "USD",
+        **({"service": args.get("service")} if filtro else {}),
     }}
 
 

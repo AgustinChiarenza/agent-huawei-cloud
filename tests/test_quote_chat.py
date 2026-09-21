@@ -61,7 +61,8 @@ def usuario():
 def test_las_tools_locales_existen():
     nombres = {d["function"]["name"] for d in local_tools.definiciones()}
     assert nombres == {"cotizar_ecs", "cotizar_infra", "cotizar_factura", "estimar_costo_plan",
-                       "finops_historial", "finops_diario"}
+                       "finops_historial", "finops_diario", "finops_comparar",
+                       "finops_top_recursos"}
     for n in nombres:
         assert local_tools.es_local(n)
 
@@ -207,6 +208,9 @@ async def test_finops_diario_rechaza_rangos_malos_sin_llamar_a_bss(monkeypatch):
     assert not r["ok"] and "finops_historial" in r["error"]
     r = await local_tools.ejecutar("finops_diario", {"days": "muchos"})
     assert not r["ok"] and "entero" in r["error"]
+    # `days: 0` se convertía en el default de 30 sin decir nada.
+    r = await local_tools.ejecutar("finops_diario", {"days": 0})
+    assert not r["ok"] and "al menos 1" in r["error"]
 
 
 @pytest.mark.asyncio
@@ -219,6 +223,149 @@ async def test_finops_diario_sin_bss_devuelve_el_error_no_una_excepcion(monkeypa
     monkeypatch.setattr(obs_billing, "bss_daily_breakdown", sin_bss)
     r = await local_tools.ejecutar("finops_diario", {})
     assert r == {"ok": False, "error": "BSS no disponible o SDK no instalado"}
+
+
+def _breakdown(cycle, servicios):
+    """Un `bss_cycle_breakdown` de juguete: {label: [(id, name, amount), ...]}."""
+    by_service = []
+    for label, recursos in servicios.items():
+        by_service.append({
+            "service_type": f"hws.service.type.{label.lower()}", "label": label,
+            "amount": round(sum(a for _, _, a in recursos), 2),
+            "resource_count": len(recursos),
+            "resources": [{"id": i, "name": n, "amount": a, "hours": 720.0,
+                           "unit_price": round(a / 720, 6), "unit": "USD/h",
+                           "region": "LA-Santiago", "resource_type": label,
+                           "deleted": None} for i, n, a in recursos],
+        })
+    return {"cycle": cycle, "available": True,
+            "total": round(sum(s["amount"] for s in by_service), 2),
+            "resource_count": sum(s["resource_count"] for s in by_service),
+            "by_service": by_service, "fetched_at": 0}
+
+
+@pytest.mark.asyncio
+async def test_finops_comparar_explica_el_delta_por_servicio_y_por_recurso(monkeypatch):
+    """"Por qué agosto salió más caro que julio" eran dos breakdowns y una
+    resta recurso por recurso que el modelo hacía mal. La resta la hace el
+    código: servicio que explica el delta, recurso nuevo, recurso que
+    desapareció, recurso que cambió de monto — ordenado por impacto."""
+    from app import obs_billing
+
+    ciclos = {
+        "2026-07": _breakdown("2026-07", {
+            "ECS": [("vm-1", "web", 50.0), ("vm-2", "batch", 30.0)],
+            "EVS": [("vol-1", "web-disk", 5.0)],
+        }),
+        "2026-08": _breakdown("2026-08", {
+            "ECS": [("vm-1", "web", 50.0), ("vm-3", "gpu-train", 200.0)],
+            "EVS": [("vol-1", "web-disk", 8.0)],
+            "NAT": [("nat-1", "nat-prod", 12.0)],
+        }),
+    }
+    pedidos = []
+
+    def falso_breakdown(cycle=None):
+        pedidos.append(cycle)
+        return ciclos[cycle]
+
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", falso_breakdown)
+    r = await local_tools.ejecutar("finops_comparar", {"cycle": "2026-08"})
+    assert r["ok"], r
+    assert sorted(pedidos) == ["2026-07", "2026-08"], "el anterior se infiere solo"
+    res = r["result"]
+    assert (res["cycle"], res["previous_cycle"]) == ("2026-08", "2026-07")
+    assert (res["total"], res["previous_total"], res["delta"]) == (270.0, 85.0, 185.0)
+    assert res["delta_pct"] == 217.6
+    # Por servicio, el que más explica primero.
+    assert [(s["service"], s["delta"]) for s in res["by_service"]] == [
+        ("ECS", 170.0), ("NAT", 12.0), ("EVS", 3.0)]
+    # Por recurso: la GPU es nueva, batch desapareció, el disco subió.
+    rec = res["resources"]
+    assert [(x["name"], x["amount"]) for x in rec["new"]] == [("gpu-train", 200.0), ("nat-prod", 12.0)]
+    assert [(x["name"], x["amount"]) for x in rec["gone"]] == [("batch", 30.0)]
+    assert rec["changed"] == [{"name": "web-disk", "service": "EVS", "region": "LA-Santiago",
+                               "amount": 8.0, "previous_amount": 5.0, "delta": 3.0}]
+    assert (rec["new_count"], rec["gone_count"], rec["changed_count"]) == (2, 1, 1)
+
+
+@pytest.mark.asyncio
+async def test_finops_comparar_valida_los_ciclos_sin_llamar_a_bss(monkeypatch):
+    from app import obs_billing
+
+    def no_deberia(cycle=None):
+        raise AssertionError("no tenía que llegar a BSS")
+
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", no_deberia)
+    r = await local_tools.ejecutar("finops_comparar", {"cycle": "agosto"})
+    assert not r["ok"] and "YYYY-MM" in r["error"]
+    r = await local_tools.ejecutar("finops_comparar", {"cycle": "2026-08", "previous_cycle": "2026-08"})
+    assert not r["ok"] and "distinto" in r["error"]
+    # Enero compara contra diciembre del año anterior, no contra "2026-00".
+    assert local_tools._ciclo_anterior("2026-01") == "2025-12"
+
+
+@pytest.mark.asyncio
+async def test_finops_comparar_sin_datos_en_un_ciclo_lo_dice(monkeypatch):
+    from app import obs_billing
+
+    def falso_breakdown(cycle=None):
+        if cycle == "2026-08":
+            return _breakdown(cycle, {"ECS": [("vm-1", "web", 50.0)]})
+        return {"cycle": cycle, "available": False, "total": None, "by_service": [], "fetched_at": 0}
+
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", falso_breakdown)
+    r = await local_tools.ejecutar("finops_comparar", {"cycle": "2026-08"})
+    assert r == {"ok": False, "error": "BSS no tiene datos para 2026-07"}
+
+
+@pytest.mark.asyncio
+async def test_finops_top_recursos_rankea_chato_con_porcentaje(monkeypatch):
+    """"Cuál es el ECS más caro" recibía 200 recursos en 12 grupos para que
+    el modelo los ordenara. Acá vienen chatos, ordenados, recortados y con su
+    parte del total."""
+    from app import obs_billing
+
+    bd = _breakdown("2026-09", {
+        "ECS": [("vm-1", "web", 50.0), ("vm-2", "batch", 30.0)],
+        "EVS": [("vol-1", "web-disk", 20.0)],
+    })
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", lambda cycle=None: bd)
+
+    r = await local_tools.ejecutar("finops_top_recursos", {"cycle": "2026-09", "limit": 2})
+    assert r["ok"], r
+    res = r["result"]
+    assert [(x["name"], x["service"], x["share_pct"]) for x in res["top"]] == [
+        ("web", "ECS", 50.0), ("batch", "ECS", 30.0)]
+    assert res["total"] == 100.0 and res["resource_count"] == 3
+    assert (res["top_total"], res["top_share_pct"]) == (80.0, 80.0)
+    assert res["top"][0]["hours"] == 720.0 and res["top"][0]["region"] == "LA-Santiago"
+
+    # Filtrar por servicio acepta la etiqueta o el service_type de BSS.
+    r = await local_tools.ejecutar("finops_top_recursos", {"cycle": "2026-09", "service": "evs"})
+    assert [x["name"] for x in r["result"]["top"]] == ["web-disk"]
+    r = await local_tools.ejecutar("finops_top_recursos",
+                                   {"cycle": "2026-09", "service": "hws.service.type.evs"})
+    assert [x["name"] for x in r["result"]["top"]] == ["web-disk"]
+    # Un servicio sin gasto lo dice y lista los que sí tienen.
+    r = await local_tools.ejecutar("finops_top_recursos", {"cycle": "2026-09", "service": "RDS"})
+    assert not r["ok"] and "ecs, evs" in r["error"]
+
+
+@pytest.mark.asyncio
+async def test_finops_top_recursos_valida_sin_llamar_a_bss(monkeypatch):
+    from app import obs_billing
+
+    def no_deberia(cycle=None):
+        raise AssertionError("no tenía que llegar a BSS")
+
+    monkeypatch.setattr(obs_billing, "bss_cycle_breakdown", no_deberia)
+    r = await local_tools.ejecutar("finops_top_recursos", {"cycle": "09/2026"})
+    assert not r["ok"] and "YYYY-MM" in r["error"]
+    r = await local_tools.ejecutar("finops_top_recursos", {"limit": "todos"})
+    assert not r["ok"] and "entero" in r["error"]
+    r = await local_tools.ejecutar("finops_top_recursos", {"limit": 0})
+    assert not r["ok"] and "al menos 1" in r["error"]
 
 
 @pytest.mark.asyncio
@@ -249,6 +396,8 @@ async def test_el_chat_le_ofrece_cotizar_al_modelo(monkeypatch):
     # La local de finops NO: va adentro de consultar_finops, como las bss_*.
     assert "finops_historial" not in visto["nombres"]
     assert "finops_diario" not in visto["nombres"]
+    assert "finops_comparar" not in visto["nombres"]
+    assert "finops_top_recursos" not in visto["nombres"]
     assert "consultar_finops" in visto["nombres"]
 
 
@@ -272,6 +421,10 @@ def test_preguntar_por_plata_en_ingles_o_con_un_ciclo_llega_al_agente():
     # Lo diario también es plata: sin "gasto" en la frase igual tiene que entrar.
     assert mcp_client.needs_tool("mostrame la evolución por día de septiembre")
     assert mcp_client.needs_tool("daily breakdown of this week")
+    # "Por qué subió" y "cuál es el más caro" tampoco decían "gasto".
+    assert mcp_client.needs_tool("por qué subió la factura este mes?")
+    assert mcp_client.needs_tool("cuál es el recurso más caro que tengo?")
+    assert mcp_client.needs_tool("top 10 most expensive resources")
 
 
 # --- Cotizar desde el chat deja el Excel ------------------------------------

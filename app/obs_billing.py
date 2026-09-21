@@ -220,9 +220,10 @@ def _lifetime_cost(iid: str | None, created: str | None, unit_price: float) -> f
 
 
 # --- BSS Intl: horas y costo EXACTOS por recurso (billing real) -------------
-# TODO cache de billing lleva la cuenta en la key. Sin esa dimensión, el primer
-# tenant que consulta un ciclo le sirve SU factura a todos los demás (y el cache
-# en disco de meses cerrados la deja ahí para siempre).
+# Todo cache de billing (memoria y disco) lleva la huella de la cuenta en la
+# key. Sin esa dimensión, el primer tenant que consultara un ciclo le serviría
+# SU factura a todos los demás, y el cache en disco de meses cerrados la
+# dejaría ahí para siempre.
 def _acct() -> str:
     """Huella de la cuenta Huawei activa. Lanza ObsError si no hay creds — que es
     lo correcto: sin cuenta no hay nada que cachear ni que devolver."""

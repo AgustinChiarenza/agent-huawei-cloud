@@ -135,6 +135,11 @@ TOOL_KEYWORDS = [
     "spend", "spent", "spending", "invoice", "expense", "how much",
     "pagué", "pague", "pagamos", "consumo", "consumí", "consumi",
     "diario", "daily", "por día", "por dia",
+    # "por qué subió la factura" y "cuál es el recurso más caro" no traían
+    # ninguna palabra de arriba: el modelo pelado explicaba una suba que no
+    # había mirado.
+    "subió", "subio", "bajó", "más caro", "mas caro", "más caros", "mas caros",
+    "más cara", "mas cara", "expensive", "ranking", "top ",
     # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
     # cotizar (tool local, no MCP): sin esto "cotizame 3 máquinas de 4 vCPU"
