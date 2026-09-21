@@ -196,9 +196,12 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "rds_storage":
             # El spec defaultea a rds.storage.ssd (lo que hay en la DB). Antes
             # era "rds.storage" que no matcheaba ninguna key del catálogo y RDS
-            # storage nunca se cotizaba. Con primario+standby el storage se
-            # paga doble y el catálogo lo tiene como `.ha`.
-            spec = item.spec or ("rds.storage.ssd.ha" if _es_ha(item) else "rds.storage.ssd")
+            # storage nunca se cotizaba. El volumen es por motor (MySQL/PG
+            # pagan la mitad por GB que SQL Server) y con primario+standby se
+            # paga doble: el catálogo lo tiene como `.ha`.
+            from . import rds_resolver
+            motor = item.engine or rds_resolver.motor_desde_texto(item.label)
+            spec = item.spec or rds_resolver.storage_spec(motor, _es_ha(item))
             cotizables.append(QuoteLine(
                 kind="rds_storage", spec=spec, region=region,
                 size=int(item.size or 0), label=item.label,

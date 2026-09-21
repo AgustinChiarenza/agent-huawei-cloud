@@ -294,7 +294,7 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
             "false para no duplicar el disco de sistema. Default true."
         )},
         "engine": {"type": "string", "enum": ["sqlserver", "mysql", "postgresql"],
-                   "description": "Motor — sólo para kind=rds."},
+                   "description": "Motor — para kind=rds y kind=rds_storage."},
         "edition": {"type": "string", "enum": ["web", "standard", "enterprise"],
                     "description": "Edición de SQL Server — sólo para kind=rds con "
                                    "engine=sqlserver. Default standard."},
@@ -443,7 +443,7 @@ def definiciones() -> list[dict]:
                 "dice Multi-AZ mandá ha=true; si dice la edición de SQL Server "
                 "(Web/Standard/Enterprise) mandá edition; si es BYOL, license=byol. "
                 "NO inventes un código de flavor de RDS. Para el storage, "
-                "kind=rds_storage con size en GB (y el mismo ha).\n"
+                "kind=rds_storage con size en GB (y el mismo engine y ha).\n"
                 "4. Para data transfer/egress de S3 (kind=obs_bw): mandá size "
                 "en GB transferidos. NO uses eip_bw para data transfer — eip_bw "
                 "es ancho de banda de EIP en Mbps, cotiza por Mbps/mes y da un "

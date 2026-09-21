@@ -51,6 +51,62 @@ def test_parse_desarma_el_codigo_de_la_planilla():
         "el storage no es un flavor"
 
 
+def test_parse_reconoce_las_gramaticas_de_la_calculadora():
+    """MySQL/PG no tienen licencia ni edición; SQL Server en la calculadora
+    lleva la edición antes de la familia y a veces la versión. Los segmentos
+    se reconocen por su forma, no por su posición."""
+    f = rds_resolver.parse_flavor("rds.mysql.n1.4xlarge.4.ha", 16, 64.0, 1.2)
+    assert (f.engine, f.license, f.tier, f.edition, f.ha, f.version) == ("mysql", "spec", "n1", "", True, "")
+    f = rds_resolver.parse_flavor("rds.pg.x1.2xlarge.4.rr", 8, 32.0, 1.0)
+    assert (f.engine, f.tier, f.replica) == ("pg", "x1", True)
+    f = rds_resolver.parse_flavor("rds.mssql.se.c3.xlarge.4", 4, 16.0, 1.136)
+    assert (f.license, f.edition, f.tier, f.ha) == ("spec", "se", "c3", False)
+    f = rds_resolver.parse_flavor("rds.mssql.2014.se.c3.xlarge.4.ha", 4, 16.0, 2.272)
+    assert (f.version, f.edition, f.tier, f.ha) == ("2014", "se", "c3", True)
+    assert rds_resolver.parse_flavor("rds.mysql.volume.cloudssd.ha", 0, 0.0, 0.0005) is None
+    assert rds_resolver.parse_flavor("rds.volume.ultrahigh", 0, 0.0, 0.0002) is None
+
+
+def test_mysql_y_postgres_se_resuelven_con_el_catalogo_de_la_calculadora():
+    flavors = [rds_resolver.parse_flavor(*f) for f in [
+        ("rds.mysql.n1.xlarge.4", 4, 16.0, 0.30),
+        ("rds.mysql.x1.xlarge.4", 4, 16.0, 0.45),
+        ("rds.mysql.c6.xlarge.4", 4, 16.0, 0.30),      # mismo precio que n1
+        ("rds.mysql.n1.xlarge.4.ha", 4, 16.0, 0.60),
+        ("rds.pg.n1.xlarge.4", 4, 16.0, 0.35),
+        ("rds.mssql.se.c3.xlarge.4", 4, 16.0, 1.136),
+    ]]
+    r = rds_resolver.resolve("la-south-2", "mysql", 4, 16, flavors=flavors)
+    # A igual precio gana el nombre más chico (c6 < n1): la elección es estable.
+    assert r.flavor.name == "rds.mysql.c6.xlarge.4"
+    assert r.notas == ["familia c6; dedicado rds.mysql.x1.xlarge.4 sale 0.450 USD/h"], \
+        "MySQL no tiene edición: nada de 'se cotizó Standard'"
+    assert rds_resolver.resolve("la-south-2", "mysql", 4, 16, ha=True, flavors=flavors).flavor.name \
+        == "rds.mysql.n1.xlarge.4.ha"
+    assert rds_resolver.resolve("la-south-2", "postgres", 4, 16, flavors=flavors).flavor.name \
+        == "rds.pg.n1.xlarge.4"
+    # Con la calculadora, SQL Server también resuelve sin planilla.
+    assert rds_resolver.resolve("la-south-2", "sqlserver", 4, 16, flavors=flavors).flavor.name \
+        == "rds.mssql.se.c3.xlarge.4"
+
+
+def test_a_igual_precio_se_prefiere_el_codigo_sin_version_fijada():
+    flavors = [rds_resolver.parse_flavor(*f) for f in [
+        ("rds.mssql.2014.se.c3.xlarge.4", 4, 16.0, 1.136),
+        ("rds.mssql.se.c3.xlarge.4", 4, 16.0, 1.136),
+        ("rds.mssql.2008.se.c3.xlarge.4", 4, 16.0, 1.136),
+    ]]
+    r = rds_resolver.resolve("la-south-2", "sqlserver", 4, 16, flavors=flavors)
+    assert r.flavor.name == "rds.mssql.se.c3.xlarge.4"
+
+
+def test_el_storage_por_defecto_es_por_motor():
+    assert rds_resolver.storage_spec("mysql", False) == "rds.mysql.volume.cloudssd"
+    assert rds_resolver.storage_spec("postgresql", True) == "rds.pg.volume.cloudssd.ha"
+    assert rds_resolver.storage_spec("sqlserver", True) == "rds.storage.ssd.ha"
+    assert rds_resolver.storage_spec(None, False) == "rds.storage.ssd"
+
+
 def test_elige_el_mas_barato_que_cumple_y_lo_explica():
     """4 vCPU / 16 GB Standard sin HA: el n1 (uso general) es más barato que el
     x1 (dedicado) con el mismo vCPU/RAM; se elige y la nota dice cuánto sale
@@ -126,6 +182,17 @@ def test_un_item_rds_del_bill_sale_con_flavor_ha_y_storage_ha(monkeypatch):
     rds, storage = cotizables
     assert rds.spec == "rds.mssql.spec.n1.se.xlarge.4.ha"
     assert storage.spec == "rds.storage.ssd.ha" and storage.size == 200
+
+
+def test_el_storage_de_mysql_sale_con_el_volumen_de_mysql(monkeypatch):
+    """Sin motor, el storage salía con el volumen de SQL Server, que cuesta el
+    doble por GB que el de MySQL/PG."""
+    monkeypatch.setattr(rds_resolver, "catalogo", lambda region: FLAVORS)
+    items = [BillItem(kind="rds_storage", label="RDS storage", engine="mysql", size=100, source_cost=10.0),
+             BillItem(kind="rds_storage", label="RDS PostgreSQL Multi-AZ storage", size=100, source_cost=10.0)]
+    (mysql, pg), _, _ = build_quote_lines(items, "la-south-2")
+    assert mysql.spec == "rds.mysql.volume.cloudssd"
+    assert pg.spec == "rds.pg.volume.cloudssd.ha"
 
 
 def test_multi_az_en_el_label_alcanza_para_ha(monkeypatch):

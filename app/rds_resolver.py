@@ -8,22 +8,29 @@ vCPU/RAM y precio (importados de la planilla oficial, ver
 `import_rds_excel.py`); acá se los elige con el mismo criterio que para ECS:
 el más barato que cumpla, y se explica por qué.
 
-Gramática del código de BSS, tal como viene en la planilla:
+Gramática del código de BSS. Varía por fuente y motor, pero los segmentos
+son siempre los mismos y se reconocen por su forma, no por su posición:
 
-    rds.<motor>.<spec|byol>.<x1|n1>.<web|se|ee>.<tamaño>.<ratio>[.ha|.rr]
+    rds.mssql.spec.n1.se.xlarge.4.ha      planilla oficial de SQL Server
+    rds.mssql.se.c3.xlarge.4              calculadora pública, SQL Server
+    rds.mssql.2014.se.c3.xlarge.4.ha      ídem, versión fijada
+    rds.mysql.n1.4xlarge.4.ha             calculadora, MySQL / PostgreSQL
+    rds.pg.x1.2xlarge.4.rr
 
-    spec/byol  licencia incluida / bring-your-own-license
-    x1/n1      dedicado / uso general (n1 es más barato, mismo vCPU/RAM)
-    web/se/ee  edición Web / Standard / Enterprise de SQL Server
+    spec/byol  licencia incluida (default) / bring-your-own-license
+    web/se/ee  edición Web / Standard / Enterprise (sólo SQL Server)
+    x1/n1/c6…  familia: x1 dedicado, n1 uso general, c*/m*/s* generaciones
+               anteriores (mismo vCPU/RAM, distinto precio)
     ha         primario + standby (Multi-AZ de AWS); rr = read replica
 
-Hoy el catálogo sólo trae SQL Server: para MySQL/PostgreSQL BSS no ratea RDS
-en la-south-2 y no hay planilla. Se dice explícito en vez de devolver una
-línea sin precio que parece un olvido.
+Los vCPU/RAM no se deducen del código: vienen del catálogo, que los tiene
+de la planilla o de la calculadora. Un motor sin catálogo en la región se
+dice explícito en vez de devolver una línea sin precio que parece un olvido.
 """
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -58,13 +65,18 @@ class RdsFlavor:
     name: str
     engine: str          # mssql, mysql, pg…
     license: str         # spec | byol
-    tier: str            # x1 | n1
+    tier: str            # x1 | n1 | c6 | …
     edition: str         # web | se | ee ("" en motores sin edición)
     vcpus: int
     ram_gb: float
     ha: bool
     replica: bool
     hourly: float | None  # None si el catálogo tiene el flavor pero no el precio
+    version: str = ""    # "2014" cuando el código fija la versión del motor
+
+
+_SIZE_RE = re.compile(r"^(\d+x|x)?large$|^medium$|^small$")
+_VERSION_RE = re.compile(r"^\d{4}$")
 
 
 @dataclass
@@ -76,15 +88,27 @@ class EleccionRds:
 
 def parse_flavor(name: str, vcpus: int, ram_gb: float, hourly: float | None) -> RdsFlavor | None:
     """`rds.mssql.spec.x1.se.xlarge.4.ha` → RdsFlavor. None si no es un código
-    de instancia (el storage es `rds.storage.*`)."""
+    de instancia (el storage es `rds.storage.*` o `rds.<motor>.volume.*`)."""
     partes = name.split(".")
-    if len(partes) < 7 or partes[0] != "rds" or partes[1] == "storage":
+    if len(partes) < 4 or partes[0] != "rds" or "storage" in partes or "volume" in partes:
         return None
-    sufijo = partes[7] if len(partes) > 7 else ""
+    engine, resto = partes[1], partes[2:]
+    ha = replica = False
+    if resto and resto[-1] in ("ha", "rr"):
+        ha, replica = resto[-1] == "ha", resto[-1] == "rr"
+        resto = resto[:-1]
+    license = "byol" if "byol" in resto else "spec"
+    edition = next((t for t in resto if t in ("web", "se", "ee")), "")
+    version = next((t for t in resto if _VERSION_RE.match(t)), "")
+    # La familia es el segmento que queda antes del tamaño una vez sacados
+    # licencia, edición y versión; el ratio ("4" en xlarge.4) es numérico.
+    tier = next((t for t in resto
+                 if t not in ("spec", "byol", "web", "se", "ee") and not _VERSION_RE.match(t)
+                 and not _SIZE_RE.match(t) and not t.isdigit()), "")
     return RdsFlavor(
-        name=name, engine=partes[1], license=partes[2], tier=partes[3], edition=partes[4],
-        vcpus=int(vcpus), ram_gb=float(ram_gb), ha=(sufijo == "ha"), replica=(sufijo == "rr"),
-        hourly=hourly,
+        name=name, engine=engine, license=license, tier=tier, edition=edition,
+        vcpus=int(vcpus), ram_gb=float(ram_gb), ha=ha, replica=replica, hourly=hourly,
+        version=version,
     )
 
 
@@ -166,16 +190,32 @@ def resolve(region: str, engine: str | None, vcpus: int | None, ram_gb: float | 
                                  f"(máximo del catálogo: {tope.vcpus} vCPU / {tope.ram_gb:g} GB)")
 
     # Sin precio conocido el flavor va último: preferimos cotizar con cifra.
+    # A igual precio, el código sin versión fijada (sirve para cualquier
+    # versión del motor) y después el nombre, para que la elección sea estable.
     elegido = min(candidatos, key=lambda f: (f.hourly if f.hourly is not None else float("inf"),
-                                             f.vcpus, f.ram_gb))
+                                             f.vcpus, f.ram_gb, bool(f.version), f.name))
     if elegido.vcpus > vcpus or elegido.ram_gb > ram_gb:
         notas.append(f"pedido {vcpus} vCPU / {ram_gb:g} GB → {elegido.vcpus} vCPU / "
                      f"{elegido.ram_gb:g} GB (no hay un flavor exacto)")
-    if elegido.tier == "n1":
+    if elegido.tier != "x1":
         # Mismo vCPU/RAM en dedicado (x1) sale más caro; si el lector quiere
         # dedicado, la nota le dice cuánto.
-        x1 = next((f for f in candidatos if f.tier == "x1" and f.vcpus == elegido.vcpus
-                   and f.ram_gb == elegido.ram_gb and f.hourly is not None), None)
+        x1 = min((f for f in candidatos if f.tier == "x1" and f.vcpus == elegido.vcpus
+                  and f.ram_gb == elegido.ram_gb and f.hourly is not None),
+                 key=lambda f: f.hourly, default=None)
         if x1 is not None:
-            notas.append(f"uso general (n1); dedicado {x1.name} sale {x1.hourly:.3f} USD/h")
+            notas.append(f"familia {elegido.tier}; dedicado {x1.name} sale {x1.hourly:.3f} USD/h")
     return EleccionRds(elegido, notas=notas)
+
+
+# Storage por defecto según motor: el catálogo tiene un volumen por motor y
+# el precio difiere (SQL Server paga el doble por GB que MySQL/PG). Cloud SSD
+# es el tipo base en los tres; `.ha` lo duplica porque el standby lo replica.
+_STORAGE_DEFAULT = {"mssql": "rds.storage.ssd", "mysql": "rds.mysql.volume.cloudssd",
+                    "pg": "rds.pg.volume.cloudssd", "mariadb": "rds.storage.ssd"}
+
+
+def storage_spec(engine: str | None, ha: bool) -> str:
+    """Spec de storage por defecto para el motor (SQL Server si no se sabe)."""
+    base = _STORAGE_DEFAULT.get(motor(engine) or "", "rds.storage.ssd")
+    return f"{base}.ha" if ha else base
