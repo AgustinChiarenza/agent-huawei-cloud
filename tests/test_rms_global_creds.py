@@ -47,6 +47,10 @@ def espia(monkeypatch):
             usadas["region"] = r
             return self
 
+        def with_http_config(self, cfg):
+            usadas["timeout"] = cfg.timeout
+            return self
+
         def build(self):
             return object()
 
@@ -106,3 +110,14 @@ def test_si_rms_falla_lo_dice_en_vez_de_devolver_vacio(monkeypatch):
     with pytest.raises(ObsError) as e:
         obs.list_all_resources()
     assert "RMS" in str(e.value)
+
+
+def test_todos_los_clientes_salen_con_el_timeout_corto(espia, monkeypatch):
+    """El SDK trae 120 s de lectura; af-south-1 colgó cada lister ese tiempo.
+    Global o regional, el cliente tiene que armarse con el timeout nuestro."""
+    monkeypatch.delenv("HUAWEI_SDK_TIMEOUT", raising=False)
+    monkeypatch.setattr(obs_client, "_project_id_for", lambda *a, **kw: "pid-1")
+    obs_client._build_client("rms", obs_client.require_creds())
+    assert espia["timeout"] == (10.0, 30.0)
+    obs_client._build_client("ecs", obs_client.require_creds())
+    assert espia["timeout"] == (10.0, 30.0)

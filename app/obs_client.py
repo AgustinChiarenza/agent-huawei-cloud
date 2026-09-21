@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -38,6 +39,11 @@ logger = logging.getLogger(__name__)
 
 class ObsError(Exception):
     """Error de observabilidad (creds faltantes, API caída, región inválida)."""
+
+
+class RegionCaida(ObsError):
+    """La región no responde y el breaker la tiene abierta: no se le pega hasta
+    que venza `_REGION_CAIDA_TTL`. Ver `marcar_region_caida`."""
 
 
 # --- Mapeo de servicios SDK -------------------------------------------------
@@ -147,6 +153,81 @@ def _project_id_for(creds: Creds, region: str) -> str:
     pid = _resolve_project_id(creds, region)
     _project_id_cache[key] = pid
     return pid
+
+
+# --- Timeout del SDK y breaker por región -----------------------------------
+# El SDK trae (60, 120): 60 s para conectar y 120 s por lectura. Con eso, una
+# región que acepta la conexión y no contesta (af-south-1 lo hizo durante días)
+# cuelga cada lister dos minutos, y el inventario multi-región tarda minutos en
+# vez de segundos. Los list_* que usamos contestan en 1-3 s; 30 s de lectura es
+# holgado. Se puede tocar con HUAWEI_SDK_TIMEOUT="conectar,leer" (segundos).
+_TIMEOUT_DEFAULT = (10.0, 30.0)
+
+
+def sdk_timeout() -> tuple[float, float]:
+    crudo = os.getenv("HUAWEI_SDK_TIMEOUT", "")
+    try:
+        conectar, leer = (float(x) for x in crudo.split(","))
+        if conectar > 0 and leer > 0:
+            return (conectar, leer)
+    except ValueError:
+        pass
+    if crudo:
+        logger.warning("HUAWEI_SDK_TIMEOUT=%r inválido, uso %s", crudo, _TIMEOUT_DEFAULT)
+    return _TIMEOUT_DEFAULT
+
+
+def _http_config() -> Any:
+    from huaweicloudsdkcore.http.http_config import HttpConfig
+
+    cfg = HttpConfig.get_default_config()
+    cfg.timeout = sdk_timeout()
+    return cfg
+
+
+# Regiones que dejaron de responder, keyed por (cuenta, región) → cuándo vence.
+# Cuando un lister se come un timeout en una región, los otros siete no tienen
+# por qué esperar el suyo: `client()` corta en seco mientras el breaker esté
+# abierto. El TTL es corto porque es un breaker, no una lista negra: si la región
+# vuelve, en un minuto se la mira otra vez.
+_regiones_caidas: dict[tuple[str, str], float] = {}
+_REGION_CAIDA_TTL = float(os.getenv("HUAWEI_REGION_CAIDA_TTL", "60"))
+
+
+def es_error_de_red(e: BaseException) -> bool:
+    """Timeouts y conexiones rechazadas: lo que dice "la región no responde",
+    a diferencia de un 403 (que dice "esta API no, pero la región sí")."""
+    from huaweicloudsdkcore.exceptions.exceptions import (
+        ConnectionException,
+        RequestTimeoutException,
+    )
+    from requests.exceptions import ConnectionError as ReqConnectionError
+    from requests.exceptions import Timeout as ReqTimeout
+
+    return isinstance(e, (ConnectionException, RequestTimeoutException,
+                          ReqConnectionError, ReqTimeout))
+
+
+def marcar_region_caida(region: str, motivo: object = "") -> None:
+    """Abre el breaker de `region` para la cuenta activa durante `_REGION_CAIDA_TTL`."""
+    key = (account_fingerprint(), region)
+    if key not in _regiones_caidas or _regiones_caidas[key] < time.monotonic():
+        logger.warning("región %s no responde, la salteo %.0f s: %s",
+                       region, _REGION_CAIDA_TTL, motivo)
+    _regiones_caidas[key] = time.monotonic() + _REGION_CAIDA_TTL
+
+
+def region_caida(region: str, cuenta: str | None = None) -> bool:
+    """¿Está abierto el breaker de `region`? `cuenta` es la huella de
+    `account_fingerprint`; sin ella se usa la de las credenciales activas."""
+    key = (cuenta or account_fingerprint(), region)
+    vence = _regiones_caidas.get(key)
+    if vence is None:
+        return False
+    if vence < time.monotonic():
+        _regiones_caidas.pop(key, None)
+        return False
+    return True
 
 
 # Regiones de la cuenta, descubiertas por IAM. Cacheadas por cuenta: la lista no
@@ -271,7 +352,8 @@ def _build_client(service: str, creds: Creds, with_project: bool = True) -> Any:
     _, _, client_mod, client_cls = _SERVICES[service]
     mod = importlib.import_module(client_mod)
     Client = getattr(mod, client_cls)
-    return Client.new_builder().with_credentials(bc).with_region(region_obj).build()
+    return (Client.new_builder().with_credentials(bc).with_region(region_obj)
+            .with_http_config(_http_config()).build())
 
 
 def _build_global_client(service: str, creds: Creds, region_obj: Any) -> Any:
@@ -281,7 +363,8 @@ def _build_global_client(service: str, creds: Creds, region_obj: Any) -> Any:
     _, _, client_mod, client_cls = _SERVICES[service]
     Client = getattr(importlib.import_module(client_mod), client_cls)
     gc = GlobalCredentials(ak=creds.ak, sk=creds.sk)
-    return Client.new_builder().with_credentials(gc).with_region(region_obj).build()
+    return (Client.new_builder().with_credentials(gc).with_region(region_obj)
+            .with_http_config(_http_config()).build())
 
 
 def client(service: str) -> Any:
@@ -289,6 +372,10 @@ def client(service: str) -> Any:
     if service not in _SERVICES:
         raise ObsError(f"Servicio no soportado: {service}")
     creds = require_creds()
+    # Antes de construir nada: construir ya pega a IAM por el project_id, y si
+    # la región está caída ese round-trip también se cuelga.
+    if service not in _GLOBAL_SERVICES and region_caida(creds.region, _ak_fingerprint(creds.ak)):
+        raise RegionCaida(f"La región {creds.region} no responde; se la saltea por ahora.")
     # iam y rms son globales: no requieren project_id.
     return _build_client(service, creds, with_project=service not in ("iam", "rms"))
 
@@ -305,9 +392,12 @@ def reset_cache(account: str | None = None) -> None:
             account = account_fingerprint()
         except ObsError:
             _project_id_cache.clear()
+            _regiones_caidas.clear()
             return
     for key in [k for k in _project_id_cache if k[0] == account]:
         _project_id_cache.pop(key, None)
+    for key in [k for k in _regiones_caidas if k[0] == account]:
+        _regiones_caidas.pop(key, None)
     _regiones_cache.pop(account, None)
 
 

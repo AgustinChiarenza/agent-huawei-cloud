@@ -27,12 +27,14 @@ from app.obs_client import ObsError
 def limpio(monkeypatch):
     obs._list_resources_cache.clear()
     obs_client._regiones_cache.clear()
+    obs_client._regiones_caidas.clear()
     monkeypatch.delenv("HUAWEI_REGIONS", raising=False)
     credentials.set_credentials("AK-MULTI", "SK", "la-south-2")
     yield
     credentials.clear()
     obs._list_resources_cache.clear()
     obs_client._regiones_cache.clear()
+    obs_client._regiones_caidas.clear()
 
 
 @pytest.fixture
@@ -278,3 +280,115 @@ def test_el_lock_no_serializa_cuentas_distintas(monkeypatch):
     keys = list(obs._list_resources_cache)
     assert len(keys) == 2, "cada cuenta su entrada"
     assert obs._lock_de(k1) is not obs._lock_de(keys[1])
+
+
+# --- Regiones que no contestan -----------------------------------------------
+# En el log del container había 30 "Read timed out (read timeout=120)" contra
+# af-south-1. Cada lister esperaba sus dos minutos, y como `_safe` convierte el
+# timeout en [], el inventario terminaba minutos después con la región
+# "vacía", sin que nadie supiera que en realidad no contestó.
+
+def _timeout():
+    from huaweicloudsdkcore.exceptions.exceptions import ConnectionException
+    return ConnectionException("HTTPSConnectionPool(host='ecs.af-south-1'): Read timed out. (read timeout=30)")
+
+
+def test_el_timeout_del_sdk_ya_no_es_de_dos_minutos(monkeypatch):
+    monkeypatch.delenv("HUAWEI_SDK_TIMEOUT", raising=False)
+    assert obs_client._http_config().timeout == (10.0, 30.0)
+
+
+def test_el_timeout_se_puede_ajustar_por_env(monkeypatch):
+    monkeypatch.setenv("HUAWEI_SDK_TIMEOUT", "5,15")
+    assert obs_client.sdk_timeout() == (5.0, 15.0)
+    monkeypatch.setenv("HUAWEI_SDK_TIMEOUT", "cualquier cosa")
+    assert obs_client.sdk_timeout() == obs_client._TIMEOUT_DEFAULT
+
+
+def test_un_timeout_abre_el_breaker_de_la_region():
+    """El primer lister que se come el timeout marca la región; los demás no
+    tienen que esperar el suyo."""
+    def _ecs():
+        raise _timeout()
+
+    assert obs._safe(_ecs) is None
+    assert obs_client.region_caida("la-south-2") is True
+    assert obs_client.region_caida("cn-north-4") is False
+
+
+def test_un_403_no_abre_el_breaker():
+    """Sin permiso para una API no quiere decir que la región esté caída."""
+    from huaweicloudsdkcore.exceptions.exceptions import ServiceResponseException
+
+    def _ecs():
+        raise ServiceResponseException(403, "APIGW.0000", "forbidden")
+
+    assert obs._safe(_ecs) is None
+    assert obs_client.region_caida("la-south-2") is False
+
+
+def test_con_el_breaker_abierto_client_corta_sin_pegar(monkeypatch):
+    """Construir un cliente ya es un round-trip a IAM por el project_id; con
+    la región caída, ése también se cuelga."""
+    monkeypatch.setattr(obs_client, "_build_client",
+                        lambda *a, **k: pytest.fail("no tenía que construir nada"))
+    obs_client.marcar_region_caida("la-south-2", "timeout")
+    with pytest.raises(obs_client.RegionCaida):
+        obs_client.client("ecs")
+
+
+def test_el_breaker_vence_solo(monkeypatch):
+    ahora = [1000.0]
+    monkeypatch.setattr(obs_client.time, "monotonic", lambda: ahora[0])
+    obs_client.marcar_region_caida("la-south-2", "timeout")
+    assert obs_client.region_caida("la-south-2") is True
+    ahora[0] += obs_client._REGION_CAIDA_TTL + 1
+    assert obs_client.region_caida("la-south-2") is False
+
+
+def test_el_breaker_es_por_cuenta():
+    obs_client.marcar_region_caida("la-south-2", "timeout")
+    credentials.set_credentials("AK-OTRA", "SK", "la-south-2")
+    assert obs_client.region_caida("la-south-2") is False
+
+
+def test_el_fan_out_no_llama_a_los_listers_de_una_region_caida(listers, monkeypatch):
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta",
+                        lambda: ["la-south-2", "cn-north-4"])
+    obs_client.marcar_region_caida("cn-north-4", "timeout")
+
+    items = obs.list_resources()
+
+    assert {r["id"] for r in items} == {"ecs-la-south-2"}
+    assert listers == ["la-south-2"], "cn-north-4 estaba caída: ni se la mira"
+
+
+def test_una_region_que_no_contesta_no_es_una_region_vacia(monkeypatch):
+    """`_safe` devuelve [] ante un timeout, y antes eso contaba como "no hay
+    recursos". Si la única región no contestó, tiene que doler igual que si
+    fallaran las credenciales."""
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta", lambda: ["la-south-2"])
+
+    def _ecs():
+        resp = obs._safe(lambda: (_ for _ in ()).throw(_timeout()))
+        return list(getattr(resp, "servers", None) or [])
+
+    monkeypatch.setattr(obs, "_LISTERS", {"ecs": _ecs})
+    with pytest.raises(ObsError) as e:
+        obs.list_resources()
+    assert "No se pudo listar ninguna región" in str(e.value)
+
+
+def test_lo_que_si_contesto_de_una_region_caida_se_conserva(monkeypatch):
+    """Si RDS llegó a responder antes de que ECS marcara la región, esos datos
+    son reales: no se tiran por el breaker."""
+    monkeypatch.setattr(obs_regions.obs_client, "regiones_de_la_cuenta", lambda: ["la-south-2"])
+
+    def _rds():
+        # El breaker se abre mientras este lister corre (otro se comió el
+        # timeout), pero éste ya tenía la respuesta en mano.
+        obs_client.marcar_region_caida("la-south-2", "timeout")
+        return [{"type": "rds", "id": "rds-1"}]
+
+    monkeypatch.setattr(obs, "_LISTERS", {"rds": _rds})
+    assert [r["id"] for r in obs.list_resources()] == ["rds-1"]

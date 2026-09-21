@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ecs_pricing, obs_client
-from .obs_client import ObsError, require_creds
+from .obs_client import ObsError, RegionCaida, require_creds
 from .obs_regions import regiones_a_mirar
 
 logger = logging.getLogger(__name__)
@@ -176,10 +176,23 @@ def account_summary() -> dict[str, Any]:
 def _safe(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except RegionCaida as e:
+        # El breaker de la región está abierto: mismo resultado que un timeout
+        # (None), pero sin esperar los 30 s.
+        logger.debug("Llamada SDK salteada: %s", e)
+        return None
     except ObsError:
         raise
     except Exception as e:  # noqa: BLE001 — un servicio no debe tirar todo el inventario
         logger.warning("Llamada SDK falló: %s", e)
+        if obs_client.es_error_de_red(e):
+            # Un timeout no es "esta API no": es "esta región no contesta". Se
+            # abre el breaker para que el resto de las llamadas a la región
+            # corten en seco en vez de comerse su propio timeout.
+            try:
+                obs_client.marcar_region_caida(require_creds().region, e)
+            except ObsError:
+                pass
         return None
 
 
@@ -475,8 +488,23 @@ def _fan_out(creds, a_mirar: list[str], wanted: list[str], cache_key) -> list[di
     ]
     out: list[dict] = []
     fallos_por_region: dict[str, int] = {}
+    cuenta = cache_key[0]
+
+    def _correr(region, fn):
+        # Los listers pasan por `_safe`, que ante un timeout devuelve [] y abre
+        # el breaker de la región. Acá se distingue "no hay nada" de "no
+        # contestó": si la región quedó marcada como caída y el lister volvió
+        # vacío, es un fallo. Y si ya estaba caída antes de arrancar, ni se lo
+        # llama: era esperar otro timeout para llegar al mismo [].
+        if obs_client.region_caida(region, cuenta):
+            raise RegionCaida(region)
+        items = fn()
+        if not items and obs_client.region_caida(region, cuenta):
+            raise RegionCaida(region)
+        return items
+
     with ThreadPoolExecutor(max_workers=min(16, len(jobs) or 1)) as ex:
-        futs = {ex.submit(fn): (region, tipo) for region, tipo, fn in jobs}
+        futs = {ex.submit(_correr, region, fn): (region, tipo) for region, tipo, fn in jobs}
         for fut in futs:
             region, tipo = futs[fut]
             try:

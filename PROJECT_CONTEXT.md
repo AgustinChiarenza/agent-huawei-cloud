@@ -75,6 +75,8 @@ HWC_ALLOWED_REGIONS=la-south-2
 HUAWEI_MULTI_REGION=1
 HUAWEI_MAX_REGIONES=6
 HUAWEI_REGIONS=          (opcional: lista fija en vez de descubrir por IAM)
+HUAWEI_SDK_TIMEOUT=10,30 (conectar,leer; el SDK trae 60,120)
+HUAWEI_REGION_CAIDA_TTL=60 (segundos que se saltea una región tras un timeout)
 # Insights
 INSIGHTS_ENABLED=1
 INSIGHTS_TICK_SEC=300
