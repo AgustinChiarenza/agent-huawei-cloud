@@ -158,6 +158,21 @@ def test_sin_catalogo_para_el_motor_lo_dice_en_vez_de_dejar_sin_precio():
     assert r.flavor is None and "máximo del catálogo: 8 vCPU / 32 GB" in r.motivo
 
 
+def test_si_el_tamano_existe_con_otra_licencia_o_edicion_lo_sugiere():
+    """Dublín tiene SQL Server sólo BYOL: "ningún flavor cumple 4 vCPU" era
+    falso. El motivo dice qué combinaciones sí hay para ese tamaño."""
+    flavors = [rds_resolver.parse_flavor(*f) for f in [
+        ("rds.mssql.byol.x1.se.xlarge.4", 4, 16.0, 0.618),
+        ("rds.mssql.ee.c3.xlarge.4", 4, 16.0, 3.1),
+    ]]
+    r = rds_resolver.resolve("eu-west-101", "sqlserver", 4, 16, flavors=flavors)
+    assert r.flavor is None
+    assert r.motivo == ("RDS SQL Server Standard con licencia incluida no está en eu-west-101; "
+                        "para 4 vCPU / 16 GB hay: Standard BYOL, Enterprise (pasá edition/license)")
+    assert rds_resolver.resolve("eu-west-101", "sqlserver", 4, 16, license="byol",
+                                flavors=flavors).flavor.name == "rds.mssql.byol.x1.se.xlarge.4"
+
+
 def test_el_motor_se_infiere_del_label_del_bill():
     assert rds_resolver.motor_desde_texto("RDS PostgreSQL Multi-AZ db.m5.large") == "pg"
     assert rds_resolver.motor_desde_texto("Amazon RDS for SQL Server SE") == "mssql"

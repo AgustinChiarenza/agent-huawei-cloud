@@ -182,6 +182,23 @@ def resolve(region: str, engine: str | None, vcpus: int | None, ram_gb: float | 
         and f.vcpus >= vcpus and f.ram_gb >= ram_gb
     ]
     if not candidatos:
+        # Antes de decir "no hay", mirar si el tamaño existe con otra licencia
+        # o edición: en Dublín SQL Server es sólo BYOL y "ningún flavor cumple
+        # 4 vCPU" era falso además de inútil.
+        parecidos = sorted({
+            (f.license, f.edition) for f in del_motor
+            if f.ha == ha and not f.replica and f.vcpus >= vcpus and f.ram_gb >= ram_gb
+        })
+        if parecidos:
+            opciones = ", ".join(
+                " ".join(x for x in (_EDICION_LABEL.get(e, e), "BYOL" if li == "byol" else "")
+                         if x) or "licencia incluida"
+                for li, e in parecidos)
+            return EleccionRds(None, f"RDS {_MOTOR_LABEL.get(seg, seg)}"
+                                     f"{' ' + _EDICION_LABEL[ed] if ed else ''}"
+                                     f"{' BYOL' if lic == 'byol' else ' con licencia incluida'} "
+                                     f"no está en {region}; para {vcpus} vCPU / {ram_gb:g} GB "
+                                     f"hay: {opciones} (pasá edition/license)")
         tope = max(del_motor, key=lambda f: (f.vcpus, f.ram_gb))
         return EleccionRds(None, f"ningún flavor de RDS {_MOTOR_LABEL.get(seg, seg)}"
                                  f"{' ' + _EDICION_LABEL[ed] if ed else ''}"
