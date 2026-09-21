@@ -153,3 +153,13 @@ def test_cotizar_rds_desde_db_local(tmp_path):
     prices = load_prices(db_path=db, region="la-south-2")
     assert "rds.mssql.spec.n1.se.large.4.ha" in prices
     assert prices["rds.mssql.spec.n1.se.large.4.ha"] == (0.9, "USD")
+
+
+def test_la_hoja_se_busca_por_prefijo():
+    """"Dublin-byol（Europe）" (paréntesis de ancho completo) no matcheaba el
+    nombre exacto y Dublín importaba 0 precios sin decir por qué."""
+    from app.import_rds_excel import _hoja
+    hojas = ["说明", "Santiago-spec", "Santiago-byol", "Dublin-byol（Europe）"]
+    assert _hoja(hojas, "Dublin-byol") == "Dublin-byol（Europe）"
+    assert _hoja(hojas, "Santiago-spec") == "Santiago-spec"
+    assert _hoja(hojas, "Dublin-spec") is None

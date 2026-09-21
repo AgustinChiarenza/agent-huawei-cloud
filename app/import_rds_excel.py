@@ -150,6 +150,12 @@ def _as_float(v: Any) -> float | None:
         return None
 
 
+def _hoja(nombres: list[str], prefijo: str) -> str | None:
+    """La hoja cuyo nombre empieza con `prefijo` ("Dublin-byol" matchea
+    "Dublin-byol（Europe）"). None si no hay."""
+    return next((n for n in nombres if n.startswith(prefijo)), None)
+
+
 def import_region(region: str, excel_path: Path | None = None,
                   db_path: str | Path | None = None) -> dict:
     """Importa los precios de RDS del Excel a la DB para una región.
@@ -174,8 +180,11 @@ def import_region(region: str, excel_path: Path | None = None,
     wb = openpyxl.load_workbook(str(path), data_only=True)
     scraped_at = datetime.now(UTC).isoformat()
 
-    # Buscar hojas: {region}-spec y {region}-byol.
-    sheet_names = [f"{excel_region}-spec", f"{excel_region}-byol"]
+    # Buscar hojas: {region}-spec y {region}-byol. Por prefijo: Dublín viene
+    # como "Dublin-byol（Europe）" (paréntesis de ancho completo) y con el
+    # nombre exacto importaba 0 precios sin decir por qué.
+    sheet_names = [_hoja(wb.sheetnames, f"{excel_region}-spec"),
+                   _hoja(wb.sheetnames, f"{excel_region}-byol")]
     total_instances = 0
     total_storage = 0
     total_flavors = 0
@@ -185,8 +194,8 @@ def import_region(region: str, excel_path: Path | None = None,
         conn.executescript(_SCHEMA)
 
         for sheet_name in sheet_names:
-            if sheet_name not in wb.sheetnames:
-                logger.warning("Hoja %s no encontrada en el Excel", sheet_name)
+            if sheet_name is None:
+                logger.warning("Hoja de %s no encontrada en el Excel", excel_region)
                 continue
 
             ws = wb[sheet_name]
