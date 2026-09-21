@@ -293,6 +293,16 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
             "Si la instancia tiene volúmenes EBS asociados en el bill, poner "
             "false para no duplicar el disco de sistema. Default true."
         )},
+        "engine": {"type": "string", "enum": ["sqlserver", "mysql", "postgresql"],
+                   "description": "Motor — sólo para kind=rds."},
+        "edition": {"type": "string", "enum": ["web", "standard", "enterprise"],
+                    "description": "Edición de SQL Server — sólo para kind=rds con "
+                                   "engine=sqlserver. Default standard."},
+        "ha": {"type": "boolean", "default": False, "description": (
+            "Primario + standby (Multi-AZ en AWS) — para kind=rds y kind=rds_storage."
+        )},
+        "license": {"type": "string", "enum": ["included", "byol"], "default": "included",
+                    "description": "Licencia de SQL Server incluida o BYOL — sólo kind=rds."},
     },
     "required": ["kind", "label"],
 }
@@ -428,8 +438,12 @@ def definiciones() -> list[dict]:
                 "AWS) — la tool lo traduce al código de Huawei; NO lo traduzcas vos "
                 "(OJO: 'High I/O' es SAS, no SSD). Si no sabés el tipo, omití spec — "
                 "se usa GPSSD.\n"
-                "3. Para bases de datos (kind=rds): mandá vcpus, ram_gb y spec "
-                "(flavor de RDS). Para el storage, kind=rds_storage con size en GB.\n"
+                "3. Para bases de datos (kind=rds): mandá engine, vcpus y ram_gb; "
+                "la tool elige el flavor de RDS más barato que cumpla. Si el bill "
+                "dice Multi-AZ mandá ha=true; si dice la edición de SQL Server "
+                "(Web/Standard/Enterprise) mandá edition; si es BYOL, license=byol. "
+                "NO inventes un código de flavor de RDS. Para el storage, "
+                "kind=rds_storage con size en GB (y el mismo ha).\n"
                 "4. Para data transfer/egress de S3 (kind=obs_bw): mandá size "
                 "en GB transferidos. NO uses eip_bw para data transfer — eip_bw "
                 "es ancho de banda de EIP en Mbps, cotiza por Mbps/mes y da un "
@@ -1137,6 +1151,10 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
                 source_ref=str(it.get("source_ref") or ""),
                 arch=str(it.get("arch") or ""),
                 has_system_disk=bool(it.get("has_system_disk", True)),
+                engine=str(it.get("engine") or ""),
+                edition=str(it.get("edition") or ""),
+                ha=bool(it.get("ha", False)),
+                license=str(it.get("license") or ""),
             ))
         except (TypeError, ValueError, KeyError) as e:
             return {

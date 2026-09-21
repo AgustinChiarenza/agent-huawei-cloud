@@ -92,6 +92,13 @@ class BillItem:
     # Bug 4: si la instancia tiene volúmenes EBS asociados en el bill, no hay
     # que agregar un system disk asumido — se estaría pagando el disco dos veces.
     has_system_disk: bool = True
+    # Para RDS: motor (sqlserver/mysql/postgresql), edición de SQL Server
+    # (web/standard/enterprise), primario+standby (Multi-AZ) y licencia
+    # (included/byol). Con vcpus/ram_gb alcanza para elegir el flavor.
+    engine: str = ""
+    edition: str = ""
+    ha: bool = False
+    license: str = ""
 
 
 # --- Conversión a QuoteLines ------------------------------------------------
@@ -185,17 +192,15 @@ def build_quote_lines(items: list[BillItem], region: str,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "rds":
-            cotizables.append(QuoteLine(
-                kind="rds", spec=item.spec or "rds", region=region,
-                qty=item.qty, label=item.label, note=item.note,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
+            _build_rds(cotizables, item, region)
         elif item.kind == "rds_storage":
             # El spec defaultea a rds.storage.ssd (lo que hay en la DB). Antes
             # era "rds.storage" que no matcheaba ninguna key del catálogo y RDS
-            # storage nunca se cotizaba.
+            # storage nunca se cotizaba. Con primario+standby el storage se
+            # paga doble y el catálogo lo tiene como `.ha`.
+            spec = item.spec or ("rds.storage.ssd.ha" if _es_ha(item) else "rds.storage.ssd")
             cotizables.append(QuoteLine(
-                kind="rds_storage", spec=item.spec or "rds.storage.ssd", region=region,
+                kind="rds_storage", spec=spec, region=region,
                 size=int(item.size or 0), label=item.label,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -636,6 +641,53 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
         if ecs_ln is not None:
             ecs_ln.note = " · ".join(notas)
     cotizables.extend(lns)
+
+
+def _es_ha(item: BillItem) -> bool:
+    """Primario+standby: el flag explícito o "Multi-AZ" en el label del bill."""
+    return bool(item.ha) or "multi-az" in (item.label or "").lower()
+
+
+def _build_rds(cotizables: list, item: BillItem, region: str) -> None:
+    """Resuelve el flavor de RDS y arma la línea.
+
+    Antes la línea salía con el spec que mandara el modelo (o "rds" pelado) y
+    quedaba sin precio sin decir por qué. Ahora: un código de catálogo
+    (`rds.…`) se respeta; si no, se elige por motor + vCPU/RAM con
+    `rds_resolver`, y si no se puede la línea igual va —sin precio— con el
+    motivo en la nota, que es lo que el lector del Excel necesita ver.
+    """
+    from . import rds_resolver
+
+    notas = [item.note] if item.note else []
+    spec = item.spec or ""
+    if spec.startswith("rds."):
+        cotizables.append(QuoteLine(
+            kind="rds", spec=spec, region=region, qty=item.qty, label=item.label,
+            note=" · ".join(notas), source_cost=item.source_cost, source_ref=item.source_ref,
+        ))
+        return
+
+    motor = item.engine or rds_resolver.motor_desde_texto(f"{item.label} {spec}")
+    try:
+        r = rds_resolver.resolve(region, motor, item.vcpus, item.ram_gb,
+                                 edition=item.edition, ha=_es_ha(item), license=item.license)
+    except Exception as e:  # noqa: BLE001 — un catálogo roto no tumba el bill entero.
+        logger.warning("rds resolver falló para %s: %s", item.label, e)
+        r = rds_resolver.EleccionRds(None, f"no se pudo resolver el flavor de RDS: {e}")
+    notas.extend(r.notas)
+    if r.flavor is None:
+        notas.append(r.motivo)
+        # Sin spec resoluble no hay qué ratear: el spec "rds" no existe en BSS
+        # ni en el catálogo, así que la línea queda sin precio a propósito.
+        spec = spec or "rds"
+    else:
+        spec = r.flavor.name
+    cotizables.append(QuoteLine(
+        kind="rds", spec=spec, region=region, qty=item.qty, label=item.label,
+        note=" · ".join(n for n in notas if n),
+        source_cost=item.source_cost, source_ref=item.source_ref,
+    ))
 
 
 # --- Pipeline completo ------------------------------------------------------

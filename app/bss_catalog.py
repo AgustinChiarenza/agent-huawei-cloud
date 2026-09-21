@@ -1018,6 +1018,34 @@ def load_flavors(db_path: str | Path | None = None,
     ]
 
 
+def load_rds_flavors(db_path: str | Path | None = None,
+                     region: str = "") -> list[tuple[str, int, float, float | None]]:
+    """Flavors de RDS de una región con su precio on-demand:
+    [(flavor_name, vcpus, ram_gb, hourly_price|None)].
+
+    `load_flavors` los excluye a propósito (perf_type='rds'): el resolver de
+    ECS no tiene que ver una base de datos como candidata a servidor. Éste es
+    el camino para el resolver de RDS, que además necesita el precio para
+    elegir el más barato.
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        return []
+    conn = sqlite3.connect(str(path))
+    try:
+        rows = conn.execute(
+            "SELECT f.flavor_name, f.vcpus, f.ram_gb, p.hourly_price "
+            "FROM flavors f LEFT JOIN prices p "
+            "  ON p.resource_spec = f.flavor_name AND p.region = f.region "
+            "  AND p.billing_mode = 'on_demand' "
+            "WHERE f.region = ? AND f.perf_type = 'rds'",
+            (region,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [(name, int(vcpus), float(ram_gb), hourly) for name, vcpus, ram_gb, hourly in rows]
+
+
 def _arch_guardado(name: str, arch: str | None) -> str:
     """Arquitectura de un flavor leído del catálogo.
 
