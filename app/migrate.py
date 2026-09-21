@@ -23,6 +23,11 @@ def upgrade_head() -> str:
 
     cfg = Config(str(_ALEMBIC_INI))
     # env.py lee DATABASE_URL del env; no hace falta setear sqlalchemy.url acá.
+    # Y NO tiene que aplicar el logging de alembic.ini: `fileConfig` deshabilita
+    # todos los loggers ya creados (los `app.*` importados antes del lifespan)
+    # y baja el root a WARN. En prod eso dejaba a la app casi muda: sólo se
+    # veían los loggers creados después, y sin request_id.
+    cfg.attributes["en_la_app"] = True
     command.upgrade(cfg, "head")
     from alembic.runtime.migration import MigrationContext
 

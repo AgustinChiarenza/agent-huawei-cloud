@@ -25,7 +25,10 @@ import app.models  # noqa: E402,F401  # registra todos los modelos en Base.metad
 
 config = context.config
 
-if config.config_file_name is not None:
+# El logging de alembic.ini es para la CLI. Corriendo dentro de la app
+# (`app.migrate.upgrade_head`) el logging ya lo configuró main.py, y pisarlo
+# deshabilita los loggers existentes.
+if config.config_file_name is not None and not config.attributes.get("en_la_app"):
     fileConfig(config.config_file_name)
 
 # Override la URL de sqlalchemy con DATABASE_URL del env (app + alembic misma fuente).
