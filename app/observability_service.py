@@ -175,7 +175,9 @@ def account_summary() -> dict[str, Any]:
 
 def _safe(fn, *args, **kwargs):
     try:
-        return fn(*args, **kwargs)
+        # Reintento sólo por DNS: el resolver de Docker descarta consultas bajo
+        # el fan-out y eso no es un fallo del servicio ni de la región.
+        return obs_client.con_reintento_dns(lambda: fn(*args, **kwargs))
     except RegionCaida as e:
         # El breaker de la región está abierto: mismo resultado que un timeout
         # (None), pero sin esperar los 30 s.

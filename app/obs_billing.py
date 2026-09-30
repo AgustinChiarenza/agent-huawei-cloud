@@ -265,7 +265,8 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
                 cycle=cycle, cloud_service_type="hws.service.type.ec2",
                 limit=100, offset=off, statistic_type=_BSS_STAT_CICLO,
             )
-            resp = c.list_customerself_resource_records(req)
+            resp = obs_client.con_reintento_dns(
+                lambda req=req: c.list_customerself_resource_records(req), que="bss ecs")
             page = getattr(resp, "fee_records", None) or []
             for r in page:
                 rid = getattr(r, "resource_id", None)
@@ -741,7 +742,10 @@ def _bss_all_records(cycle: str) -> list[dict] | None:
                 cycle=cycle, limit=_BSS_PAGE, offset=off,
                 statistic_type=_BSS_STAT_CICLO,
             )
-            return c.list_customerself_resource_records(req)
+            # Una página perdida por un blip de DNS devolvía None para TODO el
+            # ciclo (el except de abajo se come la excepción del pool).
+            return obs_client.con_reintento_dns(
+                lambda: c.list_customerself_resource_records(req), que=f"bss {cycle}")
 
         # Primera página en serie: además de los records trae `total_count`,
         # que es lo que permite pedir el resto de una.
@@ -938,7 +942,9 @@ def _bss_records_for_range(start_date: str, end_date: str) -> list[dict] | None:
                     # agregado por ciclo no sirve. Igual baja de ~24k a ~1.7k.
                     statistic_type=_BSS_STAT_DIA,
                 )
-                return c.list_customerself_resource_records(req)
+                return obs_client.con_reintento_dns(
+                    lambda: c.list_customerself_resource_records(req),
+                    que=f"bss {cyc} {b_begin}..{b_end}")
 
             resp0 = _pagina(0)
             out.extend(_fee_record(r) for r in (getattr(resp0, "fee_records", None) or []))

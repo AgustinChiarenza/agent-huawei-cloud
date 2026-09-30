@@ -24,6 +24,7 @@ import importlib
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -194,9 +195,45 @@ _regiones_caidas: dict[tuple[str, str], float] = {}
 _REGION_CAIDA_TTL = float(os.getenv("HUAWEI_REGION_CAIDA_TTL", "60"))
 
 
+# El resolver interno de Docker (127.0.0.11) descarta consultas UDP cuando el
+# fan-out le mete decenas de lookups a la vez, y el SDK lo reporta como
+# ConnectionException con "Failed to resolve" / "No address associated with
+# hostname". Es un problema local y transitorio: en un loop tranquilo resuelve
+# 40/40. Hay que distinguirlo de "la región no contesta", porque tratarlo igual
+# abría el breaker de una región sana por 60 s.
+_MARCAS_DNS = (
+    "failed to resolve",
+    "no address associated with hostname",
+    "nameresolutionerror",
+    "name or service not known",
+    "temporary failure in name resolution",
+)
+
+
+def es_error_de_dns(e: BaseException) -> bool:
+    """True si el error es no haber podido resolver el nombre (no que el otro
+    lado no conteste). Mira la cadena de causas: el SDK envuelve el gaierror."""
+    import socket
+
+    vistos = 0
+    cur: BaseException | None = e
+    while cur is not None and vistos < 10:
+        if isinstance(cur, socket.gaierror):
+            return True
+        texto = str(cur).lower()
+        if any(m in texto for m in _MARCAS_DNS):
+            return True
+        cur = cur.__cause__ or cur.__context__
+        vistos += 1
+    return False
+
+
 def es_error_de_red(e: BaseException) -> bool:
     """Timeouts y conexiones rechazadas: lo que dice "la región no responde",
-    a diferencia de un 403 (que dice "esta API no, pero la región sí")."""
+    a diferencia de un 403 (que dice "esta API no, pero la región sí").
+
+    Un fallo de DNS NO cuenta: no es la región, es el resolver de acá, y marcar
+    la región por eso la saca del inventario 60 s por un blip local."""
     from huaweicloudsdkcore.exceptions.exceptions import (
         ConnectionException,
         RequestTimeoutException,
@@ -204,8 +241,29 @@ def es_error_de_red(e: BaseException) -> bool:
     from requests.exceptions import ConnectionError as ReqConnectionError
     from requests.exceptions import Timeout as ReqTimeout
 
+    if es_error_de_dns(e):
+        return False
     return isinstance(e, (ConnectionException, RequestTimeoutException,
                           ReqConnectionError, ReqTimeout))
+
+
+# Reintentos ante fallo de resolución. Cortos: si el resolver descartó el
+# paquete, el siguiente intento suele salir. No es un retry general — sólo DNS.
+_DNS_ESPERAS = (0.25, 1.0, 2.5)
+
+
+def con_reintento_dns(fn, que: str = ""):
+    """Ejecuta `fn`, reintentando sólo si falló por resolución de nombre."""
+    for espera in (*_DNS_ESPERAS, None):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 — se re-lanza si no es DNS
+            if espera is None or not es_error_de_dns(e):
+                raise
+            logger.warning("DNS no resolvió%s, reintento en %.2fs: %s",
+                           f" ({que})" if que else "", espera, e)
+            time.sleep(espera)
+    raise AssertionError("inalcanzable")  # pragma: no cover
 
 
 def marcar_region_caida(region: str, motivo: object = "") -> None:
@@ -377,7 +435,11 @@ def client(service: str) -> Any:
     if service not in _GLOBAL_SERVICES and region_caida(creds.region, _ak_fingerprint(creds.ak)):
         raise RegionCaida(f"La región {creds.region} no responde; se la saltea por ahora.")
     # iam y rms son globales: no requieren project_id.
-    return _build_client(service, creds, with_project=service not in ("iam", "rms"))
+    # Construir ya pega a la red (project_id), así que va con reintento de DNS.
+    return con_reintento_dns(
+        lambda: _build_client(service, creds, with_project=service not in ("iam", "rms")),
+        que=f"{service} {creds.region}",
+    )
 
 
 def reset_cache(account: str | None = None) -> None:
@@ -393,17 +455,32 @@ def reset_cache(account: str | None = None) -> None:
         except ObsError:
             _project_id_cache.clear()
             _regiones_caidas.clear()
+            _bss_clients.clear()
+            _bss_domain_ids.clear()
             return
     for key in [k for k in _project_id_cache if k[0] == account]:
         _project_id_cache.pop(key, None)
     for key in [k for k in _regiones_caidas if k[0] == account]:
         _regiones_caidas.pop(key, None)
     _regiones_cache.pop(account, None)
+    _bss_clients.pop(account, None)
+    _bss_domain_ids.pop(account, None)
+
+
+# Cliente de BSS cacheado por cuenta. `GlobalCredentials` sin domain_id lo
+# resuelve solo con una llamada a IAM CADA VEZ que se construye un cliente, y
+# bss_client() se llama en 7 lugares: eran 7 round-trips y 7 lookups de DNS por
+# nada. El cliente del SDK está hecho para reusarse (el código ya comparte uno
+# entre los 8 threads que paginan BSS).
+_bss_clients: dict[str, Any] = {}
+_bss_domain_ids: dict[str, str] = {}
+_bss_lock = threading.Lock()
 
 
 def bss_client() -> Any:
     """Cliente de BSS Intl (billing) — servicio global, usa GlobalCredentials.
-    Requiere huaweicloudsdkbssintl instalado. Lanza ObsError si falta o no hay creds."""
+    Cacheado por cuenta. Requiere huaweicloudsdkbssintl instalado.
+    Lanza ObsError si falta el SDK o no hay creds."""
     try:
         from huaweicloudsdkbssintl.v2 import BssintlClient
         from huaweicloudsdkbssintl.v2.region.bssintl_region import BssintlRegion
@@ -411,6 +488,28 @@ def bss_client() -> Any:
     except ImportError as e:
         raise ObsError(f"SDK de BSS no instalado: {e}")
     creds = require_creds()
-    bc = GlobalCredentials(ak=creds.ak, sk=creds.sk)
-    region_obj = BssintlRegion.value_of("ap-southeast-1")  # BSS es global
-    return BssintlClient.new_builder().with_credentials(bc).with_region(region_obj).build()
+    cuenta = _ak_fingerprint(creds.ak)
+    hit = _bss_clients.get(cuenta)
+    if hit is not None:
+        return hit
+
+    with _bss_lock:
+        hit = _bss_clients.get(cuenta)
+        if hit is not None:
+            return hit
+
+        def _construir():
+            # El domain_id resuelto se reusa: es lo que evita la llamada a IAM.
+            bc = GlobalCredentials(ak=creds.ak, sk=creds.sk,
+                                   domain_id=_bss_domain_ids.get(cuenta))
+            region_obj = BssintlRegion.value_of("ap-southeast-1")  # BSS es global
+            cli = (BssintlClient.new_builder().with_credentials(bc)
+                   .with_region(region_obj).with_http_config(_http_config()).build())
+            did = getattr(bc, "domain_id", None)
+            if did:
+                _bss_domain_ids[cuenta] = did
+            return cli
+
+        cli = con_reintento_dns(_construir, que="bss")
+        _bss_clients[cuenta] = cli
+        return cli

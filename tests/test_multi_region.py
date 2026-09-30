@@ -317,11 +317,16 @@ def test_un_timeout_abre_el_breaker_de_la_region():
 
 
 def test_un_403_no_abre_el_breaker():
-    """Sin permiso para una API no quiere decir que la región esté caída."""
-    from huaweicloudsdkcore.exceptions.exceptions import ServiceResponseException
+    """Sin permiso para una API no quiere decir que la región esté caída.
+
+    (La primera versión de este test construía el ServiceResponseException con
+    la firma equivocada: el TypeError resultante lo comía `_safe` y el test
+    pasaba sin haber probado nunca un 403.)"""
+    from huaweicloudsdkcore.exceptions.exceptions import SdkError, ServiceResponseException
 
     def _ecs():
-        raise ServiceResponseException(403, "APIGW.0000", "forbidden")
+        raise ServiceResponseException(
+            403, SdkError(error_code="APIGW.0301", error_msg="forbidden"))
 
     assert obs._safe(_ecs) is None
     assert obs_client.region_caida("la-south-2") is False

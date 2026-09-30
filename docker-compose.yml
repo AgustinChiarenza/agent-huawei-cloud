@@ -12,6 +12,15 @@ services:
       # en cada restart del container). Con TF_STATE_BUCKET seteado el state vive
       # en OBS y esto es sólo caché de plugins/módulos; sin él, es el state real.
       - TF_WORK_DIR=/app/data/tf_workdirs
+    # El resolver interno de Docker forwardea al gateway de Docker Desktop, que
+    # descarta consultas UDP cuando el fan-out del inventario le mete decenas de
+    # lookups a la vez: el SDK moría con "Failed to resolve iam.<region>...".
+    # Apuntar el upstream a resolvers públicos saca ese eslabón del camino. Los
+    # nombres de los containers (postgres, terraform-mcp) los sigue resolviendo
+    # el DNS embebido de Docker, que no se reemplaza.
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     depends_on:
       postgres:
         condition: service_healthy
