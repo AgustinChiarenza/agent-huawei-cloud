@@ -248,7 +248,7 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
                 and time.time() - _bss_cache["ts"] < _BSS_CACHE_TTL:
             return _bss_cache["data"]
     # Mes cerrado → cache en disco permanente (la facturación no cambia).
-    disk_key = f"ecs_{acct}_{cycle}"
+    disk_key = f"ecs_{_BSS_CACHE_VER}_{acct}_{cycle}"
     if _is_closed_cycle(cycle):
         cached = _bss_disk_get(disk_key)
         if cached is not None:
@@ -263,7 +263,7 @@ def bss_ecs_usage(cycle: str | None = None) -> dict[str, dict] | None:
         for _ in range(50):  # tope 5000 records
             req = ListCustomerselfResourceRecordsRequest(
                 cycle=cycle, cloud_service_type="hws.service.type.ec2",
-                limit=100, offset=off,
+                limit=100, offset=off, statistic_type=_BSS_STAT_CICLO,
             )
             resp = c.list_customerself_resource_records(req)
             page = getattr(resp, "fee_records", None) or []
@@ -685,6 +685,22 @@ _BSS_PAGE = 100
 _BSS_MAX_RECORDS = 5000
 _BSS_PARALELO = 8
 
+# `statistic_type` de ListCustomerselfResourceRecords: 1 = por ciclo, 2 = por
+# día, 3 = por detalle. El DEFAULT de la API es 3, y nunca lo pasábamos: un mes
+# venía como ~24.000 records (uno por recurso por día) contra los ~126 que son
+# el total mensual por recurso. Con el tope de 5000 eso truncaba el 79% de los
+# records EN SILENCIO — septiembre 2026 mostraba 6.83 USD de 439.07 reales,
+# porque los primeros 5000 que devolvió BSS eran los sub-centavo del storage
+# de MaaS. El total dependía de en qué orden BSS mandara las páginas.
+_BSS_STAT_CICLO = 1  # total del mes por recurso — lo que necesita el breakdown
+_BSS_STAT_DIA = 2    # total por día por recurso — lo que necesita el diario
+
+# Versión de las keys del cache en disco. Los meses cerrados se cachean para
+# siempre, así que un bug en LO QUE se guardó no se arregla solo: los archivos
+# viejos tienen los datos truncados. Subir esta versión los deja huérfanos y
+# fuerza a refetchear con la query corregida.
+_BSS_CACHE_VER = "v2"
+
 
 def _fee_record(r) -> dict:
     """Un fee_record del SDK a dict plano."""
@@ -709,7 +725,7 @@ def _fee_record(r) -> dict:
 def _bss_all_records(cycle: str) -> list[dict] | None:
     """Todos los fee_records de un ciclo (todos los servicios). None si BSS no
     disponible. Pagina hasta 5000. Mes cerrado → cache en disco permanente."""
-    disk_key = f"all_{_acct()}_{cycle}"
+    disk_key = f"all_{_BSS_CACHE_VER}_{_acct()}_{cycle}"
     if _is_closed_cycle(cycle):
         cached = _bss_disk_get(disk_key)
         if cached is not None:
@@ -721,7 +737,10 @@ def _bss_all_records(cycle: str) -> list[dict] | None:
         c = obs_client.bss_client()
 
         def _pagina(off: int):
-            req = ListCustomerselfResourceRecordsRequest(cycle=cycle, limit=_BSS_PAGE, offset=off)
+            req = ListCustomerselfResourceRecordsRequest(
+                cycle=cycle, limit=_BSS_PAGE, offset=off,
+                statistic_type=_BSS_STAT_CICLO,
+            )
             return c.list_customerself_resource_records(req)
 
         # Primera página en serie: además de los records trae `total_count`,
@@ -734,6 +753,13 @@ def _bss_all_records(cycle: str) -> list[dict] | None:
         # Con ~4500 records eran 45 llamadas secuenciales y el endpoint tardaba
         # 46s, que en el front se veía como que no cargaba nada. Sabiendo el
         # total, los offsets restantes salen todos juntos.
+        if total > _BSS_MAX_RECORDS:
+            # Truncar callado es lo que hizo que un total facturado de 439 USD
+            # se mostrara como 6.83. Si vuelve a pasar, tiene que gritar.
+            logger.error(
+                "BSS %s: %d records y el tope es %d — el total va a quedar INCOMPLETO",
+                cycle, total, _BSS_MAX_RECORDS,
+            )
         offsets = list(range(_BSS_PAGE, min(total, _BSS_MAX_RECORDS), _BSS_PAGE))
         if offsets:
             # bind_creds: los ContextVars no cruzan al pool. El cliente ya viene
@@ -908,12 +934,18 @@ def _bss_records_for_range(start_date: str, end_date: str) -> list[dict] | None:
                 req = ListCustomerselfResourceRecordsRequest(
                     cycle=cyc, bill_date_begin=b_begin, bill_date_end=b_end,
                     method="oneself", limit=_BSS_PAGE, offset=off,
+                    # Por día: el diario necesita la fecha, así que acá el
+                    # agregado por ciclo no sirve. Igual baja de ~24k a ~1.7k.
+                    statistic_type=_BSS_STAT_DIA,
                 )
                 return c.list_customerself_resource_records(req)
 
             resp0 = _pagina(0)
             out.extend(_fee_record(r) for r in (getattr(resp0, "fee_records", None) or []))
             total = int(getattr(resp0, "total_count", 0) or 0)
+            if total > _BSS_MAX_RECORDS:
+                logger.error("BSS rango %s..%s: %d records y el tope es %d — INCOMPLETO",
+                             b_begin, b_end, total, _BSS_MAX_RECORDS)
             offsets = list(range(_BSS_PAGE, min(total, _BSS_MAX_RECORDS), _BSS_PAGE))
             if offsets:
                 pedir = credentials.bind_creds(_pagina)
