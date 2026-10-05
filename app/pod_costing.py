@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,10 @@ class Nodo:
     ram_gb: float = 0.0
     resource_id: str | None = None  # id de la ECS, para cruzar contra BSS
     tarifa: TarifaNodo | None = field(default=None, repr=False)
+    # Qué dijo BSS de este nodo: {amount, billed_hours, effective_hourly,
+    # catalog_hourly, factor} o {reason} si no se pudo reconciliar. Lo llena
+    # `pod_cost_service`; `repartir` sólo lo pasa a la respuesta.
+    facturacion: dict | None = field(default=None, repr=False)
 
 
 def _minimos_cuadrados(puntos: list[tuple[float, float, float]]) -> tuple[float, float] | None:
@@ -265,6 +269,21 @@ def tarifa_de_nodo(flavor: str, vcpus: int, ram_gb: float, precio_hora: float,
         origen="default", cpu_share=share)
 
 
+def aplicar_factor(t: TarifaNodo, factor: float) -> TarifaNodo:
+    """Reescala una tarifa por `factor`, manteniendo el invariante.
+
+    Se usa para pasar del precio de lista al efectivamente facturado: el factor
+    sale de dividir el $/h real de BSS por el del catálogo. Reescala las tres
+    columnas por igual, así el reparto CPU/RAM no se mueve (eso lo decide el
+    ajuste de la familia) y `cpu_hora*vCPU + ram_hora*GB == precio_hora` sigue
+    valiendo.
+    """
+    if factor <= 0:
+        return t
+    return replace(t, precio_hora=t.precio_hora * factor,
+                   cpu_hora=t.cpu_hora * factor, ram_hora=t.ram_hora * factor)
+
+
 def costo_pod(m: MuestraPod, t: TarifaNodo) -> float:
     return m.horas * (m.cpu_facturable * t.cpu_hora + m.ram_facturable_gb * t.ram_hora)
 
@@ -332,6 +351,7 @@ def repartir(muestras: list[MuestraPod], nodos: dict[str, Nodo]) -> dict:
             "cpu_share": round(nodo.tarifa.cpu_share, 4),
             "fit_error_pct": (round(nodo.tarifa.error_max_pct, 3)
                               if nodo.tarifa.error_max_pct is not None else None),
+            "billing": nodo.facturacion,
         })
 
     pods.sort(key=lambda p: p["cost"], reverse=True)

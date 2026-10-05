@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("JWT_SECRET", "test-jwt-secret-1234567890abcdef")
 os.environ.setdefault("HWC_CRED_MASTER_KEY", "s08u3v3W2hYSA4vXcZ4yd5xr05jhjfSRjC51Dm02O1s=")
 
+from dataclasses import replace
+
 import pytest
 
 from app import pod_costing
@@ -266,3 +268,60 @@ def test_los_pods_vienen_ordenados_por_costo():
         MuestraPod("ns", "medio", "nodo-1", 1.0, cpu_request=1.0),
     ], {"nodo-1": nodo})
     assert [p["pod"] for p in res["pods"]] == ["grande", "medio", "chico"]
+
+
+# --- Corrección por la tarifa real facturada ---------------------------------
+
+def test_el_factor_escala_el_precio_sin_mover_el_reparto():
+    """El reparto CPU/RAM lo decide el ajuste de la familia; el factor de BSS
+    sólo dice cuánta plata hay en total. Si el factor moviera el share, la
+    tarifa efectiva del nodo dependería de su descuento."""
+    a = pod_costing.ajustar_familia("x0", X0)
+    t = pod_costing.tarifa_de_nodo("x0.4u.8g", 4, 8.0, 0.09200, a)
+    c = pod_costing.aplicar_factor(t, 0.5)
+    assert c.precio_hora == pytest.approx(0.046)
+    assert c.cpu_hora == pytest.approx(t.cpu_hora / 2)
+    assert c.ram_hora == pytest.approx(t.ram_hora / 2)
+    assert c.cpu_share == pytest.approx(t.cpu_share)
+
+
+def test_el_invariante_sigue_cerrando_despues_del_factor():
+    """`cpu_hora*vCPU + ram_hora*GB == precio_hora` es lo que hace que la suma de
+    los pods más el idle dé el costo del nodo. Un factor que lo rompa descuadra
+    la respuesta entera."""
+    a = pod_costing.ajustar_familia("x0", X0)
+    for factor in (0.25, 0.73, 1.0, 1.4):
+        t = pod_costing.aplicar_factor(
+            pod_costing.tarifa_de_nodo("x0.4u.32g", 4, 32.0, 0.12800, a), factor)
+        assert t.cpu_hora * 4 + t.ram_hora * 32.0 == pytest.approx(t.precio_hora)
+
+
+def test_un_factor_invalido_deja_la_tarifa_como_estaba():
+    """0 o negativo sólo puede venir de una división rara; mejor precio de lista
+    que un nodo gratis."""
+    a = pod_costing.ajustar_familia("x0", X0)
+    t = pod_costing.tarifa_de_nodo("x0.4u.8g", 4, 8.0, 0.09200, a)
+    assert pod_costing.aplicar_factor(t, 0.0) is t
+    assert pod_costing.aplicar_factor(t, -1.0) is t
+
+
+def test_la_tarifa_original_no_se_modifica():
+    """Las tarifas se comparten entre todos los nodos del mismo flavor: si
+    `aplicar_factor` mutara, el descuento de un nodo se le pegaría a los otros."""
+    a = pod_costing.ajustar_familia("x0", X0)
+    t = pod_costing.tarifa_de_nodo("x0.4u.8g", 4, 8.0, 0.09200, a)
+    pod_costing.aplicar_factor(t, 0.5)
+    assert t.precio_hora == pytest.approx(0.09200)
+
+
+def test_la_facturacion_del_nodo_llega_a_la_respuesta():
+    """El que consume el API tiene que poder ver de dónde salió el número."""
+    nodo = _nodo_x0(horas=1.0)
+    nodo = replace(nodo, facturacion={"effective_hourly": 0.046, "factor": 0.5})
+    res = pod_costing.repartir([], {"nodo-1": nodo})
+    assert res["nodes"][0]["billing"]["factor"] == 0.5
+
+
+def test_sin_facturacion_la_clave_viene_en_none():
+    res = pod_costing.repartir([], {"nodo-1": _nodo_x0(horas=1.0)})
+    assert res["nodes"][0]["billing"] is None

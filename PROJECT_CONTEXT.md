@@ -81,6 +81,9 @@ POD_METRICS_PROM_URL= (Prometheus del cluster para el costo por pod; sin esto /a
 POD_METRICS_PROM_TOKEN= (si el Prometheus está detrás de proxy, o es AOM)
 POD_METRICS_TIMEOUT=30
 POD_COST_CPU_SHARE=0.85 (reparto CPU/RAM cuando la familia de flavors no se parte lineal)
+# `/api/obs/pods/costs` corrige cada nodo con su $/h efectivo de BSS (amount /
+# horas facturadas del ciclo); `?reconcile=false` deja precio de lista,
+# `?cycle=YYYY-MM` usa otro ciclo. `cost_basis` dice qué base salió.
 # Insights
 INSIGHTS_ENABLED=1
 INSIGHTS_TICK_SEC=300

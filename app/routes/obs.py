@@ -232,20 +232,28 @@ async def finops_rightsizing(user: User = Depends(current_user), db: Session = D
 async def obs_pod_costs(
     window_hours: float = 24.0,
     region: str | None = None,
+    reconcile: bool = True,
+    cycle: str | None = None,
     _creds: credentials.Credentials = Depends(require_cloud_creds),
 ):
     """Costo por pod: reparte el precio del nodo entre los pods que corren encima.
 
     Necesita el Prometheus del cluster (POD_METRICS_PROM_URL) — CES expone CCE a
     nivel cluster y no sirve para repartir. ?window_hours=24&region=la-south-2.
-    El total es precio de lista del catálogo, no lo facturado (ver `cost_basis`).
+
+    Por default cada nodo se corrige con su tarifa efectiva real de BSS
+    (`amount / horas facturadas` del ciclo), que en esta cuenta está bastante
+    abajo del precio de lista. `?reconcile=false` deja el precio de catálogo;
+    `?cycle=YYYY-MM` toma la tarifa de otro ciclo. Qué base terminó usando la
+    respuesta lo dice `cost_basis`, y el detalle por nodo, `nodes[].billing`.
     """
     from .. import pod_cost_service
     from ..pod_metrics import PodMetricsError
     if not 0 < window_hours <= 24 * 31:
         raise HTTPException(status_code=400, detail="window_hours fuera de rango (0, 744]")
     try:
-        return await run_sync(pod_cost_service.costo_por_pod, window_hours, region)
+        return await run_sync(pod_cost_service.costo_por_pod, window_hours, region,
+                              reconcile, cycle)
     except PodMetricsError as e:
         # 424 como el resto de /obs/*: falta una dependencia externa, no es un
         # error del pedido.
