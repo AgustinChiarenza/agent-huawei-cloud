@@ -146,14 +146,45 @@ def project_id(region: str) -> str:
     return _project_id_for(require_creds(), region)
 
 
+# Un lock por (cuenta, región) para resolver el project_id. En un inventario
+# frío los 8 listers de una región construyen su cliente a la vez, los 8 fallan
+# el cache y los 8 pegan a IAM: 7 llamadas de más por región. Y cada una cuesta
+# DOS round-trips, no uno — `_resolve_project_id` construye un cliente de IAM
+# con `BasicCredentials` sin project_id, y el SDK resuelve el suyo con otro
+# keystone_list_projects al construir (su cache es por (ak, región) pero mira
+# el dict afuera de su lock, así que tampoco colapsa las concurrentes).
+# Con el lock el primero resuelve y los otros 7 leen el cache.
+_project_id_locks: dict[tuple[str, str], threading.Lock] = {}
+_project_id_locks_guard = threading.Lock()
+
+
+def _lock_project_id(key: tuple[str, str]) -> threading.Lock:
+    lock = _project_id_locks.get(key)
+    if lock is not None:
+        return lock
+    with _project_id_locks_guard:
+        return _project_id_locks.setdefault(key, threading.Lock())
+
+
 def _project_id_for(creds: Creds, region: str) -> str:
     key = (_ak_fingerprint(creds.ak), region)
     hit = _project_id_cache.get(key)
     if hit is not None:
         return hit
-    pid = _resolve_project_id(creds, region)
-    _project_id_cache[key] = pid
-    return pid
+    with _lock_project_id(key):
+        # Doble chequeo: el que tenía el lock pudo haberlo resuelto mientras
+        # esperábamos.
+        hit = _project_id_cache.get(key)
+        if hit is not None:
+            return hit
+        # O pudo haber fallado y abierto el breaker. Sin esto el lock
+        # EMPEORA una región muerta: en vez de fallar los 8 en paralelo,
+        # cada uno espera su turno para repetir la misma llamada muerta.
+        if region_caida(region, key[0]):
+            raise RegionCaida(f"La región {region} no responde; se la saltea por ahora.")
+        pid = _resolve_project_id(creds, region)
+        _project_id_cache[key] = pid
+        return pid
 
 
 # --- Timeout del SDK y breaker por región -----------------------------------
@@ -454,12 +485,18 @@ def reset_cache(account: str | None = None) -> None:
             account = account_fingerprint()
         except ObsError:
             _project_id_cache.clear()
+            _project_id_locks.clear()
             _regiones_caidas.clear()
             _bss_clients.clear()
             _bss_domain_ids.clear()
             return
     for key in [k for k in _project_id_cache if k[0] == account]:
         _project_id_cache.pop(key, None)
+    # Sacar un lock que otro thread tiene agarrado es inocuo: él se queda con
+    # su referencia y el que venga después crea uno nuevo. Peor caso, dos
+    # resoluciones en paralelo — que es exactamente lo que pasaba antes.
+    for key in [k for k in _project_id_locks if k[0] == account]:
+        _project_id_locks.pop(key, None)
     for key in [k for k in _regiones_caidas if k[0] == account]:
         _regiones_caidas.pop(key, None)
     _regiones_cache.pop(account, None)
