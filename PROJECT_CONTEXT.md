@@ -77,6 +77,10 @@ HUAWEI_MAX_REGIONES=6
 HUAWEI_REGIONS=          (opcional: lista fija en vez de descubrir por IAM)
 HUAWEI_SDK_TIMEOUT=10,30 (conectar,leer; el SDK trae 60,120)
 HUAWEI_REGION_CAIDA_TTL=60 (segundos que se saltea una región tras un timeout)
+POD_METRICS_PROM_URL= (Prometheus del cluster para el costo por pod; sin esto /api/obs/pods/costs da 424)
+POD_METRICS_PROM_TOKEN= (si el Prometheus está detrás de proxy, o es AOM)
+POD_METRICS_TIMEOUT=30
+POD_COST_CPU_SHARE=0.85 (reparto CPU/RAM cuando la familia de flavors no se parte lineal)
 # Insights
 INSIGHTS_ENABLED=1
 INSIGHTS_TICK_SEC=300

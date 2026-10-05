@@ -228,6 +228,32 @@ async def finops_rightsizing(user: User = Depends(current_user), db: Session = D
             "window_days": rightsizing.RIGHTSIZING_WINDOW_DAYS}
 
 
+@router.get("/api/obs/pods/costs")
+async def obs_pod_costs(
+    window_hours: float = 24.0,
+    region: str | None = None,
+    _creds: credentials.Credentials = Depends(require_cloud_creds),
+):
+    """Costo por pod: reparte el precio del nodo entre los pods que corren encima.
+
+    Necesita el Prometheus del cluster (POD_METRICS_PROM_URL) — CES expone CCE a
+    nivel cluster y no sirve para repartir. ?window_hours=24&region=la-south-2.
+    El total es precio de lista del catálogo, no lo facturado (ver `cost_basis`).
+    """
+    from .. import pod_cost_service
+    from ..pod_metrics import PodMetricsError
+    if not 0 < window_hours <= 24 * 31:
+        raise HTTPException(status_code=400, detail="window_hours fuera de rango (0, 744]")
+    try:
+        return await run_sync(pod_cost_service.costo_por_pod, window_hours, region)
+    except PodMetricsError as e:
+        # 424 como el resto de /obs/*: falta una dependencia externa, no es un
+        # error del pedido.
+        raise HTTPException(status_code=424, detail=str(e))
+    except (ObsError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/api/obs/stream")
 async def obs_stream(window_min: int = 15, interval_sec: int = 10, _creds: credentials.Credentials = Depends(require_cloud_creds)):
     """SSE: emite un overview cada `interval_sec` para el dashboard en vivo."""
