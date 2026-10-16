@@ -177,7 +177,10 @@ def test_meta_lista_las_opciones_validas(client, auth):
     m = client.get("/api/quote/meta", headers=auth).json()
     codes = {v["code"] for v in m["volume_types"]}
     assert {"SSD", "GPSSD", "SAS"} <= codes
-    assert {v["code"] for v in m["billing_modes"]} == {"on_demand", "prepaid", "reserved"}
+    # spot entró con el modo de spot: el chat y el cotizador lo ofrecen, así que
+    # meta lo tiene que listar o la UI no lo muestra en el combo.
+    assert {v["code"] for v in m["billing_modes"]} == {"on_demand", "prepaid",
+                                                       "reserved", "spot"}
 
 
 # --- Persistencia ----------------------------------------------------------

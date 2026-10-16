@@ -110,6 +110,9 @@ _MODE_LABEL = {
     "on_demand": "Pay-per-use",
     "prepaid": "Yearly/Monthly",
     "reserved": "Reserved Instance",
+    # El spot no es un precio de Huawei sino el on-demand con descuento (ver
+    # SPOT_DISCOUNT): el rótulo lo dice para que no se lea como precio cotizado.
+    "spot": "Spot (estimated)",
     "mixed": "Mixed",
 }
 _PERIOD_LABEL = {PERIOD_MONTH: "month", PERIOD_YEAR: "year"}

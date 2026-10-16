@@ -84,6 +84,12 @@ POD_COST_CPU_SHARE=0.85 (reparto CPU/RAM cuando la familia de flavors no se part
 # `/api/obs/pods/costs` corrige cada nodo con su $/h efectivo de BSS (amount /
 # horas facturadas del ciclo); `?reconcile=false` deja precio de lista,
 # `?cycle=YYYY-MM` usa otro ciclo. `cost_basis` dice qué base salió.
+SPOT_DISCOUNT=0.095 (descuento de spot sobre el on-demand; es un dato comercial)
+# Huawei no publica precio de spot ("Dynamic Price Spot": es de mercado) y no hay
+# producto de spot en BSS ni en el catálogo. `billing_mode="spot"` ratea
+# on-demand y descuenta SPOT_DISCOUNT **sólo al compute** — disco y licencia de
+# Windows se facturan igual. La línea queda rotulada "Spot (estimated)" y con el
+# factor en la nota: no es un precio que haya devuelto Huawei.
 # Insights
 INSIGHTS_ENABLED=1
 INSIGHTS_TICK_SEC=300

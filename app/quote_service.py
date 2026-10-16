@@ -148,7 +148,7 @@ class EcsQuoteRequest:
     # None = sin IP pública. Es el caso por defecto, y es deliberado.
     eip_mbps: int | None = None
     eip_type: str = "5_bgp"
-    billing_mode: str = "on_demand"   # on_demand | prepaid | reserved
+    billing_mode: str = "on_demand"   # on_demand | prepaid | reserved | spot
     period_type: int | None = None     # PERIOD_MONTH | PERIOD_YEAR si prepaid
     period_num: int = 1
     availability_zone: str | None = None

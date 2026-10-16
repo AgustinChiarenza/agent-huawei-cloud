@@ -607,3 +607,103 @@ def test_sin_tipo_de_disco_se_usa_proposito_general():
     assert normalize_disk_type("") == "GPSSD"
     assert normalize_disk_type(None) == "GPSSD"
     assert Disk("", 40).type_ == "GPSSD"
+
+
+# --- Spot: el on-demand con descuento, no un precio de Huawei ---------------
+# Huawei no publica precio de spot: la calculadora marca cada flavor como
+# "Dynamic Price Spot" y no hay producto de spot ni en BSS ni en el catálogo.
+# Cotizar spot es cotizar on-demand y descontar, y eso tiene dos reglas que se
+# prestan a error: el descuento va SÓLO al compute, y la línea tiene que decir
+# que es una estimación.
+
+
+def _spot(**kw):
+    """Cotiza el mismo pedido en on-demand y en spot. Devuelve (od, spot)."""
+    od = quote_ecs(_req(**kw), allow_bss=False)
+    sp = quote_ecs(_req(billing_mode="spot", **kw), allow_bss=False)
+    return od, sp
+
+
+def test_spot_descuenta_el_compute():
+    """Antes de esto `billing_mode="spot"` no existía y las VMs de spot se
+    cotizaban a precio on-demand: 3.588 USD/mes para 43 VMs que iban a salir
+    bastante menos."""
+    od, sp = _spot(region="sa-brazil-1")
+    ecs_od = next(ln for ln in od.lines if ln.kind == "ecs")
+    ecs_sp = next(ln for ln in sp.lines if ln.kind == "ecs")
+    assert ecs_od.amount and ecs_sp.amount
+    esperado = round(ecs_od.amount * (1 - quote_pricing.SPOT_DISCOUNT), 2)
+    assert ecs_sp.amount == pytest.approx(esperado, rel=1e-6)
+
+
+def test_spot_no_descuenta_el_disco():
+    """El disco de una instancia spot se factura igual. Descontarlo daría una
+    cotización barata y falsa: en el inventario real el disco era el 43% del
+    total del grupo spot, así que el error no sería chico.
+
+    Los montos se ponen a mano porque el catálogo offline no cotiza disco: si
+    se comparara una cotización offline, los dos lados serían None y el test
+    pasaría sin probar nada.
+    """
+    lines = build_lines(_req(data_disks=[Disk("GPSSD", 100)], billing_mode="spot"))
+    for ln in lines:
+        ln.amount, ln.unit_price = 100.0, 0.1
+    quote_pricing.aplicar_spot(lines)
+    discos = [ln for ln in lines if ln.kind == "evs"]
+    assert len(discos) == 2
+    assert all(ln.amount == 100.0 and ln.unit_price == 0.1 for ln in discos)
+    compute = next(ln for ln in lines if ln.kind == "ecs")
+    assert compute.amount < 100.0
+
+
+def test_spot_no_descuenta_la_licencia_de_windows():
+    """La licencia es un producto aparte del compute y no tiene precio de spot."""
+    lines = build_lines(_req(os_type="windows", billing_mode="spot"))
+    lic = next(ln for ln in lines if ln.kind == "windows_license")
+    lic.amount, lic.unit_price = 10.0, 0.01
+    quote_pricing.aplicar_spot(lines)
+    assert lic.amount == 10.0 and lic.unit_price == 0.01
+
+
+def test_spot_deja_dicho_que_es_una_estimacion():
+    """Un número que no es ni el de lista ni uno que Huawei cotizó no puede ir
+    a una planilla del cliente sin decir de dónde salió."""
+    _, sp = _spot(region="sa-brazil-1")
+    ecs = next(ln for ln in sp.lines if ln.kind == "ecs")
+    assert "spot estimate" in (ecs.note or "")
+    assert any("Dynamic Price Spot" in w for w in sp.warnings)
+
+
+def test_spot_guarda_el_precio_de_lista():
+    """`official_amount` queda con el on-demand para poder ver el descuento."""
+    od, sp = _spot(region="sa-brazil-1")
+    ecs_od = next(ln for ln in od.lines if ln.kind == "ecs")
+    ecs_sp = next(ln for ln in sp.lines if ln.kind == "ecs")
+    assert ecs_sp.official_amount == ecs_od.amount
+
+
+def test_spot_se_ratea_contra_el_catalogo_igual_que_on_demand():
+    """`rate_from_catalog` no conoce ningún modo "spot": si se le pasara el
+    modo sin traducir, buscaría un precio que no existe y la línea quedaría en
+    "no price for billing mode spot" en vez de cotizada."""
+    _, sp = _spot(region="sa-brazil-1")
+    ecs = next(ln for ln in sp.lines if ln.kind == "ecs")
+    assert ecs.amount is not None and ecs.error is None
+
+
+@pytest.mark.parametrize("d", [-0.1, 1.0, 1.5])
+def test_un_descuento_de_spot_fuera_de_rango_es_error(d):
+    """El descuento es una fracción (0.095 = 9,5%). Un 9.5 mal pasado dejaría
+    el compute en negativo."""
+    lines = build_lines(_req())
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        quote_pricing.aplicar_spot(lines, discount=d)
+
+
+def test_el_excel_rotula_el_spot_como_estimado():
+    """En la planilla el modo tiene que leerse distinto de un precio cotizado."""
+    _, sp = _spot(region="sa-brazil-1")
+    wb = quote_export.build_workbook(sp, "Spot", "sa-brazil-1")
+    ws = wb["Price Calculator (Detailed)"]
+    texto = " ".join(str(c.value) for f in ws.iter_rows() for c in f if c.value)
+    assert "Spot (estimated)" in texto

@@ -117,8 +117,13 @@ _SCHEMA: dict[str, Any] = {
         },
         "eip_type": {"type": "string", "enum": sorted(EIP_TYPES), "default": "5_bgp"},
         "billing_mode": {
-            "type": "string", "enum": ["on_demand", "prepaid", "reserved"],
+            "type": "string", "enum": ["on_demand", "prepaid", "reserved", "spot"],
             "default": "on_demand",
+            "description": (
+                "spot: Huawei no publica precio de spot, así que se cotiza el "
+                "on-demand menos el descuento acordado y la línea queda "
+                "rotulada como estimación. El descuento no aplica al disco."
+            ),
         },
         "period_type": {"type": ["integer", "null"], "enum": [PERIOD_MONTH, PERIOD_YEAR, None],
                         "description": f"Sólo con prepaid: {PERIOD_MONTH}=mensual, {PERIOD_YEAR}=anual."},
@@ -177,6 +182,16 @@ _ITEM_SCHEMA: dict[str, Any] = {
             "Sólo si ESE servidor va a otra región que el resto. Normalmente se "
             "omite y vale la región de la cotización."
         )},
+        # `quote_fleet.a_request` ya leía el modo por renglón —un inventario
+        # real mezcla reservados, por demanda y spot— pero el schema no lo
+        # exponía, así que desde el chat no había forma de pedirlo.
+        "billing_mode": {"type": "string",
+                         "enum": ["on_demand", "prepaid", "reserved", "spot"],
+                         "description": (
+                             "Sólo si ESE servidor va en otro modo que el resto "
+                             "de la cotización. Si se omite, hereda el de la "
+                             "cotización entera."
+                         )},
     },
     "required": ["name"],
 }
@@ -187,8 +202,13 @@ _INFRA_SCHEMA: dict[str, Any] = {
         "region": {"type": "string", "description": "Región de destino, ej. la-south-2."},
         "items": {"type": "array", "minItems": 1, "items": _ITEM_SCHEMA,
                   "description": "Un renglón por servidor (o por grupo de servidores iguales)."},
-        "billing_mode": {"type": "string", "enum": ["on_demand", "prepaid", "reserved"],
-                         "default": "on_demand"},
+        "billing_mode": {"type": "string", "enum": ["on_demand", "prepaid", "reserved", "spot"],
+                         "default": "on_demand",
+                         "description": (
+                             "spot: on-demand menos el descuento acordado "
+                             "(Huawei no publica precio de spot); el disco no "
+                             "se descuenta."
+                         )},
         "period_type": {"type": ["integer", "null"], "enum": [PERIOD_MONTH, PERIOD_YEAR, None],
                         "description": f"Sólo con prepaid: {PERIOD_MONTH}=mensual, {PERIOD_YEAR}=anual."},
         "period_num": {"type": "integer", "minimum": 1, "default": 1},

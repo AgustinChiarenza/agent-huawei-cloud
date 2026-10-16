@@ -714,3 +714,16 @@ def test_un_link_de_excel_inventado_se_reemplaza_por_el_aviso():
     # El link real —relativo o absoluto— se deja tal cual.
     real = "Listo: /api/quote/7/export.xlsx y https://localhost/api/quote/7/export.xlsx"
     assert agent_loop.limpiar_urls_inventadas(real) == real
+
+
+def test_el_chat_puede_cotizar_en_spot():
+    """El modo spot existía en el pricer pero no en el schema de los tools, así
+    que desde el chat no se podía pedir: el agente no tenía con qué nombrarlo."""
+    from app.agent import local_tools
+
+    # _SCHEMA = cotizar_ecs, _INFRA_SCHEMA = cotizar_infra, _ITEM_SCHEMA = el
+    # modo por renglón (un inventario puede mezclar spot con reservados).
+    for schema in (local_tools._SCHEMA, local_tools._INFRA_SCHEMA,
+                   local_tools._ITEM_SCHEMA):
+        modos = schema["properties"]["billing_mode"]["enum"]
+        assert "spot" in modos, schema["properties"]["billing_mode"]

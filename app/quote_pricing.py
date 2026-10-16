@@ -46,6 +46,20 @@ PERIOD_HOUR = 4
 # Horas/mes estándar de cloud (365*24/12). Mismo valor que usa cost_estimate.
 HOURS_PER_MONTH = 730
 
+# --- Spot -------------------------------------------------------------------
+# El spot de Huawei NO tiene precio publicado: la calculadora marca cada flavor
+# como "Dynamic Price Spot" (precio de mercado, como el spot de AWS), no expone
+# un plan SPOT en su planList, el catálogo local no trae precio de spot y ni el
+# SDK de ECS ni el rating de BSS tienen producto de spot. Verificado el
+# 2026-10-16 contra la calculadora de la-south-2 (1.908 flavors).
+#
+# O sea: no hay nada que ratear. Cotizar spot es cotizar el on-demand y
+# aplicarle el descuento acordado, que es un dato comercial y no técnico. Por
+# eso vive en una constante configurable y queda escrito en cada línea: el que
+# lee la planilla tiene que saber que ese número es una estimación con un
+# factor, no un precio que devolvió Huawei.
+SPOT_DISCOUNT = float(os.getenv("SPOT_DISCOUNT", "0.095"))
+
 # --- Tipos de disco de sistema/datos (EVS) ---------------------------------
 # El tipo de disco es una DIMENSIÓN DEL PRECIO, no un detalle: el mismo tamaño
 # en GB cuesta distinto según el tipo. Por eso no hay default: si el que cotiza
@@ -876,6 +890,43 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
             ln.error = f"{flavor} has no price for billing mode {billing_mode}"
 
 
+# Conceptos a los que el descuento de spot NO se aplica. Una instancia spot
+# paga el disco y la licencia de Windows igual que una on-demand: el spot es un
+# precio de la capacidad de cómputo, no de todo el paquete. Descontar el disco
+# daría una cotización barata y falsa, y el disco suele ser la mitad del total.
+_SPOT_SOLO = {"ecs"}
+
+
+def aplicar_spot(lines: list[QuoteLine], discount: float | None = None) -> float:
+    """Aplica el descuento de spot al compute ya rateado. Devuelve el factor.
+
+    Se corre DESPUÉS del rateo on-demand porque no hay precio de spot que pedir
+    (ver SPOT_DISCOUNT). Toca sólo las líneas de `_SPOT_SOLO`, y deja en la nota
+    de cada una el descuento usado: sin eso la planilla muestra un precio que
+    no es ni el de lista ni uno que Huawei haya cotizado, sin decir por qué.
+    """
+    d = SPOT_DISCOUNT if discount is None else discount
+    if not 0.0 <= d < 1.0:
+        # ValueError y no QuoteError: QuoteError vive en quote_service, que
+        # importa este módulo, y hereda de ValueError — así el llamador de
+        # arriba lo sigue atrapando igual sin un import circular.
+        raise ValueError(
+            f"the spot discount must be between 0 and 1 (got {d}). "
+            "It is a fraction: 0.095 means 9.5% off."
+        )
+    factor = 1.0 - d
+    for ln in lines:
+        if ln.kind not in _SPOT_SOLO or ln.amount is None:
+            continue
+        ln.official_amount = ln.amount
+        ln.amount = round(ln.amount * factor, 2)
+        if ln.unit_price is not None:
+            ln.unit_price = ln.unit_price * factor
+        nota = f"spot estimate: on-demand price less {d:.1%} (no published spot price)"
+        ln.note = f"{ln.note}; {nota}" if ln.note else nota
+    return factor
+
+
 # ---------------------------------------------------------------------------
 # Orquestador
 # ---------------------------------------------------------------------------
@@ -897,8 +948,9 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
                   client: Any = None, allow_bss: bool = True) -> QuoteResult:
     """Cotiza el paquete completo. BSS primero, catálogo si BSS no está.
 
-    `billing_mode`: "on_demand" | "prepaid" | "reserved".
+    `billing_mode`: "on_demand" | "prepaid" | "reserved" | "spot".
     Para "prepaid", `period_type` es PERIOD_MONTH o PERIOD_YEAR.
+    Para "spot" se ratea on-demand y se aplica SPOT_DISCOUNT al compute.
     """
     result = QuoteResult(lines=lines, billing_mode=billing_mode,
                          period_type=period_type, period_num=period_num)
@@ -907,13 +959,19 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
         ln.period_type = period_type
         ln.period_num = period_num
 
+    # El spot se ratea como on-demand: no hay producto de spot en BSS ni precio
+    # en el catálogo. Si se pasara "spot" como modo, `_rate_from_catalog_db` lo
+    # trataría como un modo no-on-demand y saltearía el catálogo local, y
+    # `rate_from_catalog` buscaría un precio de spot que no existe.
+    modo_rating = "on_demand" if billing_mode == "spot" else billing_mode
+
     ok = False
     if allow_bss:
         if billing_mode == "prepaid" and period_type is not None:
             ok = rate_on_period(lines, region, period_type, period_num, client=client)
         else:
             ok = rate_on_demand(lines, region, client=client,
-                                billing_mode=billing_mode)
+                                billing_mode=modo_rating)
 
     if not ok:
         result.source = "catalog"
@@ -933,8 +991,17 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
                 "BSS rating cannot be queried. Compute uses list price; disk and "
                 "network are left unpriced."
             )
-        rate_from_catalog(lines, billing_mode=billing_mode, period_type=period_type,
+        rate_from_catalog(lines, billing_mode=modo_rating, period_type=period_type,
                           period_num=period_num)
+
+    # El descuento va DESPUÉS del rateo, sobre el precio on-demand que quedó.
+    if billing_mode == "spot":
+        aplicar_spot(lines)
+        result.warnings.append(
+            f"Spot lines are an estimate: Huawei publishes no spot price "
+            f"(\"Dynamic Price Spot\"), so compute is the on-demand price less "
+            f"{SPOT_DISCOUNT:.1%}. Disk and Windows licences are not discounted."
+        )
 
     # La fuente se declara desde las líneas, no desde "BSS respondió": el
     # catálogo local (`catalog_db`) ratea sin llamar a BSS y devolvía ok=True,

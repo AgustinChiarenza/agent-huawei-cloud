@@ -166,6 +166,7 @@ async def quote_meta(user: User = Depends(current_user)):
             {"code": "on_demand", "label": "Pay per use"},
             {"code": "prepaid", "label": "Prepaid"},
             {"code": "reserved", "label": "Reserved instance (RI)"},
+            {"code": "spot", "label": "Spot (estimated)"},
         ],
         "period_types": [
             {"code": PERIOD_MONTH, "label": "Monthly"},
