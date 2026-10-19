@@ -309,11 +309,18 @@ def test_el_total_de_un_inventario_grande_es_la_suma_de_sus_servidores():
 
 def test_los_avisos_globales_no_se_repiten_una_vez_por_tanda():
     """El aviso de que se coteó con el catálogo lo devuelve CADA tanda.
-    Repetido 12 veces tapa los avisos que son de un servidor puntual."""
+    Repetido 12 veces tapa los avisos que son de un servidor puntual.
+
+    El filtro matchea el ARRANQUE del aviso global y no la frase "offline
+    catalog" a secas: esa frase también aparece en el aviso por línea del disco
+    sin precio, así que con 120 discos el test fallaba por el motivo equivocado
+    —dos avisos distintos, no el mismo repetido—.
+    """
     flota = quote_fleet.quote_fleet(_muchos(quote_fleet.MAX_ITEMS * 2),
                                     region="la-south-2", allow_bss=False)
-    catalogo = [w for w in flota.result.warnings if "offline catalog" in w]
-    assert len(catalogo) == 1, catalogo
+    globales = [w for w in flota.result.warnings
+                if w.startswith("Priced with the offline catalog")]
+    assert len(globales) == 1, flota.result.warnings
 
 
 def test_el_tope_duro_del_inventario_sigue_existiendo():
