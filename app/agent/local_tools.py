@@ -420,9 +420,16 @@ def definiciones() -> list[dict]:
                 "que el inventario marca como públicas.\n"
                 "5. Si una fila del inventario no se entiende, mandá el resto igual: vuelve "
                 "en `no_cotizados` con el motivo y se lo decís al usuario.\n"
+                "6. Mandá el inventario COMPLETO en UNA sola llamada, aunque sean 200 "
+                "renglones: la tool lo parte en tandas y lo cotiza junto. No lo partas vos "
+                "en varias llamadas —cada una te vuelve a costar el inventario entero— ni "
+                "le pidas al usuario que lo mande por partes.\n"
                 "Al responder, mostrá el costo por servidor además del total, decí si el "
                 "precio salió de la cuenta (bss) o del catálogo de lista, y pasá el link "
-                "del Excel (`excel_url`) tal cual vino."
+                "del Excel (`excel_url`) tal cual vino. Si la respuesta trae "
+                "`resto_de_servidores`, el detalle vino recortado a los más caros: el "
+                "total y `servidores_cotizados` son de TODOS, así que no digas que se "
+                "cotizaron sólo los que ves — los demás están en el Excel."
             ),
             "parameters": _INFRA_SCHEMA,
         },
@@ -1116,20 +1123,29 @@ async def _ejecutar_infra(args: dict, on_artifact=None) -> dict:
     except (TypeError, ValueError, KeyError) as e:
         return {"ok": False, "error": f"argumentos inválidos: {e}"}
 
+    servidores = [{
+        "nombre": it.name,
+        "flavor": it.req.flavor,
+        "cantidad": it.req.qty,
+        "vcpu_ram": _specs_de(it),
+        "subtotales_por_moneda": it.totals,
+        **({"como_se_eligio_el_flavor": it.flavor_choice} if it.flavor_choice else {}),
+    } for it in flota.items]
+    detalle, resto = _compactar_servidores(servidores)
+
     salida = {
-        "servidores": [{
-            "nombre": it.name,
-            "flavor": it.req.flavor,
-            "cantidad": it.req.qty,
-            "vcpu_ram": _specs_de(it),
-            "subtotales_por_moneda": it.totals,
-            **({"como_se_eligio_el_flavor": it.flavor_choice} if it.flavor_choice else {}),
-        } for it in flota.items],
+        "servidores": detalle,
+        "servidores_cotizados": len(servidores),
         "totales_por_moneda": flota.result.totals,
         "modo": flota.result.billing_mode,
         "fuente": flota.result.source,
-        "avisos": flota.result.warnings,
+        "avisos": _compactar_avisos(flota.result.warnings),
     }
+    if resto is not None:
+        # El total es de TODOS los servidores, no de los que se listan. Sin
+        # este bloque el modelo lee 25 servidores y un total que no cierra
+        # con ellos, y sale a explicar la diferencia inventando.
+        salida["resto_de_servidores"] = resto
     if flota.errores:
         # Los que no se pudieron cotizar van aparte y con el motivo: si quedaran
         # sólo en los avisos el modelo los pasa por alto y el usuario cree que
@@ -1340,6 +1356,60 @@ def _region(args: dict) -> str:
 def _specs_de(it) -> str:
     e = (it.flavor_choice or {}).get("elegido") or {}
     return f"{e['vcpus']} vCPU, {e['ram_gb']} GB" if e else ""
+
+
+# Cuántos servidores se le devuelven al modelo con detalle. Arriba de esto la
+# respuesta se resume: un inventario de 220 máquinas son 220 objetos JSON que
+# entran al contexto en CADA vuelta del chat, y con eso se agota el TPM del
+# MaaS. El detalle completo no se pierde —va al Excel y a la cotización
+# guardada—, pero el modelo no necesita tenerlo entero para responder.
+_MAX_SERVIDORES_DETALLE = 25
+
+# Cuántos avisos distintos se devuelven. Se deduplican con su conteo: en el
+# inventario real eran ~370 avisos que resultaban ser 4 textos repetidos.
+_MAX_AVISOS = 10
+
+
+def _compactar_servidores(servidores: list[dict]) -> tuple[list[dict], dict | None]:
+    """Recorta la lista de servidores si es muy larga. Devuelve (lista, resto).
+
+    Se quedan los más caros, que son los que mueven el total y sobre los que se
+    pregunta. El resto va agregado: cuántos son y cuánto suman, para que el
+    total siga cerrando y el modelo no afirme que cotizó sólo 25.
+    """
+    if len(servidores) <= _MAX_SERVIDORES_DETALLE:
+        return servidores, None
+
+    def _costo(s: dict) -> float:
+        return max((s.get("subtotales_por_moneda") or {}).values(), default=0.0)
+
+    ordenados = sorted(servidores, key=_costo, reverse=True)
+    detalle = ordenados[:_MAX_SERVIDORES_DETALLE]
+    resto = ordenados[_MAX_SERVIDORES_DETALLE:]
+    sumas: dict[str, float] = {}
+    for s in resto:
+        for moneda, monto in (s.get("subtotales_por_moneda") or {}).items():
+            sumas[moneda] = round(sumas.get(moneda, 0.0) + monto, 2)
+    return detalle, {
+        "servidores": len(resto),
+        "subtotales_por_moneda": sumas,
+        "nota": ("los más caros van con detalle; estos están cotizados y "
+                 "sumados en el total, y salen uno por uno en el Excel"),
+    }
+
+
+def _compactar_avisos(avisos: list[str]) -> list[dict | str]:
+    """Deduplica los avisos y les pone el conteo. Corta en `_MAX_AVISOS`."""
+    conteo: dict[str, int] = {}
+    for a in avisos:
+        conteo[a] = conteo.get(a, 0) + 1
+    salida: list[dict | str] = []
+    for texto, veces in list(conteo.items())[:_MAX_AVISOS]:
+        salida.append(texto if veces == 1 else {"aviso": texto, "veces": veces})
+    sobran = len(conteo) - len(salida)
+    if sobran > 0:
+        salida.append(f"(y {sobran} avisos más, todos en el Excel)")
+    return salida
 
 
 def _publicar(salida: dict, nombre: str, region: str, pedido: dict,

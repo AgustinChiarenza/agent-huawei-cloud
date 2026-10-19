@@ -727,3 +727,70 @@ def test_el_chat_puede_cotizar_en_spot():
                    local_tools._ITEM_SCHEMA):
         modos = schema["properties"]["billing_mode"]["enum"]
         assert "spot" in modos, schema["properties"]["billing_mode"]
+
+
+# --- Lo que vuelve al modelo ----------------------------------------------
+#
+# El cuello de botella de un inventario grande por el chat no es cotizarlo:
+# es que la respuesta entra al contexto en CADA vuelta. 220 servidores eran
+# 220 objetos JSON más ~370 avisos que resultaban ser 4 textos repetidos.
+
+
+def _srv(nombre, usd):
+    return {"nombre": nombre, "flavor": "s6.large.2", "cantidad": 1,
+            "subtotales_por_moneda": {"USD": usd}}
+
+
+def test_un_inventario_chico_vuelve_entero():
+    """El recorte es para los grandes: una infra de 3 máquinas tiene que
+    seguir volviendo completa o el chat pierde detalle que ya daba."""
+    from app.agent import local_tools
+
+    srvs = [_srv(f"s{i}", 10.0) for i in range(3)]
+    detalle, resto = local_tools._compactar_servidores(srvs)
+    assert detalle == srvs
+    assert resto is None
+
+
+def test_un_inventario_grande_vuelve_recortado_a_los_mas_caros():
+    from app.agent import local_tools
+
+    n = local_tools._MAX_SERVIDORES_DETALLE + 15
+    srvs = [_srv(f"s{i:03d}", float(i)) for i in range(n)]
+    detalle, resto = local_tools._compactar_servidores(srvs)
+    assert len(detalle) == local_tools._MAX_SERVIDORES_DETALLE
+    # Los más caros primero: el más barato no puede estar en el detalle.
+    assert detalle[0]["nombre"] == f"s{n - 1:03d}"
+    assert "s000" not in [d["nombre"] for d in detalle]
+    assert resto["servidores"] == 15
+
+
+def test_el_resto_recortado_sigue_sumando_en_el_total():
+    """Si el resto no viene con su subtotal, el modelo lee 25 servidores y un
+    total que no cierra con ellos, y sale a explicar la diferencia inventando."""
+    from app.agent import local_tools
+
+    n = local_tools._MAX_SERVIDORES_DETALLE + 10
+    srvs = [_srv(f"s{i:03d}", 2.0) for i in range(n)]
+    detalle, resto = local_tools._compactar_servidores(srvs)
+    suma = sum(d["subtotales_por_moneda"]["USD"] for d in detalle)
+    assert suma + resto["subtotales_por_moneda"]["USD"] == pytest.approx(2.0 * n)
+
+
+def test_los_avisos_repetidos_vuelven_con_su_conteo():
+    from app.agent import local_tools
+
+    avisos = ["se coteó con el catálogo"] * 12 + ["srv007: flavor más grande"]
+    salida = local_tools._compactar_avisos(avisos)
+    assert {"aviso": "se coteó con el catálogo", "veces": 12} in salida
+    # El que aparece una sola vez va como texto pelado, sin el ruido del conteo.
+    assert "srv007: flavor más grande" in salida
+
+
+def test_los_avisos_se_cortan_y_se_dice_cuantos_quedaron_afuera():
+    from app.agent import local_tools
+
+    n = local_tools._MAX_AVISOS + 7
+    salida = local_tools._compactar_avisos([f"aviso {i}" for i in range(n)])
+    assert len(salida) == local_tools._MAX_AVISOS + 1
+    assert "7 avisos más" in salida[-1]

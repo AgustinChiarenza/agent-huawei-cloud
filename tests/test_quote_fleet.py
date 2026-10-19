@@ -264,3 +264,75 @@ def test_en_un_inventario_mixto_cada_servidor_dice_su_modo_en_el_excel():
     assert db[4].value == "Yearly/Monthly (1 year)"
     sub_db = filas[filas.index(db) + 1]
     assert "1 year" in sub_db[1].value and "730 hours" not in sub_db[1].value
+
+
+# --- Inventarios grandes: tandas ------------------------------------------
+#
+# El caso que motivó esto: 220 máquinas por el chat. Antes `quote_fleet`
+# cortaba arriba de 60 pidiéndole al llamador que partiera el inventario, y
+# por el chat eso significaba una vuelta del modelo por tanda con el
+# inventario entero en contexto — justo lo que agota el TPM/RPM del MaaS.
+
+
+def _muchos(n: int) -> list[dict]:
+    """n servidores distintos (el nombre cambia), todos cotizables."""
+    return [{"name": f"srv{i:03d}", "qty": 1, "flavor": "s6.large.2",
+             "system_disk": {"size_gb": 40}} for i in range(n)]
+
+
+def test_un_inventario_mas_grande_que_una_tanda_se_cotiza_igual():
+    """Antes esto era un QuoteError que decía "the limit is 60. Split it"."""
+    n = quote_fleet.MAX_ITEMS * 2 + 5
+    flota = quote_fleet.quote_fleet(_muchos(n), region="la-south-2", allow_bss=False)
+    assert len(flota.items) == n
+    assert not flota.errores
+    # Cada servidor sigue teniendo sus líneas identificadas.
+    assert len({ln.group for ln in flota.result.lines}) == n
+
+
+def test_partir_en_tandas_no_cambia_el_precio():
+    """Es la razón por la que se puede partir: el rateo es por línea, así que
+    una tanda de 70 tiene que dar lo mismo que 70 servidores de a uno."""
+    n = quote_fleet.MAX_ITEMS + 10
+    grande = quote_fleet.quote_fleet(_muchos(n), region="la-south-2", allow_bss=False)
+    uno = quote_fleet.quote_fleet(_muchos(1), region="la-south-2", allow_bss=False)
+    for moneda, total in grande.result.totals.items():
+        assert total == pytest.approx(uno.result.totals[moneda] * n, rel=1e-6)
+
+
+def test_el_total_de_un_inventario_grande_es_la_suma_de_sus_servidores():
+    n = quote_fleet.MAX_ITEMS + 1
+    flota = quote_fleet.quote_fleet(_muchos(n), region="la-south-2", allow_bss=False)
+    suma = sum(it.totals.get("USD", 0.0) for it in flota.items)
+    assert flota.result.totals["USD"] == pytest.approx(suma, rel=1e-6)
+
+
+def test_los_avisos_globales_no_se_repiten_una_vez_por_tanda():
+    """El aviso de que se coteó con el catálogo lo devuelve CADA tanda.
+    Repetido 12 veces tapa los avisos que son de un servidor puntual."""
+    flota = quote_fleet.quote_fleet(_muchos(quote_fleet.MAX_ITEMS * 2),
+                                    region="la-south-2", allow_bss=False)
+    catalogo = [w for w in flota.result.warnings if "offline catalog" in w]
+    assert len(catalogo) == 1, catalogo
+
+
+def test_el_tope_duro_del_inventario_sigue_existiendo():
+    """Partir en tandas no es permiso para mandar cualquier cosa: un pedido
+    absurdo serían cientos de requests a BSS."""
+    with pytest.raises(Exception) as e:
+        quote_fleet.quote_fleet(_muchos(quote_fleet.MAX_INVENTARIO + 1),
+                                region="la-south-2", allow_bss=False)
+    assert "Group identical servers with qty" in str(e.value)
+
+
+def test_un_inventario_grande_mixto_ratea_cada_modo_por_separado():
+    """Las tandas se subdividen por modo: BSS cotiza contra un modo a la vez,
+    y mezclar prepago con por demanda en un request daría precios de uno solo."""
+    items = _muchos(quote_fleet.MAX_ITEMS + 4)
+    for it in items[::2]:
+        it["billing_mode"] = "prepaid"
+        it["period_type"] = PERIOD_YEAR
+    flota = quote_fleet.quote_fleet(items, region="la-south-2", allow_bss=False)
+    assert flota.result.billing_mode == "mixed"
+    modos = {ln.billing_mode for ln in flota.result.lines}
+    assert modos == {"on_demand", "prepaid"}
