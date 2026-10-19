@@ -18,7 +18,7 @@ os.environ.setdefault("INSIGHTS_ENABLED", "0")
 
 import pytest
 
-from app import quote_export, quote_pricing
+from app import ecs_pricing, quote_export, quote_pricing
 from app.quote_pricing import PERIOD_MONTH, PERIOD_YEAR, QuoteLine, compute_totals
 from app.quote_service import (
     Disk,
@@ -707,3 +707,105 @@ def test_el_excel_rotula_el_spot_como_estimado():
     ws = wb["Price Calculator (Detailed)"]
     texto = " ".join(str(c.value) for f in ws.iter_rows() for c in f if c.value)
     assert "Spot (estimated)" in texto
+
+
+# --- Reserva: el precio del RI, no el de pay-per-use ------------------------
+# Lo que se encontró en la cotización de 220 VMs: las 158 máquinas reservadas
+# salían al precio de pay-per-use. `price_package` mandaba el modo "reserved"
+# al rateo on-demand, y ahí tanto el catálogo local como la API de rating de
+# BSS le contestan el precio on-demand sin avisar que eso no es una reserva.
+# La rama que sí sabía usar `ri_hourly` sólo se alcanzaba cuando BSS fallaba.
+
+
+def test_reserved_no_se_cotiza_al_precio_de_pay_per_use():
+    """EL bug: con el rateo disponible, "reserved" devolvía el precio
+    on-demand. El test pide las dos cotizaciones por el camino de producción
+    (allow_bss por default, que ratea del catálogo local) porque con
+    allow_bss=False el bug no se veía: sin rateo caía a la rama del catálogo,
+    que era la única que miraba `ri_hourly`."""
+    od = quote_ecs(_req(region="sa-brazil-1"))
+    ri = quote_ecs(_req(region="sa-brazil-1", billing_mode="reserved"))
+    ecs_od = next(ln for ln in od.lines if ln.kind == "ecs")
+    ecs_ri = next(ln for ln in ri.lines if ln.kind == "ecs")
+    assert ecs_od.amount and ecs_ri.amount
+    assert ecs_ri.amount < ecs_od.amount
+
+
+def test_reserved_cobra_el_horario_efectivo_del_ri():
+    """La hora efectiva por instancia tiene que ser `ri_hourly`.
+
+    Se mide sobre el importe y no sobre `unit_price` porque `unit_price` no
+    significa lo mismo en los dos rateos: `_rate_from_catalog_db` lo guarda con
+    qty adentro y `rate_from_catalog` sin qty. El importe sí es comparable
+    siempre.
+    """
+    ri = quote_ecs(_req(region="sa-brazil-1", qty=3, billing_mode="reserved"))
+    ecs = next(ln for ln in ri.lines if ln.kind == "ecs")
+    precio = ecs_pricing.lookup_price("sa-brazil-1", "s6.large.2")
+    assert precio and precio.get("ri_hourly")
+    horaria = ecs.amount / (quote_pricing.HOURS_PER_MONTH * 3)
+    assert horaria == pytest.approx(precio["ri_hourly"], rel=1e-3)
+
+
+def test_la_reserva_no_tira_el_descuento_de_la_cuenta():
+    """El descuento de la reserva se aplica como factor sobre lo que ya estaba
+    rateado. Pisar el importe con el precio de lista del RI le sacaría a la
+    línea el descuento del contrato cuando el rateo lo hizo BSS."""
+    ln = QuoteLine(kind="ecs", spec="s6.large.2", region="sa-brazil-1",
+                   amount=100.0, unit_price=0.1, source="bss")
+    assert quote_pricing.aplicar_ri([ln]) == 0
+    precio = ecs_pricing.lookup_price("sa-brazil-1", "s6.large.2")
+    factor = precio["ri_hourly"] / precio["ondemand_hourly"]
+    assert ln.amount == pytest.approx(round(100.0 * factor, 2))
+    assert ln.unit_price == pytest.approx(0.1 * factor)
+
+
+def test_la_reserva_no_toca_el_disco():
+    """Una reserva es de capacidad de cómputo: el disco se factura aparte y al
+    precio que le toque. Aplicarle el precio del RI al disco no tiene sentido y
+    además el catálogo no tiene precio de disco, así que la línea se quedaría
+    sin importe — y el disco es el 42% de la cotización real.
+
+    Los montos van a mano porque el catálogo offline no cotiza disco: si se
+    comparara una cotización offline los dos lados serían None.
+    """
+    lines = build_lines(_req(data_disks=[Disk("GPSSD", 100)],
+                             billing_mode="reserved"))
+    for ln in lines:
+        ln.amount, ln.unit_price = 100.0, 0.1
+    quote_pricing.aplicar_ri(lines)
+    discos = [ln for ln in lines if ln.kind == "evs"]
+    assert len(discos) == 2
+    assert all(ln.amount == 100.0 and ln.unit_price == 0.1 for ln in discos)
+
+
+def test_la_reserva_guarda_el_pay_per_use_como_precio_de_lista():
+    """`official_amount` queda con el on-demand para que el Excel muestre el
+    ahorro de reservar en "Discount Amount". Sin eso la planilla muestra el
+    precio del RI sin contra qué compararlo."""
+    od = quote_ecs(_req(region="sa-brazil-1"))
+    ri = quote_ecs(_req(region="sa-brazil-1", billing_mode="reserved"))
+    ecs_od = next(ln for ln in od.lines if ln.kind == "ecs")
+    ecs_ri = next(ln for ln in ri.lines if ln.kind == "ecs")
+    assert ecs_ri.official_amount == ecs_od.amount
+
+
+def test_la_reserva_dice_que_cubre_solo_el_computo():
+    """El que lee la planilla tiene que saber que el disco no está reservado,
+    o va a creer que todo el total está cubierto por el compromiso de 1 año."""
+    ri = quote_ecs(_req(region="sa-brazil-1", billing_mode="reserved"))
+    ecs = next(ln for ln in ri.lines if ln.kind == "ecs")
+    assert "RI discount" in (ecs.note or "")
+    assert any("compute only" in w for w in ri.warnings)
+
+
+def test_un_flavor_sin_precio_de_ri_no_baja_el_total_en_silencio():
+    """Si el catálogo no tiene RI para el flavor, la línea se queda con el
+    precio de pay-per-use y lo dice. Dejarla sin importe sacaría la máquina del
+    total y daría una cotización barata y falsa."""
+    ln = QuoteLine(kind="ecs", spec="inventado.9u.9g", region="sa-brazil-1",
+                   amount=100.0, unit_price=0.1)
+    sin_precio = quote_pricing.aplicar_ri([ln])
+    assert sin_precio == 1
+    assert ln.amount == 100.0 and ln.unit_price == 0.1
+    assert "no 1-year RI price" in (ln.note or "")

@@ -826,6 +826,15 @@ _CATALOG_ONLY_COMPUTE = (
 )
 
 
+def _flavor_pelado(spec: str) -> str:
+    """El flavor sin el sufijo de imagen. El catálogo indexa por flavor pelado;
+    el resource_spec de BSS trae `.linux`/`.windows`/`.byol` pegado."""
+    for suf in (".linux", ".windows", ".byol"):
+        if spec.lower().endswith(suf):
+            return spec[: -len(suf)]
+    return spec
+
+
 def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
                       period_type: int | None = None, period_num: int = 1) -> None:
     """Cotiza con `ecs_pricing`. Llena in-place. Nunca falla: marca lo que no puede."""
@@ -837,24 +846,18 @@ def rate_from_catalog(lines: list[QuoteLine], billing_mode: str = "on_demand",
             ln.error = _CATALOG_ONLY_COMPUTE
             ln.source = "catalog"
             continue
-        # El catálogo indexa por flavor pelado; el resource_spec de BSS trae
-        # sufijo de imagen (.linux/.windows/.byol) que hay que sacar.
-        flavor = ln.spec
-        for suf in (".linux", ".windows", ".byol"):
-            if flavor.lower().endswith(suf):
-                flavor = flavor[: -len(suf)]
-                break
+        flavor = _flavor_pelado(ln.spec)
         price = ecs_pricing.lookup_price(ln.region, flavor)
         if not price:
             ln.error = f"flavor {flavor} has no price in the catalog for {ln.region}"
             ln.source = "catalog"
             continue
 
-        if billing_mode == "reserved":
-            hourly = price.get("ri_hourly")
-            monthly = price.get("ri_monthly") or (
-                round(hourly * HOURS_PER_MONTH, 2) if hourly else None)
-        elif billing_mode == "prepaid":
+        # No hay rama "reserved" acá: una reserva se cotiza rateando on-demand
+        # y pisando el compute con el precio del RI (ver `aplicar_ri`), porque
+        # la reserva cubre el cómputo y no el disco. Dos lugares que calculen el
+        # precio de un RI es un lugar de más para que se desincronicen.
+        if billing_mode == "prepaid":
             # El importe de una linea prepaga es el total DEL PERIODO, igual que
             # lo devuelve BSS. Antes el catalogo prorrateaba el anual a mes
             # (yearly/12): el mismo campo significaba una cosa via BSS y otra
@@ -927,6 +930,71 @@ def aplicar_spot(lines: list[QuoteLine], discount: float | None = None) -> float
     return factor
 
 
+# Conceptos que cubre una reserva. Un RI de Huawei reserva capacidad de
+# CÓMPUTO: el disco y la licencia de Windows se siguen facturando aparte, al
+# precio que corresponda. Por eso la reserva se aplica sólo al compute, igual
+# que el spot — y por eso una cotización reservada no puede saltearse BSS: si
+# fuera toda al catálogo, el disco quedaría sin precio y el disco es la mitad
+# del total.
+_RI_SOLO = {"ecs"}
+
+_SIN_PRECIO_RI = (
+    "no 1-year RI price in the catalog for this flavor: the pay-per-use price "
+    "is kept, so this line is quoted above a real reservation"
+)
+
+
+def aplicar_ri(lines: list[QuoteLine]) -> int:
+    """Aplica el descuento de la reserva al compute ya rateado. Devuelve cuántas
+    líneas se quedaron sin precio de reserva.
+
+    Corre DESPUÉS del rateo porque BSS no tiene producto de rateo de reserva: a
+    un pedido con `billing_mode="reserved"` la API de rating le contesta el
+    precio on-demand sin avisar que eso no es una reserva. Así, en la cotización
+    de 220 VMs las 158 máquinas reservadas salían al precio de pay-per-use con
+    el rótulo "Reserved Instance": el número más caro con el rótulo más barato.
+
+    El descuento se aplica como FACTOR (`ri_hourly` / `ondemand_hourly` del
+    catálogo) y no pisando el importe con `ri_hourly` x 730 x qty, por dos
+    razones:
+
+    - si el rateo lo hizo BSS, el importe es el precio DE LA CUENTA; pisarlo con
+      el precio de lista del RI tiraría el descuento del contrato (ECS factura
+      al 96% de lista, y en otros servicios la diferencia es mucho mayor);
+    - `unit_price` no significa lo mismo en los dos rateos: `_rate_from_catalog_db`
+      lo guarda con qty adentro y `rate_from_catalog` sin qty. Escalar los dos
+      campos respeta la convención con la que vino la línea; recalcularlos
+      dejaba la mitad de las líneas sin poder reconciliarse contra su subtotal.
+
+    La línea sin precio de RI en el catálogo se queda con el importe on-demand y
+    una nota. Bajar el total en silencio sería peor que cotizar de más: el que
+    lee la planilla puede negociar un precio que ve, no uno que se borró.
+    """
+    sin_precio = 0
+    for ln in lines:
+        if ln.kind not in _RI_SOLO or ln.amount is None:
+            continue
+        price = ecs_pricing.lookup_price(ln.region, _flavor_pelado(ln.spec)) or {}
+        ri, od = price.get("ri_hourly"), price.get("ondemand_hourly")
+        if not ri or not od:
+            sin_precio += 1
+            ln.note = f"{ln.note}; {_SIN_PRECIO_RI}" if ln.note else _SIN_PRECIO_RI
+            continue
+        factor = ri / od
+        # El on-demand que había queda como precio de lista: en el Excel la
+        # diferencia sale en "Discount Amount", que es justo el ahorro de
+        # reservar. Sin esto la planilla muestra el precio del RI sin contra
+        # qué compararlo.
+        ln.official_amount = ln.amount
+        ln.amount = round(ln.amount * factor, 2)
+        if ln.unit_price is not None:
+            ln.unit_price = ln.unit_price * factor
+        nota = (f"reserved: pay-per-use price less {1 - factor:.1%}, the 1-year "
+                f"RI discount with no upfront")
+        ln.note = f"{ln.note}; {nota}" if ln.note else nota
+    return sin_precio
+
+
 # ---------------------------------------------------------------------------
 # Orquestador
 # ---------------------------------------------------------------------------
@@ -951,6 +1019,8 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
     `billing_mode`: "on_demand" | "prepaid" | "reserved" | "spot".
     Para "prepaid", `period_type` es PERIOD_MONTH o PERIOD_YEAR.
     Para "spot" se ratea on-demand y se aplica SPOT_DISCOUNT al compute.
+    Para "reserved" se ratea on-demand y se pisa el compute con el precio del
+    RI: la reserva cubre el cómputo, el resto del paquete se factura aparte.
     """
     result = QuoteResult(lines=lines, billing_mode=billing_mode,
                          period_type=period_type, period_num=period_num)
@@ -959,11 +1029,13 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
         ln.period_type = period_type
         ln.period_num = period_num
 
-    # El spot se ratea como on-demand: no hay producto de spot en BSS ni precio
-    # en el catálogo. Si se pasara "spot" como modo, `_rate_from_catalog_db` lo
-    # trataría como un modo no-on-demand y saltearía el catálogo local, y
-    # `rate_from_catalog` buscaría un precio de spot que no existe.
-    modo_rating = "on_demand" if billing_mode == "spot" else billing_mode
+    # Spot y reserved se ratean como on-demand y después se les pisa el precio
+    # del compute (`aplicar_spot` / `aplicar_ri`). Ninguno de los dos tiene
+    # producto propio en el rateo de BSS: al spot no hay qué pedirle, y a la
+    # reserva BSS le contesta el precio on-demand como si fuera una reserva. Lo
+    # que se gana rateando igual es el resto del paquete —disco, licencia, red—,
+    # que se factura aparte de la reserva y al precio de la cuenta.
+    modo_rating = "on_demand" if billing_mode in ("spot", "reserved") else billing_mode
 
     ok = False
     if allow_bss:
@@ -993,6 +1065,21 @@ def price_package(lines: list[QuoteLine], region: str, billing_mode: str = "on_d
             )
         rate_from_catalog(lines, billing_mode=modo_rating, period_type=period_type,
                           period_num=period_num)
+
+    if billing_mode == "reserved":
+        sin_ri = aplicar_ri(lines)
+        result.warnings.append(
+            "Reserved lines use the 1-year RI effective hourly rate with no "
+            "upfront, from the price catalog. A reservation covers compute only: "
+            "disk, Windows licences and network are billed separately and are "
+            "quoted at their own price."
+        )
+        if sin_ri:
+            result.warnings.append(
+                f"{sin_ri} compute line(s) have no 1-year RI price in the "
+                "catalog and keep their pay-per-use price, so the total is "
+                "above what a real reservation would cost."
+            )
 
     # El descuento va DESPUÉS del rateo, sobre el precio on-demand que quedó.
     if billing_mode == "spot":
