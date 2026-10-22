@@ -54,13 +54,18 @@ const COLOR_TIPO = {
 
 function cuentaChip(c) {
   // El estado se comunica con texto + color, nunca sólo con color.
+  // El color de categoría va SÓLO en el cuadradito: pintar también la etiqueta
+  // la dejaba por debajo de 4.5:1 (LOGGING daba 1.96 en tema claro, SECURITY
+  // 3.87 en claro y 3.80 en oscuro). El cuadrado es un gráfico y le alcanza
+  // con 3:1; el texto va en --text-secondary y no se pierde información
+  // porque el tipo ya está escrito.
   const fallo = String(c.state || "").includes("FAIL");
   const color = COLOR_TIPO[c.account_type] || "var(--cat-6)";
   return `
     <li class="lz-acct${fallo ? " lz-acct-failed" : ""}">
       <span class="lz-acct-dot" style="background:${color}"></span>
       <span class="lz-acct-name">${esc(c.account_name || c.account_id)}</span>
-      <span class="lz-acct-type" style="color:${color}">${esc(c.account_type || "")}</span>
+      <span class="lz-acct-type">${esc(c.account_type || "")}</span>
       ${fallo ? `<span class="lz-acct-state">${esc(c.state)}</span>` : ""}
     </li>`;
 }

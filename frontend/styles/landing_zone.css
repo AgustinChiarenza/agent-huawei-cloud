@@ -18,6 +18,10 @@
   overflow-y: auto;
 }
 
+.lz-view {
+  --lz-text-2: color-mix(in srgb, var(--text-secondary) 55%, var(--text-strong));
+}
+
 /* --- Cabecera ------------------------------------------------------------ */
 
 .lz-head {
@@ -202,7 +206,7 @@
 
 .lz-ou-type {
   font-size: 0.6875rem;
-  color: var(--text-secondary);
+  color: var(--lz-text-2);
   border: 1px solid var(--border-2);
   border-radius: 4px;
   padding: 1px 6px;
@@ -215,7 +219,7 @@
   margin-top: 6px;
   padding-left: 28px;
   font-size: 0.75rem;
-  color: var(--text-secondary);
+  color: var(--lz-text-2);
 }
 
 .lz-add {
@@ -256,15 +260,24 @@
 
 .lz-acct-name { color: var(--text-strong); }
 
+/* El tipo de cuenta se escribe en color de texto, no en el de su categoría: el
+   color va en el cuadradito, que es un gráfico y le alcanza con 3:1. Pintado,
+   el texto quedaba en 1.96:1 (LOGGING en claro). */
 .lz-acct-type {
   font-size: 0.6875rem;
   letter-spacing: 0.01em;
+  color: var(--lz-text-2);
 }
 
-/* Estado fallido: color + texto, nunca sólo color. */
+/* Estado fallido: color + texto, nunca sólo color.
+
+   El rojo pelado sobre el fondo rojo claro del chip daba 3.29:1 en tema claro
+   y 4.31 en oscuro: justo el dato más importante de la pantalla era el que no
+   llegaba al mínimo de 4.5. Mezclado 75% hacia el color de texto queda en 5.02
+   y 5.45 sin dejar de leerse rojo. */
 .lz-acct-state {
   font-size: 0.6875rem;
-  color: var(--semantic-error);
+  color: color-mix(in srgb, var(--semantic-error) 75%, var(--text-strong));
   background: var(--semantic-error-bg);
   border: 1px solid color-mix(in srgb, var(--semantic-error) 35%, transparent);
   border-radius: 4px;
