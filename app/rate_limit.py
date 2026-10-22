@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 # (path_prefix, max_calls, window_sec). Se evalúa en orden; primero que matchea.
 LIMITS = [
     ("/api/users/login", 5, 60),       # 5/min  anti-bruteforce
+    # El cambio de password verifica la actual, así que es otra superficie de
+    # bruteforce — con la ventaja para el atacante de que ya tiene un token.
+    ("/api/users/password", 5, 60),    # 5/min
     ("/api/users/register", 5, 60),    # 5/min
     ("/api/chat/stream", 20, 60),      # 20/min
     ("/api/chat-voice", 20, 60),       # 20/min

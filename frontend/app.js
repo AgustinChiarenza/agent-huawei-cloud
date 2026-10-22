@@ -22,6 +22,7 @@ import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.
 import { initPulse } from "./js/pulse.js";
 import { showSolutionView, hideSolutionView } from "./js/solution.js";
 import { initAccountSelector, loadAccountSelector } from "./js/account.js";
+import { initPasswordChange } from "./js/password.js";
 import { state } from "./js/state.js";
 
 // --- Init ---
@@ -99,6 +100,7 @@ function bootApp() {
   initQuote();
   initLandingZone();
   initPulse();  // capa reactiva: pulse strip + toasts de alertas proactivas.
+  initPasswordChange();
   initAccountSelector();
   loadAccountSelector();  // multi-cuenta: selector de cuenta/región en topbar.
   const viewBtns = document.querySelectorAll(".nav-btn[data-view]");

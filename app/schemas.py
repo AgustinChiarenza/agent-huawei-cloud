@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # --- Agent ---
 
@@ -136,6 +136,20 @@ class UserOut(BaseModel):
 class LoginAppRequest(BaseModel):
     email: str
     password: str
+
+
+class PasswordChange(BaseModel):
+    """Cambio de password del usuario logueado.
+
+    Pide la actual aunque el JWT ya pruebe quién sos: un token robado (o una
+    sesión abierta en una máquina ajena) alcanzaría para quedarse con la cuenta
+    si el cambio sólo dependiera de estar autenticado.
+    """
+
+    current_password: str
+    # El mínimo es el mismo que el de /api/users/register. Si acá fuera más
+    # laxo, cambiar la password sería la forma de esquivar la regla del alta.
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class TokenOut(BaseModel):

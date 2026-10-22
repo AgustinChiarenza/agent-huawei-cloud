@@ -256,3 +256,71 @@ def test_conversation_isolation(client):
     conv_id = res_a.json()[0]["id"]
     direct = client.get(f"/api/conversations/{conv_id}", headers=_auth_header(b))
     assert direct.status_code == 404
+
+
+# --- Cambio de password ------------------------------------------------------
+
+
+def _cambiar(client, token, actual, nueva):
+    return client.post(
+        "/api/users/password",
+        json={"current_password": actual, "new_password": nueva},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+def test_cambio_de_password_deja_entrar_con_la_nueva_y_no_con_la_vieja(client):
+    """El caso entero: si la vieja sigue sirviendo, el cambio no cambió nada."""
+    token = _register(client, "bob@example.com", "supersecret1").json()["access_token"]
+    assert _cambiar(client, token, "supersecret1", "otrasecreta9").status_code == 204
+
+    nueva = client.post("/api/users/login",
+                        json={"email": "bob@example.com", "password": "otrasecreta9"})
+    vieja = client.post("/api/users/login",
+                        json={"email": "bob@example.com", "password": "supersecret1"})
+    assert nueva.status_code == 200, nueva.text
+    assert vieja.status_code == 401
+
+
+def test_sin_la_password_actual_no_se_puede_cambiar(client):
+    """Un JWT robado alcanzaría para quedarse con la cuenta si el endpoint
+    confiara sólo en estar autenticado."""
+    token = _register(client, "bob@example.com", "supersecret1").json()["access_token"]
+    res = _cambiar(client, token, "la-que-no-es", "otrasecreta9")
+    assert res.status_code == 401
+    # Y la original tiene que seguir funcionando.
+    assert client.post("/api/users/login",
+                       json={"email": "bob@example.com",
+                             "password": "supersecret1"}).status_code == 200
+
+
+def test_el_cambio_exige_token(client):
+    _register(client, "bob@example.com", "supersecret1")
+    res = client.post("/api/users/password",
+                      json={"current_password": "supersecret1",
+                            "new_password": "otrasecreta9"})
+    assert res.status_code == 401
+
+
+def test_la_password_nueva_respeta_el_minimo_del_registro(client):
+    """Si acá el mínimo fuera más laxo, cambiarla sería la forma de esquivar la
+    validación del alta."""
+    token = _register(client, "bob@example.com", "supersecret1").json()["access_token"]
+    assert _cambiar(client, token, "supersecret1", "corta").status_code == 422
+
+
+def test_no_se_puede_cambiar_la_password_por_la_misma(client):
+    """Devolver 204 sin cambiar nada hace creer que la rotación se hizo."""
+    token = _register(client, "bob@example.com", "supersecret1").json()["access_token"]
+    assert _cambiar(client, token, "supersecret1", "supersecret1").status_code == 400
+
+
+def test_el_cambio_no_le_toca_la_password_a_otro_usuario(client):
+    """El endpoint saca el usuario del token, no del body: si mirara un email
+    de afuera, cualquiera le cambiaría la password a cualquiera."""
+    _register(client, "alice@example.com", "supersecret1")
+    token_bob = _register(client, "bob@example.com", "password456").json()["access_token"]
+    assert _cambiar(client, token_bob, "password456", "otrasecreta9").status_code == 204
+    assert client.post("/api/users/login",
+                       json={"email": "alice@example.com",
+                             "password": "supersecret1"}).status_code == 200

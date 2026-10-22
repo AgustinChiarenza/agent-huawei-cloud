@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cloud Copilot</title>
-  <link rel="stylesheet" href="/static/style.css?v=88">
+  <link rel="stylesheet" href="/static/style.css?v=89">
   <script nonce="{{CSP_NONCE}}">
     // Theme anti-FOUC: aplicar antes del primer paint.
     (function () {
@@ -210,6 +210,9 @@
           <span class="dot"></span><span id="cred-badge-text">AK/SK</span>
         </span>
         <span id="conn-status" class="conn-status conn-ok"></span>
+        <button class="icon-btn" id="password-btn" title="Change password">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="m18 5 2 2"/><path d="m15 8 2 2"/></svg>
+        </button>
         <button class="icon-btn" id="logout-btn" title="Sign out">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
         </button>
@@ -681,5 +684,28 @@
 
   <script src="/static/vendor/jszip.min.js"></script>
   <script type="module" src="/static/app.js?v=61"></script>
+  <div id="pw-modal" class="pw-modal">
+    <div class="pw-box">
+      <div class="pw-head">
+        <h3>Change password</h3>
+        <button id="pw-x" class="pw-x" title="Close" type="button">&times;</button>
+      </div>
+      <form id="pw-form" class="pw-form" autocomplete="off">
+        <p class="pw-hint">Asks for your current password so that an open session
+          alone is not enough to take over the account. Other sessions already
+          signed in stay valid until they expire.</p>
+        <label class="pw-field"><span>Current password</span>
+          <input id="pw-current" type="password" autocomplete="current-password" required></label>
+        <label class="pw-field"><span>New password</span>
+          <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label class="pw-field"><span>Repeat new password</span>
+          <input id="pw-repeat" type="password" autocomplete="new-password" minlength="8" required></label>
+        <div class="pw-foot">
+          <button id="pw-submit" type="submit" class="pw-submit">Change</button>
+          <span id="pw-msg" class="pw-msg"></span>
+        </div>
+      </form>
+    </div>
+  </div>
 </body>
 </html>

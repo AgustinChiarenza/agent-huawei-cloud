@@ -54,6 +54,7 @@ from .schemas import (
     LoginAppRequest,
     LoginRequest,
     LoginResponse,
+    PasswordChange,
     QuoteCard,
     TokenOut,
     TTSRequest,
@@ -615,6 +616,38 @@ def users_logout():
 @app.get("/api/users/me", response_model=UserOut)
 def users_me(user: User = Depends(current_user)):
     return UserOut.model_validate(user)
+
+
+@app.post("/api/users/password", status_code=204)
+def users_change_password(
+    req: PasswordChange,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Cambia la password del usuario logueado.
+
+    Hasta ahora no había forma de rotarla desde la app: el alta la fijaba y el
+    único camino para cambiarla era escribir el hash en la base a mano.
+
+    **Lo que esto NO hace: cerrar las otras sesiones.** El JWT no lleva versión,
+    así que un token emitido antes del cambio sigue siendo válido hasta que
+    expira solo (`JWT_EXPIRES_MIN`, 24h por defecto). Si la razón del cambio es
+    que la password se filtró, eso deja una ventana. Cerrarla pide una columna
+    de versión en `users` que se compare al validar el token.
+    """
+    from fastapi import HTTPException, Response
+
+    if not verify_password(req.current_password, user.password_hash):
+        # Mismo texto y mismo código que el login: distinguir "la actual está
+        # mal" de otra cosa le confirma a un token robado cuál es la password.
+        raise HTTPException(status_code=401, detail="La password actual es incorrecta.")
+    if req.current_password == req.new_password:
+        raise HTTPException(status_code=400, detail="La password nueva es igual a la actual.")
+
+    user.password_hash = hash_password(req.new_password)
+    db.commit()
+    logger.info("Password cambiada (user_id=%d)", user.id)
+    return Response(status_code=204)
 
 
 @app.get("/api/agents", response_model=list[AgentOut])
