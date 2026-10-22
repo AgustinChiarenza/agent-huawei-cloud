@@ -1,0 +1,160 @@
+{
+  "_comment": "Landing zone de ejemplo para construir y mostrar la UI sin tener una organizacion montada. La forma de cada objeto copia la del API real (RGC API Reference, Issue 01 2026-02-27): OUs con parent_organizational_unit_id y organizational_unit_type CORE|CUSTOM|ROOT, cuentas con account_type LOGGING|SECURITY|PRIMARY. Si cambia el API, esto tiene que cambiar con el.",
+  "organizational_units": [
+    {
+      "organizational_unit_id": "ou-root-0000000000000001",
+      "organizational_unit_name": "Root",
+      "organizational_unit_type": "ROOT",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": null
+    },
+    {
+      "organizational_unit_id": "ou-core-0000000000000002",
+      "organizational_unit_name": "Core",
+      "organizational_unit_type": "CORE",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": "ou-root-0000000000000001"
+    },
+    {
+      "organizational_unit_id": "ou-work-0000000000000003",
+      "organizational_unit_name": "Workloads",
+      "organizational_unit_type": "CUSTOM",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": "ou-root-0000000000000001"
+    },
+    {
+      "organizational_unit_id": "ou-prod-0000000000000004",
+      "organizational_unit_name": "Production",
+      "organizational_unit_type": "CUSTOM",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": "ou-work-0000000000000003"
+    },
+    {
+      "organizational_unit_id": "ou-nonp-0000000000000005",
+      "organizational_unit_name": "Non-Production",
+      "organizational_unit_type": "CUSTOM",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": "ou-work-0000000000000003"
+    },
+    {
+      "organizational_unit_id": "ou-sand-0000000000000006",
+      "organizational_unit_name": "Sandbox",
+      "organizational_unit_type": "CUSTOM",
+      "organizational_unit_status": "AVAILABLE",
+      "parent_organizational_unit_id": "ou-root-0000000000000001"
+    }
+  ],
+  "accounts_by_ou": {
+    "ou-root-0000000000000001": [
+      {
+        "account_id": "ac1100000000000000000000000000a1",
+        "account_name": "Management",
+        "account_type": "PRIMARY",
+        "state": "ENROLLED",
+        "owner": "RGC",
+        "identity_store_user_name": "admin",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      }
+    ],
+    "ou-core-0000000000000002": [
+      {
+        "account_id": "ac2200000000000000000000000000b2",
+        "account_name": "Log Archive",
+        "account_type": "LOGGING",
+        "state": "ENROLLED",
+        "owner": "RGC",
+        "identity_store_user_name": "admin",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      },
+      {
+        "account_id": "ac3300000000000000000000000000c3",
+        "account_name": "Security",
+        "account_type": "SECURITY",
+        "state": "ENROLLED",
+        "owner": "RGC",
+        "identity_store_user_name": "admin",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      }
+    ],
+    "ou-prod-0000000000000004": [
+      {
+        "account_id": "ac4400000000000000000000000000d4",
+        "account_name": "prod-core",
+        "account_type": "PRIMARY",
+        "state": "ENROLLED",
+        "owner": "CUSTOM",
+        "identity_store_user_name": "ops.prod",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      },
+      {
+        "account_id": "ac5500000000000000000000000000e5",
+        "account_name": "prod-data",
+        "account_type": "PRIMARY",
+        "state": "ENROLLED",
+        "owner": "CUSTOM",
+        "identity_store_user_name": "ops.data",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      }
+    ],
+    "ou-nonp-0000000000000005": [
+      {
+        "account_id": "ac6600000000000000000000000000f6",
+        "account_name": "staging",
+        "account_type": "PRIMARY",
+        "state": "ENROLLED",
+        "owner": "CUSTOM",
+        "identity_store_user_name": "ops.stg",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      },
+      {
+        "account_id": "ac7700000000000000000000000000a7",
+        "account_name": "qa",
+        "account_type": "PRIMARY",
+        "state": "ENROLL_FAILED",
+        "owner": "CUSTOM",
+        "identity_store_user_name": "ops.qa",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      }
+    ],
+    "ou-sand-0000000000000006": [
+      {
+        "account_id": "ac8800000000000000000000000000b8",
+        "account_name": "sandbox-dev",
+        "account_type": "PRIMARY",
+        "state": "ENROLLED",
+        "owner": "CUSTOM",
+        "identity_store_user_name": "dev.sandbox",
+        "regions": [{"region": "la-south-2", "region_status": "available"}]
+      }
+    ]
+  },
+  "identity_center": {
+    "identity_store_id": "d-00demo00000",
+    "user_portal_url": "https://demo.identitycenter.myhuaweicloud.com/portal",
+    "permission_sets": [
+      {
+        "permission_set_id": "ps-demo00000000admin",
+        "permission_set_name": "AdministratorAccess",
+        "description": "Full access, for break-glass only"
+      },
+      {
+        "permission_set_id": "ps-demo00000000ready",
+        "permission_set_name": "ReadOnlyAccess",
+        "description": "Read-only across the account"
+      },
+      {
+        "permission_set_id": "ps-demo000000billing",
+        "permission_set_name": "BillingViewer",
+        "description": "Cost and billing data only"
+      }
+    ],
+    "groups": [
+      {"group_id": "g-demo0000000platform", "group_name": "Platform",
+       "description": "Platform engineering"},
+      {"group_id": "g-demo00000000finops", "group_name": "FinOps",
+       "description": "Cost governance"},
+      {"group_id": "g-demo000000000devs", "group_name": "Developers",
+       "description": "Application teams"}
+    ]
+  }
+}

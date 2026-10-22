@@ -1,0 +1,401 @@
+/* =========================================================================
+   Landing Zone — organigrama de la organización.
+
+   Decisiones cromáticas y su porqué:
+
+   - El rojo de marca aparece en DOS lugares y nada más: el botón primario de
+     cada formulario y el estado de cuenta fallida. Es la regla del rojo: CTA
+     o crítico, nunca decoración ni categoría.
+   - Los tipos de cuenta son categorías, así que usan --cat-2..6. Queda afuera
+     --cat-1 porque hoy vale el rojo de marca y lo reservamos.
+   - La elevación sale de superficie + borde, no de sombra: en el árbol hay
+     muchas cards anidadas y apilar sombras ensucia la jerarquía en vez de
+     aclararla. La profundidad la marcan las líneas conectoras.
+   ========================================================================= */
+
+.lz-view {
+  padding: 24px;
+  overflow-y: auto;
+}
+
+/* --- Cabecera ------------------------------------------------------------ */
+
+.lz-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.lz-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--text-strong);
+}
+
+.lz-sub {
+  margin: 0 0 20px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+/* El origen del dato es lo primero que hay que poder leer: un árbol de demo
+   que parece real desinforma más que una pantalla vacía. */
+.lz-source {
+  font-size: 0.75rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  font-weight: 600;
+}
+
+.lz-source-live {
+  color: var(--semantic-success);
+  background: var(--semantic-success-bg);
+  border-color: color-mix(in srgb, var(--semantic-success) 35%, transparent);
+}
+
+.lz-source-demo {
+  color: var(--semantic-warning);
+  background: var(--semantic-warning-bg);
+  border-color: color-mix(in srgb, var(--semantic-warning) 35%, transparent);
+}
+
+.lz-totals {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  margin-left: auto;
+}
+
+.lz-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lz-region {
+  width: 140px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+}
+
+.lz-warnings {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--semantic-warning) 35%, transparent);
+  background: var(--semantic-warning-bg);
+  border-radius: 8px;
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+}
+
+.lz-warnings li + li { margin-top: 6px; }
+
+/* --- Identity Center ----------------------------------------------------- */
+
+.lz-ic {
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.lz-ic-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 0.8125rem;
+  padding: 4px 0;
+}
+
+.lz-ic-k {
+  width: 130px;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.lz-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  margin: 2px 4px 2px 0;
+  border-radius: 5px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  font-size: 0.75rem;
+}
+
+/* --- El árbol ------------------------------------------------------------ */
+
+.lz-root, .lz-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lz-children {
+  margin-left: 28px;
+  padding-left: 20px;
+  /* La línea vertical es lo que convierte una lista indentada en un
+     organigrama: sin ella la jerarquía se adivina por sangría nomás. */
+  border-left: 1px solid var(--border-3);
+}
+
+.lz-node { position: relative; }
+
+.lz-children > .lz-node::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 22px;
+  width: 20px;
+  height: 1px;
+  background: var(--border-3);
+}
+
+.lz-card {
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 8px 0;
+  max-width: 560px;
+}
+
+/* Las OU que crea RGC solo (Core) se distinguen del resto: son las que no se
+   tocan a mano y las primeras que se miran en una auditoría. */
+.lz-card-core { border-color: var(--border-3); background: var(--surface-3); }
+.lz-card-root { border-color: var(--border-3); }
+
+.lz-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lz-toggle {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-secondary);
+  cursor: pointer;
+  line-height: 1;
+  font-size: 0.875rem;
+}
+
+.lz-toggle:hover { border-color: var(--border-3); color: var(--text-strong); }
+.lz-toggle-empty { border-color: transparent; background: transparent; cursor: default; }
+
+.lz-ou-name {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.lz-ou-type {
+  font-size: 0.6875rem;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.lz-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  padding-left: 28px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.lz-add {
+  background: none;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.lz-add:hover { border-color: var(--border-3); color: var(--text-strong); }
+
+/* --- Cuentas ------------------------------------------------------------- */
+
+.lz-accts {
+  list-style: none;
+  margin: 10px 0 2px;
+  padding: 10px 0 0 28px;
+  border-top: 1px solid var(--border-1);
+}
+
+.lz-acct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 0.8125rem;
+}
+
+.lz-acct-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.lz-acct-name { color: var(--text-strong); }
+
+.lz-acct-type {
+  font-size: 0.6875rem;
+  letter-spacing: 0.01em;
+}
+
+/* Estado fallido: color + texto, nunca sólo color. */
+.lz-acct-state {
+  font-size: 0.6875rem;
+  color: var(--semantic-error);
+  background: var(--semantic-error-bg);
+  border: 1px solid color-mix(in srgb, var(--semantic-error) 35%, transparent);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.lz-empty, .lz-error {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.lz-error { color: var(--semantic-error); }
+
+/* --- Modal --------------------------------------------------------------- */
+
+.lz-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgb(15 23 42 / 0.45);
+  z-index: 50;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lz-modal.open { display: flex; }
+
+.lz-modal-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+  width: min(520px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.lz-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-2);
+}
+
+.lz-modal-head h3 { margin: 0; font-size: 1rem; color: var(--text-strong); }
+
+.lz-modal-x {
+  background: none;
+  border: none;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.lz-modal-form { padding: 20px; }
+
+.lz-hint {
+  margin: 0 0 16px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  padding-left: 10px;
+  border-left: 2px solid var(--border-3);
+}
+
+.lz-field { display: block; margin-bottom: 14px; }
+
+.lz-field > span {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.lz-field input, .lz-field select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-strong);
+  font-size: 0.875rem;
+}
+
+.lz-field input:focus, .lz-field select:focus {
+  outline: 2px solid var(--border-3);
+  outline-offset: 1px;
+  border-color: var(--border-3);
+}
+
+.lz-field input:disabled { color: var(--text-secondary); }
+
+.lz-field-row { display: flex; gap: 12px; }
+.lz-field-row .lz-field { flex: 1; }
+
+.lz-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* El único rojo de la vista además del estado fallido: es el CTA primario. */
+.lz-submit {
+  background: var(--brand-primary);
+  color: var(--text-on-brand);
+  border: 1px solid var(--brand-primary);
+  border-radius: 6px;
+  padding: 8px 18px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lz-submit:hover:not(:disabled) { background: var(--brand-primary-hover); }
+.lz-submit:disabled { opacity: 0.6; cursor: default; }
+
+.lz-modal-msg { font-size: 0.8125rem; }
+.lz-modal-msg-ok { color: var(--semantic-success); }
+.lz-modal-msg-warn { color: var(--semantic-warning); }
+.lz-modal-msg-error { color: var(--semantic-error); }
+
+/* --- Responsive ---------------------------------------------------------- */
+
+@media (max-width: 768px) {
+  .lz-view { padding: 16px; }
+  .lz-children { margin-left: 12px; padding-left: 12px; }
+  .lz-children > .lz-node::before { left: -12px; width: 12px; }
+  .lz-totals { margin-left: 0; width: 100%; }
+  .lz-field-row { flex-direction: column; gap: 0; }
+  .lz-ic-k { width: 100px; }
+}

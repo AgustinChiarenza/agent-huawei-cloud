@@ -16,6 +16,7 @@ import { initModules, showModulesView, hideModulesView } from "./js/modules.js";
 import { initPolicy, showPolicyView, hidePolicyView } from "./js/policy.js";
 import { initProm, showPromView, hidePromView } from "./js/prom.js";
 import { initQuote, showQuoteView, hideQuoteView } from "./js/quote.js?v=4";
+import { initLandingZone, showLandingZoneView, hideLandingZoneView } from "./js/landing_zone.js?v=1";
 import { initRunsDropdown } from "./js/runs.js";
 import { initInsights, showInsightsView, hideInsightsView } from "./js/insights.js";
 import { initPulse } from "./js/pulse.js";
@@ -96,11 +97,12 @@ function bootApp() {
   initRunsDropdown();
   initInsights();
   initQuote();
+  initLandingZone();
   initPulse();  // capa reactiva: pulse strip + toasts de alertas proactivas.
   initAccountSelector();
   loadAccountSelector();  // multi-cuenta: selector de cuenta/región en topbar.
   const viewBtns = document.querySelectorAll(".nav-btn[data-view]");
-  const hideAllViews = () => { hideObsView(); hideFinopsView(); hideSolutionView(); hideInsightsView(); hideModulesView(); hidePolicyView(); hidePromView(); hideQuoteView(); };
+  const hideAllViews = () => { hideObsView(); hideFinopsView(); hideSolutionView(); hideInsightsView(); hideModulesView(); hidePolicyView(); hidePromView(); hideQuoteView(); hideLandingZoneView(); };
   viewBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       viewBtns.forEach((b) => b.classList.toggle("active", b === btn));
@@ -112,6 +114,7 @@ function bootApp() {
       else if (v === "policy") { hideAllViews(); showPolicyView(); }
       else if (v === "prom") { hideAllViews(); showPromView(); }
       else if (v === "quote") { hideAllViews(); showQuoteView(); }
+      else if (v === "lz") { hideAllViews(); showLandingZoneView(); }
       else { hideAllViews(); document.querySelector(".chat-area").style.display = ""; }
     });
   });

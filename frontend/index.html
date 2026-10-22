@@ -145,6 +145,9 @@
 
           <div class="nav-section">
             <div class="nav-section-label">Governance</div>
+            <button class="nav-btn" data-view="lz" id="view-lz" title="Landing Zone">
+              <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7v4M5 16v-2h14v2"/></svg></span><span class="nav-label">Landing Zone</span>
+            </button>
             <button class="nav-btn" data-view="modules" id="view-modules" title="Modules">
               <span class="nav-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.4H22l-6 4.6 2.4 7.4L12 17l-6.4 4.4L8 14 2 9.4h7.6z"/></svg></span><span class="nav-label">Modules</span>
             </button>
@@ -592,6 +595,43 @@
         <div id="quote-saved" class="quote-saved" hidden>
           <h2>Saved quotes</h2>
           <div id="quote-saved-list" class="quote-saved-list"></div>
+        </div>
+      </section>
+
+      <section id="lz-view" class="lz-view obs-view" style="display:none">
+        <div class="lz-head">
+          <h2>Landing Zone</h2>
+          <span id="lz-source" class="lz-source" hidden></span>
+          <span id="lz-totals" class="lz-totals"></span>
+        </div>
+        <p class="lz-sub">Organization chart, OUs and access. Writes go through RGC and IAM Identity Center, which only answer the organization&#39;s management account.</p>
+
+        <div class="lz-actions">
+          <input id="lz-region" class="lz-region" type="text" value="la-south-2" title="RGC region">
+          <button id="lz-refresh" class="view-btn">↻ Refresh</button>
+          <button id="lz-demo" class="view-btn">Demo data</button>
+          <button id="lz-new-user" class="view-btn">New user</button>
+          <button id="lz-new-access" class="view-btn">Grant access</button>
+        </div>
+
+        <ul id="lz-warnings" class="lz-warnings" hidden></ul>
+        <div id="lz-ic" class="lz-ic"></div>
+        <div id="lz-tree"></div>
+
+        <div id="lz-modal" class="lz-modal">
+          <div class="lz-modal-box">
+            <div class="lz-modal-head">
+              <h3 id="lz-modal-title"></h3>
+              <button id="lz-modal-x" class="lz-modal-x" title="Close">×</button>
+            </div>
+            <form id="lz-modal-form" class="lz-modal-form" autocomplete="off">
+              <div id="lz-modal-body"></div>
+              <div class="lz-modal-foot">
+                <button id="lz-modal-submit" type="submit" class="lz-submit">Create</button>
+                <span id="lz-modal-msg" class="lz-modal-msg"></span>
+              </div>
+            </form>
+          </div>
         </div>
       </section>
 

@@ -41,6 +41,7 @@ from .grafana_proxy import router as grafana_router
 from .models import Agent, Conversation, User
 from .obs_client import ObsError
 from .routes import insights as insights_routes
+from .routes import landing_zone as landing_zone_routes
 from .routes import obs as obs_routes
 from .routes import quote as quote_routes
 from .routes import terraform as terraform_routes
@@ -327,6 +328,7 @@ app.include_router(obs_routes.router)
 app.include_router(insights_routes.router)
 app.include_router(terraform_routes.router)
 app.include_router(quote_routes.router)
+app.include_router(landing_zone_routes.router)
 
 # Reverse proxy de Grafana (/grafana/* → container interno). Mismo origen HTTPS
 # para que el frontend pueda embeberlo en un iframe sin mixed-content.
