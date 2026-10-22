@@ -399,3 +399,15 @@
   .lz-field-row { flex-direction: column; gap: 0; }
   .lz-ic-k { width: 100px; }
 }
+
+/* Botones de alta bloqueados: el módulo cae a demo cuando las credenciales no
+   son de la management account, y en ese estado escribir sólo puede fallar. Se
+   atenúan pero siguen visibles —esconderlos haría creer que la función no
+   existe— y el `title` dice el motivo. */
+.lz-add:disabled,
+.view-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lz-add:disabled:hover { border-color: var(--border-2); color: var(--text-secondary); }

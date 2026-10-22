@@ -43,9 +43,10 @@ logger = logging.getLogger(__name__)
 FIXTURE = Path(__file__).resolve().parent.parent / "data" / "landing_zone_demo.json"
 
 _AVISO_DEMO = (
-    "Showing demo data: this account is not part of an organization, so RGC and "
-    "IAM Identity Center have nothing to report. Set up a landing zone to see "
-    "real data."
+    "Showing demo data: RGC and IAM Identity Center only answer the "
+    "organization's management account or a delegated administrator. Either the "
+    "connected account is a member of the landing zone, or no landing zone "
+    "exists yet \u2014 from the outside both look the same."
 )
 
 # Tope de OUs a las que se les piden cuentas. Son N+1 llamadas y una

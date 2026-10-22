@@ -33,6 +33,15 @@ function esc(s) {
 
 function $(id) { return document.getElementById(id); }
 
+// En demo los IDs del árbol son del fixture: un POST con ellos viaja a Huawei
+// para volver con un error que no enseña nada. Se bloquea la escritura y se
+// dice por qué, en vez de dejar botones que sólo pueden fallar.
+const MOTIVO_SOLO_LECTURA =
+  "Demo data: these IDs are not real. Connect the organization's management " +
+  "account to create anything.";
+
+function soloLectura() { return !datos || datos.source === "demo"; }
+
 // Cada tipo de cuenta es una categoría, no una severidad: van con las
 // categóricas. El rojo (--cat-1) queda afuera a propósito.
 const COLOR_TIPO = {
@@ -61,6 +70,7 @@ function nodo(n, nivel) {
   const hijos = n.children || [];
   const cuentas = n.accounts || [];
   const tienePlegable = hijos.length > 0 || cuentas.length > 0;
+  const bloqueado = soloLectura();
   return `
     <li class="lz-node" data-level="${nivel}">
       <div class="lz-card lz-card-${esc((n.type || "CUSTOM").toLowerCase())}">
@@ -74,7 +84,8 @@ function nodo(n, nivel) {
         </div>
         <div class="lz-card-meta">
           <span>${cuentas.length} account${cuentas.length === 1 ? "" : "s"}</span>
-          <button class="lz-add" data-parent="${esc(n.id)}" data-name="${esc(n.name)}">Add OU</button>
+          <button class="lz-add" data-parent="${esc(n.id)}" data-name="${esc(n.name)}"
+            ${bloqueado ? `disabled title="${esc(MOTIVO_SOLO_LECTURA)}"` : ""}>Add OU</button>
         </div>
         ${!plegada && cuentas.length
           ? `<ul class="lz-accts">${cuentas.map(cuentaChip).join("")}</ul>` : ""}
@@ -124,6 +135,14 @@ function renderCabecera() {
   const ic = datos.identity_center || {};
   const ps = ic.permission_sets || [];
   const gs = ic.groups || [];
+  // Los dos botones de alta siguen el mismo criterio que los Add OU del árbol.
+  for (const id of ["lz-new-user", "lz-new-access"]) {
+    const b = $(id);
+    if (!b) continue;
+    b.disabled = demo;
+    b.title = demo ? MOTIVO_SOLO_LECTURA : "";
+  }
+
   $("lz-ic").innerHTML = ic.identity_store_id
     ? `
       <div class="lz-ic-row"><span class="lz-ic-k">Identity store</span>

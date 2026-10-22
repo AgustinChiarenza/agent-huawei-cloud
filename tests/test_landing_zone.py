@@ -5,9 +5,11 @@ son las dos cosas que el API no da servidas y donde un error se ve tarde (un
 organigrama al que le falta media organización, o un permission set creado que
 nadie sabe que quedó colgado).
 """
+import json
+
 import pytest
 
-from app import landing_zone, landing_zone_service
+from app import credentials, landing_zone, landing_zone_service
 
 # --- El árbol ---------------------------------------------------------------
 
@@ -225,9 +227,64 @@ def test_la_firma_incluye_content_type_cuando_hay_body():
     assert h["Content-Type"] == "application/json"
 
 
+# --- El mapeo de errores ----------------------------------------------------
+
+
+class _Respuesta:
+    """Lo mínimo de httpx.Response que mira `_pedir`."""
+
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = json.dumps(payload)
+        self.content = self.text.encode()
+
+    def json(self):
+        return self._payload
+
+
 @pytest.mark.parametrize("code", ["RGC.1209", "Organizations.1015", "IIC.1223"])
-def test_los_tres_servicios_dicen_lo_mismo_de_una_cuenta_sin_organizacion(code):
+def test_los_tres_servicios_dicen_lo_mismo_de_una_cuenta_sin_organizacion(
+    monkeypatch, code
+):
     """RGC, Organizations e Identity Center reportan el mismo hecho con códigos
     distintos. Si no se unifican, la UI muestra tres errores para un solo
-    problema."""
-    assert code in ("RGC.1209", "Organizations.1015", "IIC.1223")
+    problema y ninguno de los tres se cae a demo.
+
+    Este es el único guardián del mapeo: la API real no se puede probar desde
+    una cuenta miembro, que es la que hay.
+    """
+    credentials.set_credentials("AK", "SK")
+    monkeypatch.setattr(
+        landing_zone.httpx, "request",
+        lambda *a, **k: _Respuesta(404, {"error_code": code, "error_msg": "nope"}),
+    )
+    with pytest.raises(landing_zone.SinAccesoAOrganizacion):
+        landing_zone._pedir("h.example.com", "GET", "/v1/x")
+
+
+def test_un_error_que_no_es_de_organizacion_no_se_disfraza_de_demo(monkeypatch):
+    """Si cualquier 4xx cayera en `SinAccesoAOrganizacion`, un AK/SK vencido o un
+    nombre repetido mostrarían el organigrama de demo como si fuera real."""
+    credentials.set_credentials("AK", "SK")
+    monkeypatch.setattr(
+        landing_zone.httpx, "request",
+        lambda *a, **k: _Respuesta(
+            403, {"error_code": "APIGW.0301", "error_msg": "incorrect IAM"}
+        ),
+    )
+    with pytest.raises(landing_zone.LandingZoneError) as e:
+        landing_zone._pedir("h.example.com", "GET", "/v1/x")
+    assert not isinstance(e.value, landing_zone.SinAccesoAOrganizacion)
+
+
+def test_sin_credenciales_no_sale_ninguna_llamada(monkeypatch):
+    """Firmar con creds vacías mandaría un request que vuelve 401 y se lee como
+    un problema del API en vez de una cuenta sin conectar."""
+    monkeypatch.setattr(landing_zone.credentials, "resolve_creds", lambda: None)
+    salio = []
+    monkeypatch.setattr(landing_zone.httpx, "request",
+                        lambda *a, **k: salio.append(1))
+    with pytest.raises(landing_zone.LandingZoneError):
+        landing_zone._pedir("h.example.com", "GET", "/v1/x")
+    assert salio == []
