@@ -249,6 +249,10 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                      "image_rec", "cbs", "ddm", "vod", "des",
                      "taurusdb", "taurusdb_storage", "mariadb",
                      "mariadb_storage", "css_storage", "esw",
+                     "dws", "dws_storage", "rds_proxy", "cse", "nat_private",
+                     "mas", "ga_accelerator", "dds_storage", "gaussdb_storage",
+                     "geminidb_storage", "modelarts_storage",
+                     "workspace_storage", "evs_snapshot",
                      "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
@@ -280,6 +284,15 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                 "mariadb_storage=volumen de MariaDB (GB), "
                 "css_storage=volumen de Cloud Search (GB), "
                 "esw=Enterprise Switch, "
+                "dws=data warehouse (Redshift), "
+                "dws_storage=volumen de DWS (GB), "
+                "rds_proxy=RDS Proxy, cse=Cloud Service Engine, "
+                "nat_private=NAT privado, mas=Multi-Active, "
+                "ga_accelerator=la instancia del Global Accelerator (el tráfico "
+                "va aparte en ga), "
+                "dds_storage/gaussdb_storage/geminidb_storage/"
+                "modelarts_storage/workspace_storage=el volumen de cada uno "
+                "(GB), evs_snapshot=snapshot de EVS por GB, "
                 "passthrough=sin equivalente directo. "
                 "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
                 "NO como eip_bw (que es Mbps de ancho de banda asignado). "
@@ -552,6 +565,24 @@ def definiciones() -> list[dict]:
                 "54. RDS for MariaDB (kind=mariadb): Cotizable ($0.29/h 2vCPU HA).\n"
                 "    Su volumen (kind=mariadb_storage): por GB ($0.00048/h/GB), mandá size en GB.\n"
                 "55. Enterprise Switch (kind=esw): Cotizable ($7.50/h medium HA).\n"
+                "56. DWS (kind=dws): Redshift. Cotizable ($0.43/h 4vCPU/16GB).\n"
+                "    Su volumen (kind=dws_storage): por GB ($0.0006/h/GB), mandá size en GB.\n"
+                "57. RDS Proxy (kind=rds_proxy): Cotizable ($0.16/h 2vCPU).\n"
+                "58. CSE (kind=cse): registro de microservicios (~Cloud Map). "
+                "Cotizable ($1.83/h s1.small).\n"
+                "59. NAT privado (kind=nat_private): Cotizable ($0.102/h small). "
+                "Es un producto distinto del NAT público (kind=nat).\n"
+                "60. MAS (kind=mas): Multi-Active. Cotizable ($3.00/h).\n"
+                "61. Global Accelerator: son DOS líneas. La instancia "
+                "(kind=ga_accelerator, $0.356/h) y el tráfico (kind=ga, por GB).\n"
+                "62. Snapshot de EVS (kind=evs_snapshot): snapshot de EBS. "
+                "Por GB ($0.0000651/h/GB), mandá size en GB.\n"
+                "63. Volúmenes que antes no se podían cotizar, todos por GB "
+                "(mandá size): dds_storage ($0.00072), gaussdb_storage "
+                "($0.000438), geminidb_storage ($0.000496), modelarts_storage "
+                "($0.00013), workspace_storage ($0.00013).\n"
+                "64. Workspace (kind=workspace): WorkSpaces. Cotizable "
+                "($0.084/h 2vCPU/4GB); su disco va en workspace_storage.\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."

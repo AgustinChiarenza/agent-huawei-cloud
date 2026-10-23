@@ -73,7 +73,7 @@ def normalizar_tipo_disco(spec: str | None) -> str:
 @dataclass
 class BillItem:
     """Un item del bill identificado por el agente, listo para cotizar."""
-    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, waf_dedicated, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, cdn, ga, workspace, eg, hss, sdrs, apm, cdm, cfw, servicestage, image_rec, cbs, ddm, vod, des, passthrough
+    kind: str            # ecs, evs, nat, nat_data, eip, eip_bw, vpn, cce, obs_storage, obs_bw, rds, rds_storage, cbr, elb, elb_data, vpcep, vpcep_data, er, er_data, functiongraph, dataarts, dcs, dds, dms_kafka, dms_rabbitmq, sfs, waf, waf_dedicated, apig, modelarts, gaussdb, geminidb, css, dis, dli, lts, kms, mrs, drs, vpn_gateway, cdn, ga, workspace, eg, hss, sdrs, apm, cdm, cfw, servicestage, image_rec, cbs, ddm, vod, des, dws, dws_storage, rds_proxy, cse, nat_private, mas, ga_accelerator, dds_storage, gaussdb_storage, geminidb_storage, modelarts_storage, workspace_storage, evs_snapshot, passthrough
     label: str
     spec: str = ""
     qty: int = 1
@@ -434,8 +434,12 @@ def build_quote_lines(items: list[BillItem], region: str,
             ))
         # Workspace (WorkSpaces de AWS) — escritorio VDI por hora.
         elif item.kind == "workspace":
+            # El default era `workspace.high.p01`, que la calculadora clasifica
+            # como `workspace.volume`: un spec de disco, no de escritorio, así
+            # que la línea no podía cotizar. Los escritorios son
+            # `workspace.x86.ultimate.*`; large2 es el más chico (2 vCPU/4 GB).
             cotizables.append(QuoteLine(
-                kind="workspace", spec=item.spec or "workspace.high.p01",
+                kind="workspace", spec=item.spec or "workspace.x86.ultimate.large2",
                 region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -562,6 +566,106 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "css_storage":
             cotizables.append(QuoteLine(
                 kind="css_storage", spec=item.spec or "ess.volume.essd",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # --- Calculadora pública, lote 2 -------------------------------------
+        # DWS (Redshift de AWS) — instancia + volumen.
+        elif item.kind == "dws":
+            cotizables.append(QuoteLine(
+                kind="dws", spec=item.spec or "dwsx2.h.xlarge.4.c6",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "dws_storage":
+            cotizables.append(QuoteLine(
+                kind="dws_storage", spec=item.spec or "dws.volume.ultrahigh",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # RDS Proxy — se dimensiona por vCPU/RAM.
+        elif item.kind == "rds_proxy":
+            cotizables.append(QuoteLine(
+                kind="rds_proxy", spec=item.spec or "rds.proxy.large.2",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # CSE (Cloud Service Engine) — por tamaño de motor.
+        elif item.kind == "cse":
+            cotizables.append(QuoteLine(
+                kind="cse", spec=item.spec or "cse.s1.small",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # NAT privado — producto distinto del NAT público.
+        elif item.kind == "nat_private":
+            cotizables.append(QuoteLine(
+                kind="nat_private", spec=item.spec or "privatenat_small",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # MAS (Multi-Active).
+        elif item.kind == "mas":
+            cotizables.append(QuoteLine(
+                kind="mas", spec=item.spec or "dcg.platinum",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # La instancia del Global Accelerator. El tráfico va aparte, en `ga`.
+        elif item.kind == "ga_accelerator":
+            cotizables.append(QuoteLine(
+                kind="ga_accelerator", spec=item.spec or "accelerator",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Volúmenes de servicios que ya cotizábamos sin su storage. Todos por
+        # GB-hora, con el spec más chico de cada uno como default.
+        elif item.kind == "dds_storage":
+            cotizables.append(QuoteLine(
+                kind="dds_storage",
+                spec=item.spec or "dds.volume.ultrahigh.repset",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "gaussdb_storage":
+            cotizables.append(QuoteLine(
+                kind="gaussdb_storage",
+                spec=item.spec or "gaussdb.volume.ultrahigh.1.co",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "geminidb_storage":
+            cotizables.append(QuoteLine(
+                kind="geminidb_storage",
+                spec=item.spec or "geminidb.redis-geminifs.ultrahigh",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "modelarts_storage":
+            cotizables.append(QuoteLine(
+                kind="modelarts_storage",
+                spec=item.spec or "modelarts.storage.evs.gpssd",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        elif item.kind == "workspace_storage":
+            cotizables.append(QuoteLine(
+                kind="workspace_storage",
+                spec=item.spec or "workspace.volume.general-purpose-ssd",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Snapshot de EVS (snapshot de EBS) — por GB almacenado.
+        elif item.kind == "evs_snapshot":
+            cotizables.append(QuoteLine(
+                kind="evs_snapshot", spec=item.spec or "standard",
                 region=region, size=int(item.size or 0), label=item.label,
                 note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,

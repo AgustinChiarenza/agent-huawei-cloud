@@ -286,7 +286,41 @@ def test_cada_servicio_scrapeado_es_cotizable(kind):
     svc = sc.SERVICIOS[kind]
     assert kind in PRODUCTS
     assert PRODUCTS[kind].cloud_service_type == svc.service_type
-    assert PRODUCTS[kind].resource_type == svc.instance_type
+    # Los servicios de los que sólo cargamos el volumen no declaran instancia:
+    # su `kind` tiene que apuntar al resource_type del volumen.
+    esperado = svc.instance_type or svc.volume_type
+    assert PRODUCTS[kind].resource_type == esperado
+
+
+@pytest.mark.parametrize("kind", sorted(sc.SERVICIOS))
+def test_un_servicio_declara_instancia_o_volumen(kind):
+    """Un `Servicio` sin ninguno de los dos resource_type no escribe nada y
+    `scrape_servicio` lo reportaría como error de la calculadora, escondiendo
+    que el que está mal es nuestro mapeo."""
+    svc = sc.SERVICIOS[kind]
+    assert svc.instance_type or svc.volume_type
+
+
+def test_un_servicio_sin_instancia_solo_carga_volumenes():
+    """Los servicios de sólo-volumen existen para NO pisar la instancia, que en
+    el catálogo viene del scrape de BSS (lo que la cuenta paga) y no del precio
+    de lista de la calculadora. Un instance_type vacío no puede machear.
+    """
+    svc = sc.Servicio("x_storage", "x", "hws.service.type.x",
+                      volume_type="hws.resource.type.x.volume")
+    data = {"product": {"x": [
+        {"resourceSpecCode": "x.instancia", "resourceType": "",
+         "cpu": "4", "mem": "8",
+         "planList": [{"billingMode": "ONDEMAND", "usageFactor": "duration",
+                       "amount": 1.0}]},
+        {"resourceSpecCode": "x.volume.ssd",
+         "resourceType": "hws.resource.type.x.volume",
+         "planList": [{"billingMode": "ONDEMAND", "usageFactor": "duration",
+                       "amount": 0.0005}]},
+    ]}}
+    inst, vols = sc.parse_product_info(data, svc)
+    assert inst == []
+    assert [v["spec"] for v in vols] == ["x.volume.ssd"]
 
 
 @pytest.mark.parametrize("kind", sorted(sc.SERVICIOS))

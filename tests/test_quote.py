@@ -895,3 +895,47 @@ def test_ningun_resource_type_de_products_es_el_que_no_existe():
     asentado para que nadie lo reponga como default."""
     tipos = {c.resource_type for c in quote_pricing.PRODUCTS.values()}
     assert "hws.resource.type.rds" not in tipos
+
+
+def test_waf_dedicado_y_cloud_mode_no_comparten_resource_type():
+    """Los dos apuntaban a `hws.resource.type.waf`. Cloud Mode se factura por
+    dominio+reglas+requests y la instancia dedicada por hora: son dos productos
+    distintos y la calculadora le asigna `.waf.instance` a
+    `waf.instance.professional`. Ninguno de los dos specs tenía filas rateadas
+    por BSS, así que el mapeo compartido nunca se probó."""
+    waf = quote_pricing.PRODUCTS["waf"]
+    dedicado = quote_pricing.PRODUCTS["waf_dedicated"]
+    assert dedicado.resource_type == "hws.resource.type.waf.instance"
+    assert dedicado.resource_type != waf.resource_type
+
+
+def test_apig_no_usa_el_resource_type_que_no_existe():
+    """Era `hws.resource.type.apig`, que no existe en BSS. Los specs son los
+    tiers (BASIC/PROFESSIONAL/…) y van por `.apig.instance`."""
+    assert (quote_pricing.PRODUCTS["apig"].resource_type
+            == "hws.resource.type.apig.instance")
+    tipos = {c.resource_type for c in quote_pricing.PRODUCTS.values()}
+    assert "hws.resource.type.apig" not in tipos
+
+
+def test_el_acelerador_y_el_trafico_de_ga_son_dos_productos():
+    """Como la EIP (IP + ancho de banda): `ga` es el tráfico por GB y
+    `ga_accelerator` la instancia por hora. Con un solo kind, cotizar GA daba
+    el tráfico y se comía el costo fijo del acelerador."""
+    trafico = quote_pricing.PRODUCTS["ga"]
+    instancia = quote_pricing.PRODUCTS["ga_accelerator"]
+    assert trafico.cloud_service_type == instancia.cloud_service_type
+    assert instancia.resource_type == "hws.resource.type.accelerator"
+    assert instancia.size_measure_id is None   # por instancia, no por GB
+    assert trafico.size_measure_id == quote_pricing.MEASURE_GB
+
+
+def test_los_volumenes_del_lote_2_se_ratean_por_gb():
+    """Un volumen sin `size_measure_id` se ratea como si el precio fuera por
+    instancia: BSS devuelve el precio de 1 GB y el disco de 500 GB sale 500
+    veces más barato."""
+    for kind in ("dws_storage", "dds_storage", "gaussdb_storage",
+                 "geminidb_storage", "modelarts_storage", "workspace_storage",
+                 "evs_snapshot"):
+        codes = quote_pricing.PRODUCTS[kind]
+        assert codes.size_measure_id == quote_pricing.MEASURE_GB, kind

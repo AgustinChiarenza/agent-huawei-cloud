@@ -4,31 +4,62 @@ Generaliza `scrape_rds_calculator.py` a una tabla: cada servicio declara su
 `urlPath`, su par (cloudServiceType, resourceType) y, si tiene, el
 resource_type del volumen. El parseo y la escritura son los mismos para todos.
 
-**Por qué sólo estos servicios.** La calculadora expone 97 servicios y 18 de
-ellos tienen planes ONDEMAND en la-south-2, pero el cotizador guarda
-`unit_price` como **precio por hora** y deriva el mensual con
-`HOURS_PER_MONTH`. Eso sólo es cierto cuando el plan se factura por duración:
-verificado contra `s6.large.2.linux`, que la calculadora da en 0.054 con
-`usageFactor="duration"` y que BSS factura a 0.054 **por hora** (el
-`usageMeasureId=6` de la respuesta dice "segundo" y describe la granularidad
-de facturación, no la unidad del precio).
+**El criterio de inclusión.** El cotizador guarda `unit_price` como precio
+**por hora** y deriva el mensual con `HOURS_PER_MONTH`, así que un servicio
+sólo entra si su plan se factura por duración (`usageFactor` en
+`duration`/`period`). Verificado contra `s6.large.2.linux`, que la calculadora
+da en 0.054 con factor `duration` y que BSS factura a 0.054 **por hora** (el
+`usageMeasureId=6` de la respuesta dice "segundo" y describe la granularidad de
+facturación, no la unidad del precio: no sirve para convertir).
 
-Los otros se dejaron afuera a propósito, porque su `amount` NO es por hora y
-cotizarlos con la misma fórmula daría un número inventado:
+**El censo (2026-10-23, la-south-2):** el menú tiene 105 urlPaths y 50 traen
+algún plan ONDEMAND por duración, que dan 39 pares (cloudServiceType,
+resourceType) que `PRODUCTS` no cubría. De esos 39 entraron 13.
 
+Los que quedaron afuera, con el motivo, para no re-derivarlo:
+
+*Ya los cubre otro kind, con otro urlPath o otro resource_type:*
+
+- `rds|rds.volume` (35 specs): son los mismos specs que ya tenemos bajo
+  `hws.resource.type.rdsstorage`, y ese par **sí** tiene filas rateadas por
+  BSS, así que el que vale es el nuestro.
+- `sfs|sfs.turbo` (10): `sfs.turbo.standard` aparece bajo los dos urlPaths
+  (`sfs` y `sfsturbo`) con precios casi iguales (0.000128 vs 0.000124444).
+  Nuestro `sfs` ya apunta al segundo.
+- `dlg|dayu.cdm`: la variante empaquetada en DataArts del CDM que ya cotizamos.
+- `vpc|vpnconnection` (`vpn.001`): spec viejo; nuestro `vpn.s1` existe y
+  resuelve por el par que ya tiene `vpn_gateway`.
+
+*La unidad del precio no se pudo determinar — cotizarlos daría un número
+inventado:*
+
+- `dms|dms.storage`: $0.024/h, y el plan MONTHLY del mismo spec son $17
+  (0.024 × 730 = 17.5, o sea que el horario es correcto). Lo que no se pudo
+  establecer es **de qué** son: a $0.024/GB-h serían 39x nuestro `css_storage`,
+  así que el precio es por bloque de storage y el tamaño del bloque no está en
+  la respuesta.
+- `kms|csms.storage`: `productSpecSysDesc` dice `SecretCount`, pero $0.013333/h
+  son $9.73 por secreto por mes y el precio de lista de CSMS es ~$0.32.
 - CCI (Fargate): factor `duration` pero 7.8e-06 por vCPU — no se pudo
   determinar si es por segundo o por hora, y la diferencia es de 3600x.
-- GES (Neptune): por millón de aristas (`count`).
-- IoTDA (IoT Core): por día (`durationunitsperday`).
-- MPC (MediaConvert): por minuto de video (`video_duration`).
-- AAD (Shield Advanced): por Mbps-mes (`servicebandwidthelasticmonth`).
-- UCS: por vCPU-hora (`vcpu_hour`) — necesita un modelo por vCPU.
-- ROMA Connect: por RCU-hora (`rcuhour`).
-- Cloud Connect, Edge Security, WSA: percentil 95 de ancho de banda.
-- SecMaster: mezcla de unidades por sub-producto.
+- `cfw|cfw.exp.trafficflow`: factor `megabyte`. Nuestro `cfw` apunta a
+  `hws.resource.type.cfw`, que no existe, así que hoy no cotiza. **Corregir el
+  resource_type sin modelar la unidad sería peor que dejarlo roto**: pasaría de
+  no dar precio a dar uno por MB multiplicado por 730.
+- `vod|vod.duration`: mismo caso, factor `video_duration` (por minuto de video).
+- GES (Neptune): por millón de aristas. IoTDA (IoT Core): por día. MPC
+  (MediaConvert): por minuto de video. AAD (Shield Advanced): por Mbps-mes.
+  UCS: por vCPU-hora. ROMA Connect: por RCU-hora. Cloud Connect, Edge Security
+  y WSA: percentil 95 de ancho de banda. SecMaster: mezcla por sub-producto.
+- `cen|gcbw` (242 specs) y `cen|bwp`: paquetes de ancho de banda entre pares de
+  regiones (`helinger_shanghai2_au`). Facturan por duración, pero la línea es
+  un par origen-destino, no un recurso que una migración de AWS pida.
 
-Sumarlos requiere que `QuoteLine` sepa expresar "precio por X", que hoy no
-sabe. Queda anotado para no re-derivarlo.
+*Precio 0 en la calculadora:* `roma|roma.platform`, `ugo|ugo.task`,
+`sa|secmaster.typical`.
+
+Sumar los de unidad distinta requiere que `QuoteLine` sepa expresar "precio
+por X", que hoy no sabe.
 
 Uso:
     python -m app.scrape_calculator --region la-south-2
@@ -79,7 +110,10 @@ class Servicio:
     kind: str
     url_path: str
     service_type: str
-    instance_type: str
+    # Vacío en los servicios de los que sólo cargamos el volumen: la instancia
+    # ya está en el catálogo desde el scrape de BSS y pisarla con el precio de
+    # lista de la calculadora cambiaría cotizaciones que hoy funcionan.
+    instance_type: str = ""
     volume_type: str = ""
     # Etiqueta para la tabla `flavors`, que el resolver usa para no mezclar
     # flavors de ECS con los de una base administrada.
@@ -119,6 +153,76 @@ SERVICIOS: dict[str, Servicio] = {
     "esw": Servicio(
         "esw", "esw", "hws.service.type.esw",
         "hws.resource.type.esw.instance", con_flavor=False),
+
+    # --- Lote 2 (2026-10-23): servicios nuevos --------------------------------
+    # DWS (Redshift de AWS). El más grande del lote: 30 specs con vCPU/RAM. La
+    # memoria viene en MB en `productSpecSysDesc` (131072MB = 128GB), que es el
+    # camino que ya tenía `parse_instancia`.
+    "dws": Servicio(
+        "dws", "dws", "hws.service.type.dws",
+        "hws.resource.type.dws.vm", "hws.resource.type.dws.volume",
+        perf_type="dws"),
+    # Workspace (WorkSpaces de AWS). Ya estaba en PRODUCTS con el par correcto,
+    # pero sin un solo spec en el catálogo y con un default que era un spec de
+    # volumen: acá entran los 6 escritorios reales.
+    "workspace": Servicio(
+        "workspace", "workspace", "hws.service.type.vdi",
+        "hws.resource.type.workspace.desktop",
+        "hws.resource.type.workspace.volume", perf_type="workspace"),
+    # RDS Proxy (RDS Proxy de AWS): se dimensiona por vCPU/RAM como una
+    # instancia, así que va con flavor.
+    "rds_proxy": Servicio(
+        "rds_proxy", "rds", "hws.service.type.rds",
+        "hws.resource.type.rds.proxy", perf_type="rds_proxy"),
+    # CSE (Cloud Service Engine) — registro/configuración de microservicios,
+    # equivalente a Cloud Map. Se vende por tamaño de motor, no por vCPU.
+    "cse": Servicio(
+        "cse", "cse", "hws.service.type.cse",
+        "hws.resource.type.cse.engine", con_flavor=False),
+    # NAT privado: producto aparte del NAT público, que ya cotizábamos. Mismo
+    # cloudServiceType, resource_type distinto.
+    "nat_private": Servicio(
+        "nat_private", "nat", "hws.service.type.natgateway",
+        "hws.resource.type.privatenat", con_flavor=False),
+    # MAS (Multi-Active) — se dimensiona por conexión, no por vCPU.
+    "mas": Servicio(
+        "mas", "mas", "hws.service.type.mas",
+        "hws.resource.type.mas.dcg", con_flavor=False),
+    # APIG dedicado: el resource_type de PRODUCTS era `.apig`, que no existe.
+    # Los specs son los tiers (BASIC/PROFESSIONAL/ENTERPRISE/PLATINUM).
+    "apig": Servicio(
+        "apig", "apig", "hws.service.type.apig",
+        "hws.resource.type.apig.instance", con_flavor=False),
+    # WAF dedicado: mismo caso, apuntaba a `.waf` (que es el de cloud mode).
+    "waf_dedicated": Servicio(
+        "waf_dedicated", "waf", "hws.service.type.waf",
+        "hws.resource.type.waf.instance", con_flavor=False),
+    # Global Accelerator: la instancia del acelerador. Nuestro kind `ga` es el
+    # tráfico — son los dos productos de GA, como la EIP (IP + ancho de banda).
+    "ga_accelerator": Servicio(
+        "ga_accelerator", "ga", "hws.service.type.ga",
+        "hws.resource.type.accelerator", con_flavor=False),
+
+    # --- Lote 2: sólo el volumen -----------------------------------------------
+    # Estos cinco cargan únicamente storage: la instancia ya está en el catálogo
+    # desde BSS y es el precio que la cuenta paga, no el de lista.
+    "dds_storage": Servicio(
+        "dds_storage", "dds", "hws.service.type.dds",
+        volume_type="hws.resource.type.dds.volume"),
+    "gaussdb_storage": Servicio(
+        "gaussdb_storage", "gaussdb", "hws.service.type.gaussdb",
+        volume_type="hws.resource.type.gaussdb.volume"),
+    "geminidb_storage": Servicio(
+        "geminidb_storage", "nosql", "hws.service.type.nosql",
+        volume_type="hws.resource.type.nosql.volume"),
+    "modelarts_storage": Servicio(
+        "modelarts_storage", "modelarts", "hws.service.type.modelarts",
+        volume_type="hws.resource.type.modelarts.volume"),
+    # Snapshot de EVS (snapshot de EBS). $6.51e-05/GB-h ≈ $0.0475/GB-mes, que
+    # es lo que confirma que el precio es por GB y no por snapshot.
+    "evs_snapshot": Servicio(
+        "evs_snapshot", "evs", "hws.service.type.ebs",
+        volume_type="hws.resource.type.snapshot"),
 }
 
 
@@ -229,7 +333,7 @@ def parse_product_info(data: dict, svc: Servicio) -> tuple[list[dict], list[dict
     volumenes: dict[str, dict] = {}
     for e in _entradas(data):
         rt = e.get("resourceType")
-        if rt == svc.instance_type:
+        if svc.instance_type and rt == svc.instance_type:
             p = parse_instancia(e, con_flavor=svc.con_flavor)
             if p:
                 instancias.setdefault(p["spec"], p)

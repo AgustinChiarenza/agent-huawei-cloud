@@ -886,3 +886,58 @@ def test_dos_filas_del_bill_con_el_mismo_label_son_dos_servidores_distintos():
     assert grupos == ["EC2 t3.medium #1", "EC2 t3.medium #2", "EC2 m5.large"]
     # El disco de cada instancia queda con su instancia, no con la homónima.
     assert {ln.group for ln in cotizables} == set(grupos)
+
+
+# --- Lote 2 de la calculadora pública ---------------------------------------
+
+
+def _resolver_dummy(region, vcpus, ram_gb, os_type="linux", **kw):
+    """Los kinds del lote 2 no pasan por el resolver de flavors; está sólo para
+    que `build_quote_lines` tenga el callable que pide la firma."""
+    raise AssertionError("ninguna de estas líneas debería resolver un flavor")
+
+
+def test_el_default_de_workspace_es_un_escritorio_y_no_un_volumen():
+    """El default era `workspace.high.p01`, que la calculadora clasifica como
+    `workspace.volume`: un spec de disco. La línea pedía un escritorio con el
+    código de un volumen y volvía sin precio."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="workspace", label="WorkSpaces", qty=5,
+                      source_cost=400.0, source_ref="row 1")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+    assert len(cotizables) == 1
+    assert cotizables[0].spec.startswith("workspace.x86.")
+    assert "volume" not in cotizables[0].spec
+
+
+def test_los_kinds_del_lote_2_arman_linea_con_su_default():
+    """Cada kind nuevo tiene que llegar a `QuoteLine` con un spec. Un kind en el
+    enum del agente sin rama en `build_quote_lines` cae al `else` y vuelve
+    NOT_COVERED sin decir por qué."""
+    from app.cloud_bill import build_quote_lines
+
+    nuevos = ["dws", "dws_storage", "rds_proxy", "cse", "nat_private", "mas",
+              "ga_accelerator", "dds_storage", "gaussdb_storage",
+              "geminidb_storage", "modelarts_storage", "workspace_storage",
+              "evs_snapshot"]
+    items = [BillItem(kind=k, label=k, qty=1, size=100, source_cost=1.0,
+                      source_ref=f"row {i}") for i, k in enumerate(nuevos)]
+    cotizables, _, no_cubiertos = build_quote_lines(items, "la-south-2",
+                                                    _resolver_dummy)
+    assert not no_cubiertos, f"sin rama en build_quote_lines: {no_cubiertos}"
+    assert {ln.kind for ln in cotizables} == set(nuevos)
+    assert all(ln.spec for ln in cotizables)
+
+
+def test_los_volumenes_del_lote_2_viajan_con_el_tamano():
+    """Un volumen sin `size` se ratea como 0 GB y la línea sale en cero sin
+    error: el tamaño del BillItem tiene que llegar a la QuoteLine."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="dws_storage", label="DWS storage", size=500,
+                      source_cost=10.0, source_ref="row 1"),
+             BillItem(kind="evs_snapshot", label="EBS snapshots", size=2000,
+                      source_cost=5.0, source_ref="row 2")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+    assert [ln.size for ln in cotizables] == [500, 2000]

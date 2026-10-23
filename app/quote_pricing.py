@@ -193,9 +193,15 @@ PRODUCTS: dict[str, ProductCodes] = {
     # WAF Cloud Mode (pricing compuesto: dominio + reglas + requests).
     "waf": ProductCodes("hws.service.type.waf", "hws.resource.type.waf"),
     # WAF Dedicated Instance (precio por instancia/hora, no Cloud Mode).
-    "waf_dedicated": ProductCodes("hws.service.type.waf", "hws.resource.type.waf"),
-    # API Gateway.
-    "apig": ProductCodes("hws.service.type.apig", "hws.resource.type.apig"),
+    # El resource_type era `.waf`, el mismo que cloud mode: la calculadora le
+    # asigna `.waf.instance` a `waf.instance.professional` ($0.79/h). Como el
+    # spec no tenía ninguna fila rateada por BSS, el mapeo nunca se probó.
+    "waf_dedicated": ProductCodes("hws.service.type.waf",
+                                  "hws.resource.type.waf.instance"),
+    # API Gateway dedicado. Era `.apig`, que no existe: los specs son los tiers
+    # (BASIC/PROFESSIONAL/ENTERPRISE/PLATINUM) y van por `.apig.instance`.
+    "apig": ProductCodes("hws.service.type.apig",
+                         "hws.resource.type.apig.instance"),
     # ModelArts (SageMaker de AWS).
     "modelarts": ProductCodes("hws.service.type.modelarts", "hws.resource.type.modelarts"),
     # GaussDB (Aurora de AWS).
@@ -287,6 +293,52 @@ PRODUCTS: dict[str, ProductCodes] = {
     # así que no entra en `flavors` — sólo tiene precio por instancia/hora.
     "esw": ProductCodes("hws.service.type.esw",
                         "hws.resource.type.esw.instance"),
+
+    # --- Calculadora pública, lote 2 (2026-10-23) ----------------------------
+    # Del censo completo del menú (105 urlPaths, 50 con ONDEMAND por duración)
+    # salieron 39 pares sin cubrir; estos 13 son los que facturan por hora con
+    # una unidad determinable. Los otros 26 están en el docstring de
+    # `scrape_calculator` con el motivo de cada uno.
+    # DWS (Redshift de AWS) — 30 specs con vCPU/RAM.
+    "dws": ProductCodes("hws.service.type.dws", "hws.resource.type.dws.vm"),
+    "dws_storage": ProductCodes("hws.service.type.dws",
+                                "hws.resource.type.dws.volume",
+                                size_measure_id=MEASURE_GB),
+    # RDS Proxy (RDS Proxy de AWS).
+    "rds_proxy": ProductCodes("hws.service.type.rds",
+                              "hws.resource.type.rds.proxy"),
+    # CSE (Cloud Service Engine) — registro de microservicios, ~Cloud Map.
+    "cse": ProductCodes("hws.service.type.cse", "hws.resource.type.cse.engine"),
+    # NAT privado: producto distinto del NAT público, mismo cloudServiceType.
+    "nat_private": ProductCodes("hws.service.type.natgateway",
+                                "hws.resource.type.privatenat"),
+    # MAS (Multi-Active), por conexión.
+    "mas": ProductCodes("hws.service.type.mas", "hws.resource.type.mas.dcg"),
+    # La instancia del Global Accelerator. `ga` es el tráfico: son los dos
+    # productos de GA, igual que la EIP es IP + ancho de banda.
+    "ga_accelerator": ProductCodes("hws.service.type.ga",
+                                   "hws.resource.type.accelerator"),
+    # Volúmenes de servicios que ya cotizábamos sin su storage.
+    "dds_storage": ProductCodes("hws.service.type.dds",
+                                "hws.resource.type.dds.volume",
+                                size_measure_id=MEASURE_GB),
+    "gaussdb_storage": ProductCodes("hws.service.type.gaussdb",
+                                    "hws.resource.type.gaussdb.volume",
+                                    size_measure_id=MEASURE_GB),
+    "geminidb_storage": ProductCodes("hws.service.type.nosql",
+                                     "hws.resource.type.nosql.volume",
+                                     size_measure_id=MEASURE_GB),
+    "modelarts_storage": ProductCodes("hws.service.type.modelarts",
+                                      "hws.resource.type.modelarts.volume",
+                                      size_measure_id=MEASURE_GB),
+    "workspace_storage": ProductCodes("hws.service.type.vdi",
+                                      "hws.resource.type.workspace.volume",
+                                      size_measure_id=MEASURE_GB),
+    # Snapshot de EVS (snapshot de EBS). Es por GB: $6.51e-05/GB-h son
+    # $0.0475/GB-mes, que es el precio de lista del snapshot standard.
+    "evs_snapshot": ProductCodes("hws.service.type.ebs",
+                                 "hws.resource.type.snapshot",
+                                 size_measure_id=MEASURE_GB),
 }
 
 
