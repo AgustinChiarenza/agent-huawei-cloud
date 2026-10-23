@@ -364,7 +364,7 @@ def build_quote_lines(items: list[BillItem], region: str,
         # Cloud Search (OpenSearch de AWS) — instancia, precio horario.
         elif item.kind == "css":
             cotizables.append(QuoteLine(
-                kind="css", spec=item.spec or "ess.spec-ac.xlarge.2.v2",
+                kind="css", spec=item.spec or "ess.spec-4u8g.v2",
                 region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -399,7 +399,7 @@ def build_quote_lines(items: list[BillItem], region: str,
         # MRS (EMR de AWS) — nodo de cluster, precio horario.
         elif item.kind == "mrs":
             cotizables.append(QuoteLine(
-                kind="mrs", spec=item.spec or "c6s.xlarge.4.linux.bigdata",
+                kind="mrs", spec=item.spec or "c3.xlarge.4.linux.bigdata",
                 region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -520,6 +520,56 @@ def build_quote_lines(items: list[BillItem], region: str,
         elif item.kind == "des":
             cotizables.append(QuoteLine(
                 kind="des", spec=item.spec or "des.disk",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # TaurusDB (Aurora MySQL de AWS) — instancia, precio horario.
+        elif item.kind == "taurusdb":
+            cotizables.append(QuoteLine(
+                kind="taurusdb", spec=item.spec or "gaussdb.mysql.large.x86.4",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Volumen de TaurusDB — por GB. Va aparte de la instancia, igual que
+        # el storage de RDS: en Aurora el almacenamiento también se factura
+        # suelto y meterlo en la instancia esconde la mitad del costo.
+        elif item.kind == "taurusdb_storage":
+            cotizables.append(QuoteLine(
+                kind="taurusdb_storage",
+                spec=item.spec or "gaussdb.sr.evs.ultrahighio",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # RDS for MariaDB (RDS MariaDB de AWS) — instancia, precio horario.
+        elif item.kind == "mariadb":
+            cotizables.append(QuoteLine(
+                kind="mariadb", spec=item.spec or "mariadb.x1.large.2.ha",
+                region=region, qty=item.qty, label=item.label, note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Volumen de MariaDB — por GB.
+        elif item.kind == "mariadb_storage":
+            cotizables.append(QuoteLine(
+                kind="mariadb_storage",
+                spec=item.spec or "mariadb.volume.cloudssd.ha",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Volumen de Cloud Search — por GB. El dato de un cluster de OpenSearch
+        # vive en disco y no estaba cotizado: sólo salía la instancia.
+        elif item.kind == "css_storage":
+            cotizables.append(QuoteLine(
+                kind="css_storage", spec=item.spec or "ess.volume.essd",
+                region=region, size=int(item.size or 0), label=item.label,
+                note=item.note,
+                source_cost=item.source_cost, source_ref=item.source_ref,
+            ))
+        # Enterprise Switch — instancia, precio horario.
+        elif item.kind == "esw":
+            cotizables.append(QuoteLine(
+                kind="esw", spec=item.spec or "l2cg.medium.ha",
                 region=region, qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))

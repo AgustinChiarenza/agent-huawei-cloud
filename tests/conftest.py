@@ -35,6 +35,15 @@ for _var in ("MCP_HUAWEI_URL", "MCP_TERRAFORM_URL", "MCP_HUAWEI_PER_REQUEST_CRED
              "MCP_HUAWEI_ACCOUNT_AK", "TF_WORK_DIR"):
     os.environ.pop(_var, None)
 
+# El registro público se abre a la fuerza: varios tests crean un segundo usuario
+# para verificar que una cotización ajena da 404 y no 403. `main.py` lee
+# ALLOW_PUBLIC_REGISTRATION una sola vez al importarse, así que con el .env del
+# deploy en 0 esos tests recibían 403 y fallaban con un KeyError oscuro
+# ('access_token' no estaba en la respuesta). Qué política de registro tenga el
+# deploy no puede decidir si la suite pasa; el test que quiera probar el gate lo
+# monkeypatchea.
+os.environ["ALLOW_PUBLIC_REGISTRATION"] = "1"
+
 from app import credentials, database
 
 if not database.DATABASE_URL.startswith("sqlite"):

@@ -809,3 +809,89 @@ def test_un_flavor_sin_precio_de_ri_no_baja_el_total_en_silencio():
     assert sin_precio == 1
     assert ln.amount == 100.0 and ln.unit_price == 0.1
     assert "no 1-year RI price" in (ln.note or "")
+
+
+# --- El resource_type por spec ----------------------------------------------
+
+
+def _catalogo_rds(tmp_path):
+    """Catálogo mínimo con los dos RDS que tienen resource_type distinto."""
+    from app.bss_catalog import save_catalog
+
+    db = tmp_path / "rt.db"
+    save_catalog({
+        "region": "la-south-2",
+        "scraped_at": "2026-10-23T00:00:00+00:00",
+        "services": [], "resource_types": [], "specs": [], "flavors": [],
+        "prices": [
+            {"resource_spec": "rds.mysql.n1.large.2.ha",
+             "service_type_code": "hws.service.type.rds",
+             "resource_type_code": "hws.resource.type.rds.vm",
+             "region": "la-south-2", "hourly_price": 0.21, "currency": "USD",
+             "billing_mode": "on_demand"},
+            {"resource_spec": "rds.mssql.spec.n1.web.large.2",
+             "service_type_code": "hws.service.type.rds",
+             "resource_type_code": "hws.resource.type.rds.instance",
+             "region": "la-south-2", "hourly_price": 0.34, "currency": "USD",
+             "billing_mode": "on_demand"},
+        ],
+    }, str(db))
+    return db
+
+
+def test_dos_rds_de_la_misma_familia_piden_resource_types_distintos(tmp_path, monkeypatch):
+    """`PRODUCTS["rds"]` manda un solo resource_type para toda la familia, pero
+    BSS los tiene separados: `rds.mysql.*` en `.rds.vm` y `rds.mssql.spec.*` en
+    `.rds.instance`. Mandar el de la familia hacía que una de las dos volviera
+    400 "Can not find product": se quedaba sin precio y el lote se re-rateaba
+    línea por línea, pagando N requests a BSS por un mapeo mal puesto."""
+    import app.bss_catalog as bc
+
+    monkeypatch.setattr(bc, "_DEFAULT_DB", _catalogo_rds(tmp_path))
+    lns = [
+        QuoteLine(kind="rds", spec="rds.mysql.n1.large.2.ha", region="la-south-2"),
+        QuoteLine(kind="rds", spec="rds.mssql.spec.n1.web.large.2", region="la-south-2"),
+    ]
+    infos = quote_pricing._demand_product_infos(lns)
+    assert [i.resource_type for i in infos] == [
+        "hws.resource.type.rds.vm",
+        "hws.resource.type.rds.instance",
+    ]
+    # El cloud_service_type sí es de la familia y no se toca.
+    assert {i.cloud_service_type for i in infos} == {"hws.service.type.rds"}
+
+
+def test_el_prepago_resuelve_el_resource_type_igual_que_el_on_demand(tmp_path, monkeypatch):
+    """El bug estaba en los dos armadores. Arreglar sólo el de on-demand dejaba
+    la cotización anual rota, que es justo la que se le manda al cliente."""
+    import app.bss_catalog as bc
+
+    monkeypatch.setattr(bc, "_DEFAULT_DB", _catalogo_rds(tmp_path))
+    infos = quote_pricing._period_product_infos(
+        [QuoteLine(kind="rds", spec="rds.mssql.spec.n1.web.large.2", region="la-south-2")],
+        PERIOD_YEAR, 1,
+    )
+    assert infos[0].resource_type == "hws.resource.type.rds.instance"
+
+
+def test_un_spec_que_el_catalogo_no_conoce_usa_el_resource_type_de_products(
+    tmp_path, monkeypatch
+):
+    """Sin catálogo (o con un spec nuevo) tiene que seguir cotizando con el
+    default de PRODUCTS: resolver desde el catálogo es una mejora, no un
+    requisito nuevo para poder ratear."""
+    import app.bss_catalog as bc
+
+    monkeypatch.setattr(bc, "_DEFAULT_DB", tmp_path / "no-existe.db")
+    infos = quote_pricing._demand_product_infos(
+        [QuoteLine(kind="ecs", spec="s6.large.2.linux", region="la-south-2")]
+    )
+    assert infos[0].resource_type == quote_pricing.PRODUCTS["ecs"].resource_type
+
+
+def test_ningun_resource_type_de_products_es_el_que_no_existe():
+    """`hws.resource.type.rds` no existe en BSS: no está en los 26
+    resource_types que devolvió su propio `list_resource_types`. Que quede
+    asentado para que nadie lo reponga como default."""
+    tipos = {c.resource_type for c in quote_pricing.PRODUCTS.values()}
+    assert "hws.resource.type.rds" not in tipos

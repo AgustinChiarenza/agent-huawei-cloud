@@ -100,6 +100,11 @@ class ProductCodes:
 # de banda con el resource_spec de la IP. BSS devolvia "Can not find product
 # 5_bgp" y —peor— el 400 tiraba abajo la cotizacion ENTERA, porque las lineas
 # se ratean todas juntas en un request.
+# Los resource_type de abajo se verificaron spec por spec contra el productInfo
+# de la calculadora pública (2026-10-23, la-south-2): se buscó NUESTRO spec en
+# la respuesta y se leyó el par (cloudServiceType, resourceType) que la propia
+# calculadora le asigna. Diez estaban mal — ninguno existía en BSS — y ninguno
+# se notaba offline, porque el catálogo machea sólo por resource_spec.
 PRODUCTS: dict[str, ProductCodes] = {
     "ecs": ProductCodes("hws.service.type.ec2", "hws.resource.type.vm"),
     "evs": ProductCodes("hws.service.type.ebs", "hws.resource.type.volume",
@@ -113,8 +118,17 @@ PRODUCTS: dict[str, ProductCodes] = {
     # .linux (sólo compute) y la licencia va como línea propia. Así el Excel
     # muestra el desglose: compute por un lado, licencia por otro. Cuando el
     # OS es BYOL no se agrega: el cliente lleva su propia licencia.
+    #
+    # `hws.resource.type.windowslicense` no existe: no está en el menú de la
+    # calculadora, ni en los resource_types que declaró BSS, ni en ninguna fila
+    # con precio. Queda el único tipo de imagen que la calculadora declara para
+    # ec2. Aun así la línea NO va a cotizar en la-south-2: ahí la calculadora
+    # sólo ofrece flavors `.linux` y `.byol` —ningún `.windows`— y el catálogo de
+    # BSS no tiene un solo spec `.windows` en las 13 regiones scrapeadas
+    # (verificado 2026-10-23). `cloud_bill` ya cuenta con eso y la pliega sobre
+    # la línea de ECS cuando vuelve sin precio.
     "windows_license": ProductCodes("hws.service.type.ec2",
-                                    "hws.resource.type.windowslicense"),
+                                    "hws.resource.type.vm.image"),
     # OBS (Object Storage) es como S3: el almacenamiento y el egress se facturan
     # por separado. El almacenamiento escala con GB/mes; el egress (tráfico
     # saliente a internet) escala con GB transferidos.
@@ -132,7 +146,9 @@ PRODUCTS: dict[str, ProductCodes] = {
                              size_measure_id=MEASURE_GB),
     "vpcep": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcep",
                           size_measure_id=MEASURE_UNIT),
-    "vpcep_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcepdata",
+    # El tráfico del endpoint no es un resource_type aparte: la calculadora
+    # cobra ambos sobre `hws.resource.type.vpcep` y distingue por unidad de uso.
+    "vpcep_data": ProductCodes("hws.service.type.vpc", "hws.resource.type.vpcep",
                                size_measure_id=MEASURE_GB),
     "er": ProductCodes("hws.service.type.er", "hws.resource.type.er.attachment",
                        size_measure_id=MEASURE_UNIT),
@@ -141,13 +157,17 @@ PRODUCTS: dict[str, ProductCodes] = {
     # Servicios gestionados: RDS (como RDS de AWS), ELB (como ELB), CCE (como EKS).
     # RDS es instancia + almacenamiento; ELB es instancia + datos; CCE es gestión
     # del cluster (los nodos son ECS y se cotizan aparte).
-    "rds": ProductCodes("hws.service.type.rds", "hws.resource.type.rds"),
+    # El resource_type de RDS depende del spec, no de la familia: `rds.mysql.*`
+    # y `rds.pg.*` van por `.rds.vm` y `rds.mssql.spec.*` por `.rds.instance`.
+    # Por eso `_resource_types()` lo resuelve desde el catálogo y lo de acá es
+    # sólo el default. `hws.resource.type.rds` a secas NO existe en BSS.
+    "rds": ProductCodes("hws.service.type.rds", "hws.resource.type.rds.vm"),
     "rds_storage": ProductCodes("hws.service.type.rds", "hws.resource.type.rdsstorage",
                                 size_measure_id=MEASURE_GB),
     "elb": ProductCodes("hws.service.type.elb", "hws.resource.type.elbv2"),
     "elb_data": ProductCodes("hws.service.type.elb", "hws.resource.type.elbv2",
                              size_measure_id=MEASURE_GB),
-    "cce": ProductCodes("hws.service.type.cce", "hws.resource.type.cce"),
+    "cce": ProductCodes("hws.service.type.cce", "hws.resource.type.cce.cluster"),
     # FunctionGraph (equivalente de Lambda) y DataArts Studio (equivalente de
     # Athena/Glue). Precios de la calculadora pública (2026-09-14). BSS no los
     # ratea — el cotizador hace fallback a _KNOWN_PRICES del catálogo local.
@@ -161,9 +181,12 @@ PRODUCTS: dict[str, ProductCodes] = {
     # DDS MongoDB (DocumentDB de AWS).
     "dds": ProductCodes("hws.service.type.dds", "hws.resource.type.dds.vm"),
     # DMS Kafka (MSK de AWS).
-    "dms_kafka": ProductCodes("hws.service.type.dms", "hws.resource.type.kafka"),
+    "dms_kafka": ProductCodes("hws.service.type.dms", "hws.resource.type.dms.platinum"),
     # DMS RabbitMQ (Amazon MQ de AWS).
-    "dms_rabbitmq": ProductCodes("hws.service.type.dms", "hws.resource.type.rabbitmq"),
+    # Kafka y RabbitMQ comparten resource_type: el motor lo define el spec
+    # (`dms.platinum.c6.kafka` vs `…c6.rabbitmq`), no el tipo de recurso.
+    "dms_rabbitmq": ProductCodes("hws.service.type.dms",
+                                 "hws.resource.type.dms.platinum"),
     # SFS Turbo (EFS de AWS) — precio por GB.
     "sfs": ProductCodes("hws.service.type.sfsturbo", "hws.resource.type.sfsturbo",
                         size_measure_id=MEASURE_GB),
@@ -179,33 +202,41 @@ PRODUCTS: dict[str, ProductCodes] = {
     "gaussdb": ProductCodes("hws.service.type.gaussdb", "hws.resource.type.gaussdb.vm"),
     # GeminiDB (DynamoDB de AWS).
     "geminidb": ProductCodes("hws.service.type.nosql", "hws.resource.type.nosql.vm"),
-    # Cloud Search (OpenSearch de AWS).
-    "css": ProductCodes("hws.service.type.cloudsearch", "hws.resource.type.cloudsearch"),
+    # Cloud Search (OpenSearch de AWS). El servicio es `ess`, no `cloudsearch`:
+    # ese nombre no existe en la calculadora ni en BSS.
+    "css": ProductCodes("hws.service.type.ess", "hws.resource.type.ess.vm"),
+    "css_storage": ProductCodes("hws.service.type.ess", "hws.resource.type.ess.volume",
+                                size_measure_id=MEASURE_GB),
     # DIS (Kinesis de AWS) — precio por partición/h.
     "dis": ProductCodes("hws.service.type.dis", "hws.resource.type.dis"),
     # DLI (Athena de AWS) — precio por GB escaneado.
     "dli": ProductCodes("hws.service.type.uquery", "hws.resource.type.uquery.scan",
                         size_measure_id=MEASURE_GB),
     # LTS (CloudWatch Logs de AWS) — precio por GB.
-    "lts": ProductCodes("hws.service.type.lts", "hws.resource.type.lts",
+    "lts": ProductCodes("hws.service.type.lts", "hws.resource.type.lts.logstorage",
                         size_measure_id=MEASURE_GB),
     # KMS (Key Management Service).
     "kms": ProductCodes("hws.service.type.kms", "hws.resource.type.kms"),
-    # MRS (EMR de AWS).
-    "mrs": ProductCodes("hws.service.type.mrs", "hws.resource.type.mrs"),
+    # MRS (EMR de AWS). El servicio se llama `bigdata`: los nodos son flavors
+    # con sufijo `.bigdata` y se ratean contra ese servicio, no contra `mrs`.
+    "mrs": ProductCodes("hws.service.type.bigdata", "hws.resource.type.bigdata"),
     # DRS (Database Migration Service de AWS).
     "drs": ProductCodes("hws.service.type.drs", "hws.resource.type.drs.vm"),
     # VPN Gateway.
-    "vpn_gateway": ProductCodes("hws.service.type.vpn", "hws.resource.type.vpn"),
+    "vpn_gateway": ProductCodes("hws.service.type.vpn",
+                                "hws.resource.type.vpnconnection"),
     # CBR (Cloud Backup and Recovery — AWS Backup). Precio por GB almacenado.
-    "cbr": ProductCodes("hws.service.type.cbr", "hws.resource.type.cbr",
+    "cbr": ProductCodes("hws.service.type.cbr", "hws.resource.type.cbr.vault",
                         size_measure_id=MEASURE_GB),
     # --- Servicios adicionales de la calculadora pública (2026-09-14, lote 2) ---
     # CDN (CloudFront de AWS) — precio por GB transferido.
     "cdn": ProductCodes("hws.service.type.cdn", "hws.resource.type.cdn",
                         size_measure_id=MEASURE_GB),
     # Global Accelerator (AWS Global Accelerator) — precio por GB transferido.
-    "ga": ProductCodes("hws.service.type.ga", "hws.resource.type.accelerator",
+    # El spec que cotizamos (`traffic.ietomex1`) es tráfico, no la instancia del
+    # acelerador: su resource_type es `traffic`. `accelerator` existe, pero es
+    # otro producto y con ese par el spec no se encuentra.
+    "ga": ProductCodes("hws.service.type.ga", "hws.resource.type.traffic",
                        size_measure_id=MEASURE_GB),
     # Workspace (WorkSpaces de AWS) — escritorio VDI por hora.
     "workspace": ProductCodes("hws.service.type.vdi", "hws.resource.type.workspace.desktop"),
@@ -234,6 +265,28 @@ PRODUCTS: dict[str, ProductCodes] = {
                         size_measure_id=MEASURE_GB),
     # DES (Data Express Service — DataSync de AWS) — precio por hora.
     "des": ProductCodes("hws.service.type.des", "hws.resource.type.des"),
+    # --- Servicios de la calculadora pública (2026-10-23, lote 3) -------------
+    # Los carga `scrape_calculator.py` al catálogo local, con precio y —cuando
+    # el servicio se dimensiona por vCPU/RAM— flavors para el resolver. Los
+    # cinco facturan por duración, así que `unit_price` es por hora y el mensual
+    # sale de HOURS_PER_MONTH como en el resto.
+    #
+    # TaurusDB (Aurora MySQL de AWS): instancia + volumen, igual que RDS.
+    "taurusdb": ProductCodes("hws.service.type.taurus",
+                             "hws.resource.type.taurus.vm"),
+    "taurusdb_storage": ProductCodes("hws.service.type.taurus",
+                                     "hws.resource.type.taurus.volume",
+                                     size_measure_id=MEASURE_GB),
+    # RDS for MariaDB (RDS MariaDB de AWS).
+    "mariadb": ProductCodes("hws.service.type.rdsformariadb",
+                            "hws.resource.type.rdsformariadb.vm"),
+    "mariadb_storage": ProductCodes("hws.service.type.rdsformariadb",
+                                    "hws.resource.type.rdsformariadb.volume",
+                                    size_measure_id=MEASURE_GB),
+    # Enterprise Switch: se dimensiona por ancho de banda y pps, no por vCPU,
+    # así que no entra en `flavors` — sólo tiene precio por instancia/hora.
+    "esw": ProductCodes("hws.service.type.esw",
+                        "hws.resource.type.esw.instance"),
 }
 
 
@@ -491,11 +544,36 @@ def _separar_cacheadas(lines: list[QuoteLine], modo: str, period_type: int | Non
     return a_ratear, keys
 
 
+def _resource_types(lines: list[QuoteLine]) -> dict[tuple[str, str], str]:
+    """Mapa (región, spec) -> resource_type según lo que BSS contestó.
+
+    `PRODUCTS` declara un resource_type por **familia**, pero BSS lo resuelve
+    por **spec**, y en RDS no coinciden: `rds.mysql.*` va por
+    `hws.resource.type.rds.vm` y `rds.mssql.spec.*` por
+    `hws.resource.type.rds.instance`. Un solo ProductCodes no puede expresar
+    las dos, así que el tipo se resuelve acá y PRODUCTS queda como default
+    para los specs que el catálogo no conoce.
+
+    Un resource_type inexistente devuelve 400 "Can not find product": esa línea
+    queda sin precio —o cae al catálogo, que fuera del compute no la tiene— y el
+    lote entero se re-ratea línea por línea, así que una sola línea mal mapeada
+    cuesta N requests a BSS en vez de 1.
+    """
+    from .bss_catalog import load_resource_types
+
+    out: dict[tuple[str, str], str] = {}
+    for region in {ln.region for ln in lines if ln.region}:
+        for spec, rt in load_resource_types(region=region).items():
+            out[(region, spec)] = rt
+    return out
+
+
 def _demand_product_infos(lines: list[QuoteLine]) -> list[Any]:
     """Arma los DemandProductInfo. El `id` es la clave de correlación: la
     respuesta devuelve un rating por producto y se machea por ese id."""
     from huaweicloudsdkbssintl.v2 import DemandProductInfo
 
+    tipos = _resource_types(lines)
     out = []
     for i, ln in enumerate(lines):
         codes = PRODUCTS.get(ln.kind)
@@ -505,7 +583,7 @@ def _demand_product_infos(lines: list[QuoteLine]) -> list[Any]:
         out.append(DemandProductInfo(
             id=str(i),
             cloud_service_type=codes.cloud_service_type,
-            resource_type=codes.resource_type,
+            resource_type=tipos.get((ln.region, ln.spec)) or codes.resource_type,
             resource_spec=ln.spec,
             region=ln.region,
             available_zone=ln.availability_zone,
@@ -523,6 +601,7 @@ def _period_product_infos(lines: list[QuoteLine], period_type: int, period_num: 
     """Idem para prepago (mensual/anual)."""
     from huaweicloudsdkbssintl.v2 import PeriodProductInfo
 
+    tipos = _resource_types(lines)
     out = []
     for i, ln in enumerate(lines):
         codes = PRODUCTS.get(ln.kind)
@@ -532,7 +611,7 @@ def _period_product_infos(lines: list[QuoteLine], period_type: int, period_num: 
         out.append(PeriodProductInfo(
             id=str(i),
             cloud_service_type=codes.cloud_service_type,
-            resource_type=codes.resource_type,
+            resource_type=tipos.get((ln.region, ln.spec)) or codes.resource_type,
             resource_spec=ln.spec,
             region=ln.region,
             available_zone=ln.availability_zone,

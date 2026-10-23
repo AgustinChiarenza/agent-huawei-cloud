@@ -109,11 +109,11 @@ _KNOWN_SPECS: list[dict] = [
      "resource_spec": "dds.mongodb.s6.medium.4.repset", "size_measure_id": MEASURE_UNIT},
     # DMS Kafka C6 (MSK).
     {"service_type_code": "hws.service.type.dms",
-     "resource_type_code": "hws.resource.type.kafka",
+     "resource_type_code": "hws.resource.type.dms.platinum",
      "resource_spec": "dms.platinum.c6.kafka", "size_measure_id": MEASURE_UNIT},
     # DMS RabbitMQ C6 (Amazon MQ).
     {"service_type_code": "hws.service.type.dms",
-     "resource_type_code": "hws.resource.type.rabbitmq",
+     "resource_type_code": "hws.resource.type.dms.platinum",
      "resource_spec": "dms.platinum.c6.rabbitmq", "size_measure_id": MEASURE_UNIT},
     # SFS Turbo standard (EFS) — precio por GB/h.
     {"service_type_code": "hws.service.type.sfsturbo",
@@ -146,9 +146,9 @@ _KNOWN_SPECS: list[dict] = [
      "resource_type_code": "hws.resource.type.nosql.vm",
      "resource_spec": "geminidb.redis-geminifs.large.4", "size_measure_id": MEASURE_UNIT},
     # Cloud Search 4 vCPU (OpenSearch).
-    {"service_type_code": "hws.service.type.cloudsearch",
-     "resource_type_code": "hws.resource.type.cloudsearch",
-     "resource_spec": "ess.spec-ac.xlarge.2.v2", "size_measure_id": MEASURE_UNIT},
+    {"service_type_code": "hws.service.type.ess",
+     "resource_type_code": "hws.resource.type.ess.vm",
+     "resource_spec": "ess.spec-4u8g.v2", "size_measure_id": MEASURE_UNIT},
     # DIS general partition (Kinesis).
     {"service_type_code": "hws.service.type.dis",
      "resource_type_code": "hws.resource.type.dis",
@@ -159,27 +159,27 @@ _KNOWN_SPECS: list[dict] = [
      "resource_spec": "uquery.scan", "size_measure_id": MEASURE_GB},
     # LTS log storage (CloudWatch Logs) — precio por GB.
     {"service_type_code": "hws.service.type.lts",
-     "resource_type_code": "hws.resource.type.lts",
+     "resource_type_code": "hws.resource.type.lts.logstorage",
      "resource_spec": "lts.log.storage", "size_measure_id": MEASURE_GB},
     # KMS (Key Management Service).
     {"service_type_code": "hws.service.type.kms",
      "resource_type_code": "hws.resource.type.kms",
      "resource_spec": "kms", "size_measure_id": MEASURE_UNIT},
     # MRS 4 vCPU (EMR).
-    {"service_type_code": "hws.service.type.mrs",
-     "resource_type_code": "hws.resource.type.mrs",
-     "resource_spec": "c6s.xlarge.4.linux.bigdata", "size_measure_id": MEASURE_UNIT},
+    {"service_type_code": "hws.service.type.bigdata",
+     "resource_type_code": "hws.resource.type.bigdata",
+     "resource_spec": "c3.xlarge.4.linux.bigdata", "size_measure_id": MEASURE_UNIT},
     # DRS micro sync (DMS).
     {"service_type_code": "hws.service.type.drs",
      "resource_type_code": "hws.resource.type.drs.vm",
      "resource_spec": "drs.mic.sync", "size_measure_id": MEASURE_UNIT},
     # VPN Gateway s1.
     {"service_type_code": "hws.service.type.vpn",
-     "resource_type_code": "hws.resource.type.vpn",
+     "resource_type_code": "hws.resource.type.vpnconnection",
      "resource_spec": "vpn.s1", "size_measure_id": MEASURE_UNIT},
     # CBR server backup (AWS Backup) — precio por GB.
     {"service_type_code": "hws.service.type.cbr",
-     "resource_type_code": "hws.resource.type.cbr",
+     "resource_type_code": "hws.resource.type.cbr.vault",
      "resource_spec": "vault.backup.server.normal", "size_measure_id": MEASURE_GB},
     # --- Lote 2: servicios adicionales de la calculadora pública (2026-09-14) ---
     # CDN (CloudFront) — precio por GB transferido.
@@ -188,7 +188,7 @@ _KNOWN_SPECS: list[dict] = [
      "resource_spec": "OVERSEAS", "size_measure_id": MEASURE_GB},
     # Global Accelerator — precio por GB transferido.
     {"service_type_code": "hws.service.type.ga",
-     "resource_type_code": "hws.resource.type.accelerator",
+     "resource_type_code": "hws.resource.type.traffic",
      "resource_spec": "traffic.ietomex1", "size_measure_id": MEASURE_GB},
     # Workspace (WorkSpaces) — escritorio VDI.
     {"service_type_code": "hws.service.type.vdi",
@@ -304,12 +304,12 @@ _KNOWN_PRICES: list[dict] = [
      "hourly_price": 0.195, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.dms",
-     "resource_type_code": "hws.resource.type.kafka",
+     "resource_type_code": "hws.resource.type.dms.platinum",
      "resource_spec": "dms.platinum.c6.kafka",
      "hourly_price": 0.041, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.dms",
-     "resource_type_code": "hws.resource.type.rabbitmq",
+     "resource_type_code": "hws.resource.type.dms.platinum",
      "resource_spec": "dms.platinum.c6.rabbitmq",
      "hourly_price": 0.040, "currency": "USD",
      "billing_mode": "on_demand"},
@@ -352,10 +352,10 @@ _KNOWN_PRICES: list[dict] = [
      "resource_spec": "geminidb.redis-geminifs.large.4",
      "hourly_price": 0.274, "currency": "USD",
      "billing_mode": "on_demand"},
-    {"service_type_code": "hws.service.type.cloudsearch",
-     "resource_type_code": "hws.resource.type.cloudsearch",
-     "resource_spec": "ess.spec-ac.xlarge.2.v2",
-     "hourly_price": 0.2051, "currency": "USD",
+    {"service_type_code": "hws.service.type.ess",
+     "resource_type_code": "hws.resource.type.ess.vm",
+     "resource_spec": "ess.spec-4u8g.v2",
+     "hourly_price": 0.231, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.dis",
      "resource_type_code": "hws.resource.type.dis",
@@ -368,7 +368,7 @@ _KNOWN_PRICES: list[dict] = [
      "hourly_price": 0.0055, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.lts",
-     "resource_type_code": "hws.resource.type.lts",
+     "resource_type_code": "hws.resource.type.lts.logstorage",
      "resource_spec": "lts.log.storage",
      "hourly_price": 0.000125, "currency": "USD",
      "billing_mode": "on_demand"},
@@ -377,9 +377,9 @@ _KNOWN_PRICES: list[dict] = [
      "resource_spec": "kms",
      "hourly_price": 0.001388, "currency": "USD",
      "billing_mode": "on_demand"},
-    {"service_type_code": "hws.service.type.mrs",
-     "resource_type_code": "hws.resource.type.mrs",
-     "resource_spec": "c6s.xlarge.4.linux.bigdata",
+    {"service_type_code": "hws.service.type.bigdata",
+     "resource_type_code": "hws.resource.type.bigdata",
+     "resource_spec": "c3.xlarge.4.linux.bigdata",
      "hourly_price": 0.044, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.drs",
@@ -388,12 +388,12 @@ _KNOWN_PRICES: list[dict] = [
      "hourly_price": 0.140, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.vpn",
-     "resource_type_code": "hws.resource.type.vpn",
+     "resource_type_code": "hws.resource.type.vpnconnection",
      "resource_spec": "vpn.s1",
      "hourly_price": 0.0082, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.cbr",
-     "resource_type_code": "hws.resource.type.cbr",
+     "resource_type_code": "hws.resource.type.cbr.vault",
      "resource_spec": "vault.backup.server.normal",
      "hourly_price": 0.000069, "currency": "USD",
      "billing_mode": "on_demand"},
@@ -404,7 +404,7 @@ _KNOWN_PRICES: list[dict] = [
      "hourly_price": 0.023, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.ga",
-     "resource_type_code": "hws.resource.type.accelerator",
+     "resource_type_code": "hws.resource.type.traffic",
      "resource_spec": "traffic.ietomex1",
      "hourly_price": 0.105, "currency": "USD",
      "billing_mode": "on_demand"},
@@ -988,6 +988,54 @@ def load_prices(db_path: str | Path | None = None,
         if spec not in prices:
             prices[spec] = (kp["hourly_price"], kp.get("currency", "USD"))
     return prices
+
+
+def load_resource_types(db_path: str | Path | None = None,
+                        region: str = "") -> dict[str, str]:
+    """Devuelve {resource_spec: resource_type_code} para una región.
+
+    Existe porque el `resource_type` de `PRODUCTS` es por **familia** y BSS lo
+    pide por **spec**, y en varios servicios no coinciden. El caso que lo
+    destapó es RDS: `PRODUCTS["rds"]` declaraba `hws.resource.type.rds`, que no
+    existe — los reales son `.rds.vm` (instancias MySQL/PG/mssql) y
+    `.rds.instance` (specs de licencia de SQL Server). Offline no se notaba
+    porque el catálogo machea sólo por spec; contra BSS en vivo un resource_type
+    inexistente devuelve 400 "Can not find product", esa línea se queda sin
+    precio y, de paso, el lote entero se re-ratea línea por línea (N requests en
+    vez de 1 — ver `rate_on_demand`).
+
+    La tabla `prices` guarda el par que el scrape vio en la API de BSS, así que
+    es la fuente correcta: lo que BSS efectivamente contestó, no lo que
+    supusimos.
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    tipos: dict[str, str] = {}
+    if path.exists():
+        conn = sqlite3.connect(str(path))
+        try:
+            # Scopeado por región a propósito: 58 specs de mssql BYOL tienen
+            # resource_type distinto según la región (`.rds.vm` en una,
+            # `.rds.instance` en otra). Dentro de una región no hay ninguno
+            # ambiguo, así que la clave (región, spec) sí determina el tipo.
+            rows = conn.execute(
+                "SELECT resource_spec, resource_type_code FROM prices "
+                "WHERE region = ? AND resource_type_code IS NOT NULL",
+                (region,),
+            ).fetchall()
+        except sqlite3.Error as e:
+            # Una DB vieja sin la columna no puede romper la cotización: sin
+            # mapa, el caller se queda con el resource_type de PRODUCTS, que es
+            # exactamente el comportamiento que había antes.
+            logger.warning("no se pudo leer resource_type_code del catálogo: %s", e)
+            rows = []
+        finally:
+            conn.close()
+        tipos = {spec: rt for spec, rt in rows if rt}
+    # Mismo merge que load_prices: los specs que sólo viven en _KNOWN_PRICES
+    # también necesitan su resource_type para poder ratearse en vivo.
+    for kp in _KNOWN_PRICES:
+        tipos.setdefault(kp["resource_spec"], kp["resource_type_code"])
+    return tipos
 
 
 def load_flavors(db_path: str | Path | None = None,

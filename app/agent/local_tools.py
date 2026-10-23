@@ -247,6 +247,8 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                      "waf_dedicated", "vpn_gateway", "cdn", "ga", "workspace", "eg",
                      "hss", "sdrs", "apm", "cdm", "cfw", "servicestage",
                      "image_rec", "cbs", "ddm", "vod", "des",
+                     "taurusdb", "taurusdb_storage", "mariadb",
+                     "mariadb_storage", "css_storage", "esw",
                      "passthrough"],
             "description": (
                 "Tipo de item. ecs=instancia, evs=disco, nat=nat gateway, "
@@ -273,6 +275,11 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
                 "cfw=Cloud Firewall, servicestage=Elastic Beanstalk, "
                 "image_rec=Rekognition, cbs=Lex, ddm=Distributed DB Middleware, "
                 "vod=MediaConvert por GB, des=DataSync, "
+                "taurusdb=Aurora MySQL, taurusdb_storage=volumen de "
+                "TaurusDB (GB), mariadb=RDS MariaDB, "
+                "mariadb_storage=volumen de MariaDB (GB), "
+                "css_storage=volumen de Cloud Search (GB), "
+                "esw=Enterprise Switch, "
                 "passthrough=sin equivalente directo. "
                 "IMPORTANTE: S3 egress y data transfer van como obs_bw (por GB), "
                 "NO como eip_bw (que es Mbps de ancho de banda asignado). "
@@ -514,7 +521,9 @@ def definiciones() -> list[dict]:
                 "26. ModelArts (kind=modelarts): SageMaker. Cotizable ($0.571/h CPU 8u).\n"
                 "27. GaussDB (kind=gaussdb): Aurora. Cotizable ($0.344/h 4vCPU HA).\n"
                 "28. GeminiDB (kind=geminidb): DynamoDB. Cotizable ($0.274/h 8GB).\n"
-                "29. Cloud Search (kind=css): OpenSearch. Cotizable ($0.2051/h 4vCPU).\n"
+                "29. Cloud Search (kind=css): OpenSearch. Cotizable ($0.231/h 4vCPU).\n"
+                "    Su volumen (kind=css_storage): cotizable por GB "
+                "($0.000614/h/GB), mandá size en GB.\n"
                 "30. DIS (kind=dis): Kinesis. Cotizable ($0.0117/h partition).\n"
                 "31. DLI (kind=dli): Athena serverless. Cotizable por GB ($0.0055/GB), mandá size en GB.\n"
                 "32. LTS (kind=lts): CloudWatch Logs. Cotizable por GB ($0.000125/GB), mandá size en GB.\n"
@@ -538,6 +547,11 @@ def definiciones() -> list[dict]:
                 "50. DDM (kind=ddm): Distributed DB Middleware. Cotizable ($0.360/h por nodo).\n"
                 "51. VOD (kind=vod): MediaConvert. Cotizable por GB ($0.0021/GB), mandá size en GB.\n"
                 "52. DES (kind=des): DataSync. Cotizable ($0.040/h).\n"
+                "53. TaurusDB (kind=taurusdb): Aurora MySQL. Cotizable ($0.26/h 4vCPU).\n"
+                "    Su volumen (kind=taurusdb_storage): por GB ($0.0004/h/GB), mandá size en GB.\n"
+                "54. RDS for MariaDB (kind=mariadb): Cotizable ($0.29/h 2vCPU HA).\n"
+                "    Su volumen (kind=mariadb_storage): por GB ($0.00048/h/GB), mandá size en GB.\n"
+                "55. Enterprise Switch (kind=esw): Cotizable ($7.50/h medium HA).\n"
                 "NUNCA inventes precios de memoria ni URLs. Siempre llamá esta "
                 "tool para generar el Excel. Si la respuesta trae `excel_url`, "
                 "pasale ese link al usuario tal cual vino."

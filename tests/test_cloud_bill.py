@@ -623,7 +623,7 @@ def test_css_va_a_cotizables():
     cot, pas, nc = build_quote_lines(items, "la-south-2")
     assert len(cot) == 1
     assert cot[0].kind == "css"
-    assert cot[0].spec == "ess.spec-ac.xlarge.2.v2"
+    assert cot[0].spec == "ess.spec-4u8g.v2"
 
 
 def test_dis_va_a_cotizables():

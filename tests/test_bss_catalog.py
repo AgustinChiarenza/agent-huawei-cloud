@@ -20,6 +20,7 @@ from app.bss_catalog import (
     catalog_stats,
     load_flavors,
     load_prices,
+    load_resource_types,
     save_catalog,
 )
 
@@ -57,6 +58,18 @@ def _sample_catalog():
             {"resource_spec": "GPSSD", "service_type_code": "hws.service.type.ebs",
              "resource_type_code": "hws.resource.type.volume",
              "region": "la-south-2", "hourly_price": 0.0001, "currency": "USD",
+             "billing_mode": "on_demand"},
+            # Los dos RDS están para que se vea el caso que rompía: misma
+            # familia, resource_type distinto según el spec.
+            {"resource_spec": "rds.mysql.n1.large.2.ha",
+             "service_type_code": "hws.service.type.rds",
+             "resource_type_code": "hws.resource.type.rds.vm",
+             "region": "la-south-2", "hourly_price": 0.21, "currency": "USD",
+             "billing_mode": "on_demand"},
+            {"resource_spec": "rds.mssql.spec.n1.web.large.2",
+             "service_type_code": "hws.service.type.rds",
+             "resource_type_code": "hws.resource.type.rds.instance",
+             "region": "la-south-2", "hourly_price": 0.34, "currency": "USD",
              "billing_mode": "on_demand"},
         ],
         "flavors": [
@@ -173,7 +186,7 @@ def test_catalog_stats():
         assert stats["services"] == 2
         assert stats["resource_types"] == 2
         assert stats["specs"] == 2
-        assert stats["prices"] == 2
+        assert stats["prices"] == len(_sample_catalog()["prices"])
         assert stats["flavors"] == 2
         assert "la-south-2" in stats["regions"]
     finally:
@@ -192,7 +205,7 @@ def test_save_no_duplica_reemplaza():
         conn = sqlite3.connect(path)
         n = conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
         conn.close()
-        assert n == 2  # no se duplicó
+        assert n == len(_sample_catalog()["prices"])  # no se duplicó
     finally:
         os.unlink(path)
 
@@ -293,3 +306,37 @@ def test_una_cotizacion_rateada_desde_el_catalogo_local_no_se_rotula_bss(tmp_pat
     assert all(ln.source == "catalog_db" for ln in r.lines)
     assert r.source == "catalog_db"
     assert "catalog_db" in quote_export._SOURCE_LABEL  # el pie del Excel lo sabe rotular
+
+
+# --- resource_type por spec -------------------------------------------------
+
+
+def test_el_resource_type_sale_del_spec_y_no_de_la_familia(tmp_path):
+    """`PRODUCTS["rds"]` declaraba `hws.resource.type.rds`, que no existe en BSS.
+    Los reales son dos y dependen del spec: `rds.mysql.*` va por `.rds.vm` y
+    `rds.mssql.spec.*` por `.rds.instance`. Con un solo resource_type por
+    familia, una de las dos siempre volvía 400 "Can not find product" y se
+    quedaba sin precio."""
+    db = tmp_path / "test.db"
+    save_catalog(_sample_catalog(), str(db))
+    tipos = load_resource_types(str(db), region="la-south-2")
+    assert tipos["rds.mysql.n1.large.2.ha"] == "hws.resource.type.rds.vm"
+    assert tipos["rds.mssql.spec.n1.web.large.2"] == "hws.resource.type.rds.instance"
+
+
+def test_los_specs_conocidos_sin_db_igual_traen_su_resource_type(tmp_path):
+    """Los servicios que BSS no ratea viven sólo en `_KNOWN_PRICES`. Si el mapa
+    no los mergeara, quedarían sin resource_type justo cuando sí hay
+    credenciales y se intenta ratear en vivo."""
+    tipos = load_resource_types(str(tmp_path / "no-existe.db"), region="la-south-2")
+    assert tipos  # no vuelve vacío por no haber DB
+    assert tipos["waf.cloud.professional"] == "hws.resource.type.waf"
+
+
+def test_un_spec_que_el_catalogo_no_conoce_no_inventa_resource_type(tmp_path):
+    """Tiene que devolver None para que el caller caiga al default de PRODUCTS,
+    en vez de que el llamador reciba algo que parezca válido."""
+    db = tmp_path / "test.db"
+    save_catalog(_sample_catalog(), str(db))
+    tipos = load_resource_types(str(db), region="la-south-2")
+    assert tipos.get("spec.que.no.existe") is None
