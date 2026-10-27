@@ -340,3 +340,34 @@ def test_un_spec_que_el_catalogo_no_conoce_no_inventa_resource_type(tmp_path):
     save_catalog(_sample_catalog(), str(db))
     tipos = load_resource_types(str(db), region="la-south-2")
     assert tipos.get("spec.que.no.existe") is None
+
+
+def test_los_cuatro_tiers_del_nat_tienen_precio():
+    """El catálogo tenía sólo `natgateway_small`, así que un NAT mediano o
+    grande no se podía cotizar. Los precios salen de la calculadora dividido
+    24, porque el NAT público publica el precio por día."""
+    from app.bss_catalog import _KNOWN_PRICES
+
+    nat = {p["resource_spec"]: p["hourly_price"] for p in _KNOWN_PRICES
+           if p["resource_type_code"] == "hws.resource.type.natgateway"}
+    assert set(nat) == {"natgateway_small", "natgateway_middle",
+                        "natgateway_large", "natgateway_xlarge"}
+    # 2.438/24 es exactamente lo que BSS ratea para small: la conversión está
+    # verificada contra el rating real, no estimada.
+    assert nat["natgateway_small"] == 2.438 / 24
+    # Y los tamaños tienen que quedar ordenados: un middle más caro que un
+    # large sería un número mal copiado.
+    assert (nat["natgateway_small"] < nat["natgateway_middle"]
+            < nat["natgateway_large"] < nat["natgateway_xlarge"])
+
+
+def test_los_tiers_del_nat_estan_en_specs_y_en_precios():
+    """Un spec con precio pero sin entrada en `_KNOWN_SPECS` no lo encuentra el
+    resolver; al revés, queda sin ratear."""
+    from app.bss_catalog import _KNOWN_PRICES, _KNOWN_SPECS
+
+    specs = {s["resource_spec"] for s in _KNOWN_SPECS
+             if s["resource_type_code"] == "hws.resource.type.natgateway"}
+    precios = {p["resource_spec"] for p in _KNOWN_PRICES
+               if p["resource_type_code"] == "hws.resource.type.natgateway"}
+    assert specs == precios

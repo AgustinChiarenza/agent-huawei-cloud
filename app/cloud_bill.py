@@ -12,6 +12,7 @@ directo en Huawei va como passthrough con el costo original y una nota.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from .quote_pricing import (
@@ -136,16 +137,22 @@ def build_quote_lines(items: list[BillItem], region: str,
             ))
         elif item.kind == "nat":
             cotizables.append(QuoteLine(
-                kind="nat", spec="nat", region=region,
+                kind="nat",
+                spec=_tier_spec(item.spec, _NAT_TIERS, "natgateway_small"),
+                region=region,
                 qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
         elif item.kind == "nat_data":
-            cotizables.append(QuoteLine(
-                kind="nat_data", spec="nat", region=region,
-                size=int(item.size or 0), label=item.label,
-                source_cost=item.source_cost, source_ref=item.source_ref,
-            ))
+            # El NAT de Huawei se cobra sólo por hora según el tamaño: el
+            # urlPath `nat` de la calculadora tiene `natgateway` y `privatenat`
+            # y ningún producto de tráfico. AWS sí cobra los GB procesados
+            # ($0.045/GB), así que esta línea es un ahorro, no un costo: va en
+            # $0 con la explicación, y antes pedía un spec `"nat"` inexistente
+            # que la dejaba sin precio sin decir por qué.
+            _add_sin_cargo(passthrough, item, region,
+                           "Huawei NAT Gateway does not bill processed GB "
+                           "(hourly fee only)")
         elif item.kind == "eip":
             cotizables.append(QuoteLine(
                 kind="eip", spec="5_bgp", region=region,
@@ -172,7 +179,10 @@ def build_quote_lines(items: list[BillItem], region: str,
             ))
         elif item.kind == "cce":
             cotizables.append(QuoteLine(
-                kind="cce", spec="cce", region=region,
+                kind="cce",
+                spec=_tier_spec(item.spec, _CCE_TIERS, "cce.s1.small",
+                                _CCE_SPEC_COMPLETO),
+                region=region,
                 qty=item.qty, label=item.label, note=item.note,
                 source_cost=item.source_cost, source_ref=item.source_ref,
             ))
@@ -684,6 +694,80 @@ def build_quote_lines(items: list[BillItem], region: str,
             _add_not_covered(not_covered, item, region)
 
     return cotizables, passthrough, not_covered
+
+
+_NAT_TIERS = {"small": "natgateway_small", "middle": "natgateway_middle",
+              "medium": "natgateway_middle", "large": "natgateway_large",
+              "xlarge": "natgateway_xlarge"}
+
+_CCE_TIERS = {"small": "cce.s1.small", "medium": "cce.s1.medium",
+              "middle": "cce.s1.medium", "large": "cce.s1.large",
+              "xlarge": "cce.s1.xlarge"}
+
+# Un spec de CCE que ya viene completo se respeta tal cual. Sin esto, el match
+# por substring de `_tier_spec` degrada silenciosamente la familia:
+# `cce.s2.xlarge` contiene "xlarge" y salía cotizado como `cce.s1.xlarge`
+# —$795.70 en vez de $2387.10, menos de un tercio del precio real. El dict de
+# tiers sólo mapea la familia default (s1), porque del bill de AWS no sale la
+# familia; pero si el spec la trae, manda el spec. El NAT no necesita esto: sus
+# cuatro tiers son todo el catálogo y ya están en `_NAT_TIERS.values()`.
+_CCE_SPEC_COMPLETO = re.compile(r"cce\.[a-z][0-9]\.[a-z0-9]+")
+
+
+def _tier_spec(spec: str, tiers: dict[str, str], default: str,
+               completo: re.Pattern[str] | None = None) -> str:
+    """Resuelve el spec de un servicio que se vende por tamaño.
+
+    Las dos ramas que usan esto mandaban un spec fijo —`"nat"` y `"cce"`— que
+    no existe en ningún catálogo ni en BSS: la línea volvía sin precio y, en
+    vivo, BSS contesta 400 "Can not find product". NAT Gateway y CCE aparecen
+    en casi toda factura de AWS, así que eran dos agujeros grandes.
+
+    Acepta lo que el agente manda de verdad: el código completo
+    (`natgateway_middle`, `cce.s2.xlarge`), el tamaño suelto (`medium`), o algo
+    que lo contenga ("NAT Gateway medium"). Si no reconoce nada, devuelve el
+    tier más chico, que es el equivalente conservador: ni NAT Gateway ni EKS
+    tienen tamaños en AWS, así que del bill de origen no sale cuál pedir.
+
+    `completo` es el patrón del spec ya armado y se chequea **antes** del match
+    por substring, que es lo único que mira el tamaño y se come la familia.
+
+    Ojo con el NAT: el tamaño del medio se llama `middle`, no `medium`, y un
+    LLM manda `medium` nueve de cada diez veces.
+    """
+    s = (spec or "").strip().lower()
+    if s in tiers.values():
+        return s
+    if completo is not None and completo.fullmatch(s):
+        return s
+    if s in tiers:
+        return tiers[s]
+    # "NAT Gateway xlarge" → xlarge. Del más largo al más corto para que
+    # `xlarge` no matchee como `large`.
+    for nombre in sorted(tiers, key=len, reverse=True):
+        if nombre in s:
+            return tiers[nombre]
+    return default
+
+
+def _add_sin_cargo(out: list[QuoteLine], item: BillItem, region: str,
+                   motivo: str) -> None:
+    """Una línea que Huawei no cobra: entra en $0, no con el costo de origen.
+
+    No es `_add_passthrough`, que copia el costo de la factura de origen: eso
+    metería el cargo de AWS dentro del total de Huawei y lo haría ver más caro
+    de lo que es. Tampoco es `_add_not_covered`, que se lee como un hueco de la
+    cotización cuando en realidad es un ahorro. El `source_cost` se conserva
+    para que la reconciliación muestre la diferencia.
+    """
+    out.append(QuoteLine(
+        kind="passthrough", spec=item.spec or "n/a", region=region,
+        qty=item.qty, size=int(item.size) if item.size is not None else None,
+        label=item.label,
+        amount=0.0, currency="USD", source="cloud_bill",
+        note=(f"{item.note} — {motivo}" if item.note else motivo),
+        source_cost=item.source_cost, source_ref=item.source_ref,
+    ))
 
 
 def _add_passthrough(out: list[QuoteLine], item: BillItem, region: str) -> None:

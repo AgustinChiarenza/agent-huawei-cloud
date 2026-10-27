@@ -58,6 +58,14 @@ inventado:*
 *Precio 0 en la calculadora:* `roma|roma.platform`, `ugo|ugo.task`,
 `sa|secmaster.typical`.
 
+*El precio no es por hora aunque el factor diga `duration`:* el NAT **público**
+(`natgateway|natgateway_*`) manda el precio por **día** — $2.438 para
+`natgateway_small`, cuando BSS ratea ese mismo spec a $0.10158333/h, que es
+2.438/24 exacto. `_horario_coherente` lo rechaza solo (relación 31x contra su
+plan mensual), así que no está en `SERVICIOS` a propósito: sus cuatro tiers
+viven en `_KNOWN_PRICES` con la conversión hecha. El NAT **privado** sí es
+horario y se scrapea normal.
+
 Sumar los de unidad distinta requiere que `QuoteLine` sepa expresar "precio
 por X", que hoy no sabe.
 
@@ -203,6 +211,14 @@ SERVICIOS: dict[str, Servicio] = {
         "ga_accelerator", "ga", "hws.service.type.ga",
         "hws.resource.type.accelerator", con_flavor=False),
 
+    # CCE (EKS de AWS). El catálogo tenía 4 tiers de los 12 que ofrece la
+    # calculadora, y para los 4 que están los precios coinciden **exacto**
+    # (s1.small 0.12, s1.medium 0.23, s2.medium 0.68, s2.large 1.33), así que
+    # scrapearlo agrega los que faltan sin pisar nada con otro número.
+    "cce": Servicio(
+        "cce", "cce", "hws.service.type.cce",
+        "hws.resource.type.cce.cluster", con_flavor=False),
+
     # --- Lote 2: sólo el volumen -----------------------------------------------
     # Estos cinco cargan únicamente storage: la instancia ya está en el catálogo
     # desde BSS y es el precio que la cuenta paga, no el de lista.
@@ -231,15 +247,58 @@ def _numero(valor: Any) -> float | None:
     return float(m.group(1)) if m else None
 
 
+def _mensual(entry: dict) -> float | None:
+    """El plan MONTHLY de un período, que sirve para validar el on-demand."""
+    for p in entry.get("planList") or []:
+        if (p.get("billingMode") == "MONTHLY"
+                and p.get("periodNum") in (1, None) and p.get("amount")):
+            return float(p["amount"])
+    return None
+
+
+def _horario_coherente(amount: float, mensual: float | None) -> bool:
+    """¿`amount` puede ser un precio por hora, comparado con el plan mensual?
+
+    Existe porque el factor `duration` **no** garantiza que el precio sea por
+    hora: el NAT público lo declara con factor `duration` y manda el precio por
+    **día** ($2.438, cuando BSS ratea el mismo spec a $0.10158333/h — 2.438/24
+    exacto). Scrapearlo como horario mete un error de 24x que ninguna prueba
+    offline detecta, porque el número entra al catálogo y sale de ahí igual.
+
+    El pay-per-use sale más caro que el prepago mensual, y esa relación es
+    estable: medida en los 19 servicios ya cargados, `amount * 730 / mensual`
+    cae entre 1.00 y 2.31 (el grueso en 1.521). Un precio por día daría 24x eso
+    y uno por segundo, 3600x. La banda [0.5, 5.0] deja pasar todo lo legítimo
+    con margen y voltea los errores de orden de magnitud; el NAT público da
+    31.06 y queda afuera.
+
+    Sin plan mensual no hay con qué comparar y se acepta: es el caso de
+    rds_proxy, cse, nat_private, apig, waf_dedicated, ga_accelerator y el
+    snapshot de EVS, todos verificados a mano contra su precio de lista.
+    """
+    if not mensual:
+        return True
+    return 0.5 <= (amount * 730.0) / mensual <= 5.0
+
+
 def _on_demand(entry: dict) -> dict | None:
     """El plan ONDEMAND facturado por duración. Los MONTHLY/YEARLY son prepagos
     (el cotizador los deriva) y los de otra unidad no son precio por hora."""
+    mensual = _mensual(entry)
     for p in entry.get("planList") or []:
         if p.get("billingMode") != "ONDEMAND" or p.get("amount") is None:
             continue
         factor = str(p.get("usageFactor") or "duration").lower()
-        if factor in _FACTORES_HORARIOS:
-            return p
+        if factor not in _FACTORES_HORARIOS:
+            continue
+        if not _horario_coherente(float(p["amount"]), mensual):
+            logger.warning(
+                "%s: $%s no parece un precio por hora (el plan mensual es $%s, "
+                "relación %.1fx) — spec descartado",
+                entry.get("resourceSpecCode"), p["amount"], mensual,
+                float(p["amount"]) * 730.0 / mensual)
+            continue
+        return p
     return None
 
 

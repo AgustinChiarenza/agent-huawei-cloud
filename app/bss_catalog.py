@@ -82,10 +82,20 @@ _KNOWN_SPECS: list[dict] = [
     {"service_type_code": "hws.service.type.elb",
      "resource_type_code": "hws.resource.type.elbv2",
      "resource_spec": "elbv2.basic.default", "size_measure_id": MEASURE_UNIT},
-    # NAT Gateway small (equivalente de NAT Gateway de AWS).
+    # NAT Gateway (equivalente de NAT Gateway de AWS). Cuatro tamaños por
+    # cantidad de conexiones; ojo que el mediano se llama `middle`, no `medium`.
     {"service_type_code": "hws.service.type.natgateway",
      "resource_type_code": "hws.resource.type.natgateway",
      "resource_spec": "natgateway_small", "size_measure_id": MEASURE_UNIT},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_middle", "size_measure_id": MEASURE_UNIT},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_large", "size_measure_id": MEASURE_UNIT},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_xlarge", "size_measure_id": MEASURE_UNIT},
     # Enterprise Router attachment (equivalente de Transit Gateway).
     {"service_type_code": "hws.service.type.er",
      "resource_type_code": "hws.resource.type.er.attachment",
@@ -271,10 +281,32 @@ _KNOWN_PRICES: list[dict] = [
      "resource_spec": "elbv2.basic.default",
      "hourly_price": 0.053, "currency": "USD",
      "billing_mode": "on_demand"},
+    # El NAT público es el único servicio donde la calculadora manda el precio
+    # por DÍA con factor `duration`. La división por 24 no es una estimación:
+    # 2.438/24 = 0.10158333…, que es exactamente lo que BSS ratea para
+    # `natgateway_small`. Los otros tres tiers salen de la misma respuesta
+    # (middle 4.572, large 8.991, xlarge 15.849) y se convierten igual.
+    # Por eso el NAT público no está en `scrape_calculator.SERVICIOS`: su guard
+    # `_horario_coherente` lo rechazaría, y con razón.
     {"service_type_code": "hws.service.type.natgateway",
      "resource_type_code": "hws.resource.type.natgateway",
      "resource_spec": "natgateway_small",
      "hourly_price": 2.438 / 24, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_middle",
+     "hourly_price": 4.572 / 24, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_large",
+     "hourly_price": 8.991 / 24, "currency": "USD",
+     "billing_mode": "on_demand"},
+    {"service_type_code": "hws.service.type.natgateway",
+     "resource_type_code": "hws.resource.type.natgateway",
+     "resource_spec": "natgateway_xlarge",
+     "hourly_price": 15.849 / 24, "currency": "USD",
      "billing_mode": "on_demand"},
     {"service_type_code": "hws.service.type.er",
      "resource_type_code": "hws.resource.type.er.attachment",

@@ -334,3 +334,58 @@ def test_el_volumen_de_cada_servicio_tambien_es_cotizable(kind):
         pytest.skip(f"{kind} no tiene volumen")
     kinds = [k for k, c in PRODUCTS.items() if c.resource_type == svc.volume_type]
     assert kinds, f"no hay kind en PRODUCTS para {svc.volume_type}"
+
+
+# --- El precio por día del NAT público --------------------------------------
+
+
+def test_un_precio_por_dia_no_entra_como_horario():
+    """El NAT público declara factor `duration` y manda el precio por DÍA:
+    $2.438 para `natgateway_small`, cuando BSS ratea ese spec a $0.10158333/h
+    (2.438/24 exacto). Scrapearlo como horario mete un 24x que ninguna prueba
+    offline ve, porque el número entra al catálogo y sale de ahí igual. El plan
+    mensual del mismo spec es lo que lo delata: 2.438 * 730 / 57.3 = 31x.
+    """
+    entry = {"resourceSpecCode": "natgateway_small",
+             "resourceType": "hws.resource.type.natgateway",
+             "planList": [
+                 {"billingMode": "MONTHLY", "periodNum": 1, "amount": 57.3},
+                 {"billingMode": "ONDEMAND", "usageFactor": "duration",
+                  "amount": 2.438},
+             ]}
+    assert sc._on_demand(entry) is None
+
+
+def test_un_precio_horario_pasa_el_guard():
+    """El mismo chequeo no puede voltear lo legítimo: medido en los servicios
+    ya cargados, `amount * 730 / mensual` cae entre 1.00 y 2.31 — CCE da
+    exactamente 1.521 (0.12 * 730 / 57.6)."""
+    entry = {"resourceSpecCode": "cce.s1.small",
+             "resourceType": "hws.resource.type.cce.cluster",
+             "planList": [
+                 {"billingMode": "MONTHLY", "periodNum": 1, "amount": 57.6},
+                 {"billingMode": "ONDEMAND", "usageFactor": "duration",
+                  "amount": 0.12},
+             ]}
+    plan = sc._on_demand(entry)
+    assert plan is not None and plan["amount"] == 0.12
+
+
+def test_sin_plan_mensual_el_guard_no_descarta():
+    """Varios servicios sólo tienen on-demand (rds_proxy, cse, nat_private,
+    apig, waf_dedicated, ga_accelerator, el snapshot de EVS). Sin mensual no hay
+    con qué comparar y descartarlos sería peor que aceptarlos: se verificaron a
+    mano contra su precio de lista."""
+    entry = {"resourceSpecCode": "privatenat_small",
+             "resourceType": "hws.resource.type.privatenat",
+             "planList": [{"billingMode": "ONDEMAND", "usageFactor": "duration",
+                           "amount": 0.102}]}
+    plan = sc._on_demand(entry)
+    assert plan is not None and plan["amount"] == 0.102
+
+
+def test_el_nat_publico_no_se_scrapea():
+    """Queda fuera de SERVICIOS a propósito: el guard lo rechazaría y sus
+    cuatro tiers viven en `_KNOWN_PRICES` con la conversión /24 hecha."""
+    tipos = {s.instance_type for s in sc.SERVICIOS.values()}
+    assert "hws.resource.type.natgateway" not in tipos

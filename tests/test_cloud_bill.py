@@ -87,11 +87,26 @@ def test_build_lines_nat():
 
 
 def test_build_lines_nat_data():
-    """NAT data va a cotizables con size en GB."""
-    items = [BillItem(kind="nat_data", label="NAT data", size=2395.27)]
-    cotizables, _, _ = build_quote_lines(items, "la-south-2")
-    assert cotizables[0].kind == "nat_data"
-    assert cotizables[0].size == 2395
+    """NAT data NO va a cotizables: Huawei no cobra los GB que procesa el NAT.
+
+    Este test afirmaba lo contrario, y la línea nunca cotizó igual porque el
+    spec era `"nat"`, que no existe. Ponerle un spec real habría sido peor: el
+    kind ratea por GB (`size_measure_id=MEASURE_GB`) contra
+    `hws.resource.type.natgateway`, que se cobra por gateway y por hora, así que
+    2395 GB * $0.1016/h daría ~$178k/mes de un cargo que no existe.
+
+    El urlPath `nat` de la calculadora sólo tiene `natgateway` y `privatenat`:
+    no hay producto de tráfico. El egress ya se cobra por el ancho de banda de
+    la EIP (kind=eip_bw), que se cotiza aparte. El cargo de AWS ($0.045/GB) es
+    entonces un ahorro, y la línea sale en $0 con la nota.
+    """
+    items = [BillItem(kind="nat_data", label="NAT data", size=2395.27,
+                      source_cost=108.0)]
+    cotizables, passthrough, no_cubiertos = build_quote_lines(items, "la-south-2")
+    assert not cotizables and not no_cubiertos
+    assert passthrough[0].size == 2395
+    assert passthrough[0].amount == 0.0
+    assert passthrough[0].source_cost == 108.0
 
 
 def test_build_lines_eip():
@@ -941,3 +956,104 @@ def test_los_volumenes_del_lote_2_viajan_con_el_tamano():
                       source_cost=5.0, source_ref="row 2")]
     cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
     assert [ln.size for ln in cotizables] == [500, 2000]
+
+
+# --- NAT y CCE: specs que no existian ---------------------------------------
+
+
+def test_el_nat_pide_un_spec_que_existe():
+    """Mandaba `spec="nat"`, que no está en el catálogo ni en BSS: la línea
+    volvía sin precio y en vivo BSS contesta 400. Es la línea de NAT Gateway,
+    que aparece en casi toda factura de AWS."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="nat", label="NAT Gateway", qty=1,
+                      source_cost=70.0, source_ref="row 1")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+    assert cotizables[0].spec == "natgateway_small"
+
+
+def test_el_cce_pide_un_spec_que_existe():
+    """Mismo caso: `spec="cce"` no existe. Los tiers son `cce.s1.small` y
+    compañía."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="cce", label="EKS cluster", qty=1,
+                      source_cost=73.0, source_ref="row 1")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+    assert cotizables[0].spec == "cce.s1.small"
+
+
+def test_el_tier_del_medio_del_nat_se_llama_middle():
+    """Huawei lo llama `natgateway_middle` y cualquiera —el agente incluido—
+    escribe `medium`. Si no se traduce, el spec no existe y la línea no
+    cotiza."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="nat", label="NAT", spec="medium", source_cost=0,
+                      source_ref="row 1"),
+             BillItem(kind="nat", label="NAT", spec="NAT Gateway xlarge",
+                      source_cost=0, source_ref="row 2"),
+             BillItem(kind="nat", label="NAT", spec="natgateway_large",
+                      source_cost=0, source_ref="row 3")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+    assert [ln.spec for ln in cotizables] == [
+        "natgateway_middle", "natgateway_xlarge", "natgateway_large"]
+
+
+def test_xlarge_no_se_confunde_con_large():
+    """`"large" in "xlarge"` es verdadero: buscando de más corto a más largo,
+    un xlarge caía en large y se cotizaba la mitad."""
+    from app.cloud_bill import _CCE_TIERS, _NAT_TIERS, _tier_spec
+
+    assert _tier_spec("xlarge", _NAT_TIERS, "natgateway_small") == "natgateway_xlarge"
+    assert _tier_spec("cluster xlarge", _CCE_TIERS, "cce.s1.small") == "cce.s1.xlarge"
+
+
+def test_una_familia_de_cce_distinta_de_s1_no_se_degrada():
+    """El dict de tiers sólo mapea la familia s1, así que el match por substring
+    agarraba el tamaño y tiraba la familia: `cce.s2.xlarge` ($3.27/h) salía
+    cotizado como `cce.s1.xlarge` ($1.09/h), menos de un tercio."""
+    from app.cloud_bill import _CCE_SPEC_COMPLETO, _CCE_TIERS, _tier_spec
+
+    for spec in ("cce.s2.xlarge", "cce.t2.medium", "cce.s2.small"):
+        assert _tier_spec(spec, _CCE_TIERS, "cce.s1.small",
+                          _CCE_SPEC_COMPLETO) == spec
+    # Un tamaño suelto sigue cayendo en s1: del bill de AWS no sale la familia.
+    assert _tier_spec("xlarge", _CCE_TIERS, "cce.s1.small",
+                      _CCE_SPEC_COMPLETO) == "cce.s1.xlarge"
+
+
+def test_el_cce_completo_llega_entero_a_la_linea():
+    """El cortocircuito tiene que estar en la rama de `build_quote_lines`, no
+    sólo en el helper: pasar el patrón es lo que se olvidó la primera vez."""
+    items = [BillItem(kind="cce", label="EKS prod", spec="cce.s2.xlarge")]
+    cotizables, _, _ = build_quote_lines(items, "la-south-2", _resolver_dummy)
+
+    assert [ln.spec for ln in cotizables] == ["cce.s2.xlarge"]
+
+
+def test_un_tamano_que_no_se_entiende_cae_al_mas_chico():
+    """Ni NAT Gateway ni EKS tienen tamaños en AWS, así que del bill de origen
+    no sale cuál pedir: el default tiene que ser el conservador, no un error."""
+    from app.cloud_bill import _NAT_TIERS, _tier_spec
+
+    assert _tier_spec("", _NAT_TIERS, "natgateway_small") == "natgateway_small"
+    assert _tier_spec("gigante", _NAT_TIERS, "natgateway_small") == "natgateway_small"
+
+
+def test_los_gb_del_nat_no_se_cobran_y_la_linea_sale_en_cero():
+    """Huawei cobra el NAT sólo por hora; AWS cobra además $0.045/GB. La línea
+    tiene que salir en $0 —no con el costo de AWS, que inflaría el total de
+    Huawei— y con la nota, para que se vea como el ahorro que es."""
+    from app.cloud_bill import build_quote_lines
+
+    items = [BillItem(kind="nat_data", label="NAT data processing", size=5000,
+                      source_cost=225.0, source_ref="row 1")]
+    cotizables, passthrough, no_cubiertos = build_quote_lines(
+        items, "la-south-2", _resolver_dummy)
+    assert not cotizables and not no_cubiertos
+    assert len(passthrough) == 1
+    assert passthrough[0].amount == 0.0
+    assert passthrough[0].source_cost == 225.0     # el ahorro queda a la vista
+    assert "does not bill processed GB" in passthrough[0].note
