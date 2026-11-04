@@ -2,6 +2,7 @@
 // Vista "Solución" — página long-form de explicación. Show/hide + ejemplos.
 // =========================================================================
 import { EXAMPLES, loadExample } from "./agents.js";
+import { initArchitecture, architectureStats } from "./architecture.js";
 import { esc } from "./dom.js";
 import { highlightHcl } from "./render.js";
 import { tfMark, bolt, shield, cloud, refresh, file as fileIcon } from "./icons.js";
@@ -57,9 +58,13 @@ function build() {
         <p>AK/SK credentials are entered at login and injected into the pipeline via environment (<code>TF_VAR_*</code>). The copilot <strong>never</strong> writes them into <code>.tf</code> code or persists them to disk: they live only in the backend session. Real resource mutation always goes through Terraform plan/apply — the MCP is read-only by hard allowlist.</p>
       </section>
 
-      <section class="sol-block">
+      <section class="sol-block is-wide">
         <div class="sol-head"><span class="sol-ico">${cloud(20)}</span><h2>Architecture</h2></div>
-        <p>FastAPI backend orchestrating <strong>MaaS</strong> (glm-5.2) + <strong>MCP Terraform</strong> (registry) + <strong>MCP hwc-ops</strong> (live + BSS) + Huawei Cloud SDK (<strong>CloudEye/CES</strong> metrics, <strong>RMS</strong> inventory). The frontend is vanilla JS with hand-rolled SVG charts. Everything runs in a single <code>docker compose</code> network.</p>
+        <p>Every block below is a module that exists, and the numbers on them are read from
+          that code at load time — not written into this page. Click any block for what it
+          does, how it does it and the file behind it, or take the guided tour.</p>
+        <div class="arch-kpis" id="arch-kpis"></div>
+        <div class="arch" id="architecture"></div>
       </section>
 
       <section class="sol-block">
@@ -94,7 +99,28 @@ function build() {
         p.classList.toggle("active", p.dataset.solPanel === name));
     });
   });
+  // El diagrama se monta después del innerHTML — necesita sus nodos en el DOM.
+  // No se await-ea: si la llamada tarda o falla, el resto de la página ya está
+  // armado y el diagrama se resuelve solo con su propio aviso.
+  initArchitecture(document.getElementById("architecture")).then(paintKpis);
   built = true;
+}
+
+/** Los KPIs, con los conteos que trajo el diagrama. */
+function paintKpis() {
+  const st = architectureStats();
+  const el = document.getElementById("arch-kpis");
+  if (!st || !el) return;
+  const n = (v) => v.toLocaleString("en-US");
+  el.innerHTML = [
+    [n(st.kinds), "billable service kinds"],
+    [n(st.prices), "prices in the catalog"],
+    [n(st.flavors), "flavors resolved offline"],
+    [`${st.regions}`, "Huawei regions covered"],
+    [n(st.detectors), "detectors on the account"],
+    [st.model, "model behind the agent"],
+  ].map(([v, l]) =>
+    `<div><span class="arch-kpi-v">${esc(String(v))}</span><span class="arch-kpi-l">${esc(l)}</span></div>`).join("");
 }
 
 /** Bloque de código tabbed (main.tf / variables.tf / outputs.tf) con sintaxis HCL. */

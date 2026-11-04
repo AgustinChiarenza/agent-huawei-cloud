@@ -1,0 +1,356 @@
+/* =========================================================================
+   Diagrama de arquitectura — vista "How it works".
+
+   Reglas del contrato que condicionan este archivo:
+   - El rojo de marca aparece UNA sola vez: el CTA "Guided tour". Los 7 tipos
+     de nodo se pintan con `--cat-2..6` y neutrales, nunca con `--cat-1`, que
+     ES el rojo: un diagrama con siete categorías en rojo se lee como una
+     alarma y no como un mapa.
+   - La elevación se resuelve con superficie + borde, no con sombra.
+   - Ningún tipo de nodo se comunica sólo por color: cada uno lleva su ícono y
+     su nombre en la leyenda y en el panel de detalle.
+   - `prefers-reduced-motion` apaga las partículas (el JS ni las crea) y las
+     transiciones.
+   ========================================================================= */
+
+.arch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+}
+
+/* ── Barra: leyenda + controles ───────────────────────────────────────── */
+.arch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.arch-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arch-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.arch-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1.5px solid currentColor;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.arch-controls { display: flex; gap: 8px; }
+
+.arch-btn {
+  padding: 7px 14px;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+  background: var(--surface-2);
+  border: 1px solid var(--border-3);  /* 3:1 — es un control, no un adorno */
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.arch-btn:hover { background: var(--surface-3); }
+
+/* El único rojo de la vista: el CTA primario de la sección. */
+.arch-btn.is-primary {
+  color: var(--text-on-brand);
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+}
+
+.arch-btn.is-primary:hover { background: var(--brand-primary-hover); border-color: var(--brand-primary-hover); }
+
+.arch-btn:focus-visible,
+.arch-node:focus-visible,
+.arch-step-dot:focus-visible {
+  /* Sobre la superficie del nodo, no sobre el fondo base: dentro del canvas el
+     foco apoyado en el fondo se pierde contra la banda del carril. */
+  outline: 2px solid var(--border-3);
+  outline-offset: 2px;
+}
+
+/* ── Canvas ───────────────────────────────────────────────────────────── */
+.arch-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+}
+
+.arch-canvas {
+  position: relative;
+  width: var(--arch-w, 1400px);
+  height: var(--arch-h, 780px);
+}
+
+.arch-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.arch-lane {
+  fill: var(--surface-2);
+  opacity: 0.55;
+}
+
+.arch-lane-t {
+  fill: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  /* Caja normal, no mayúsculas: el contrato prohíbe el rótulo en ALL CAPS. */
+  letter-spacing: 0.01em;
+}
+
+/* ── Aristas ──────────────────────────────────────────────────────────── */
+.arch-edge path {
+  fill: none;
+  stroke-width: 1.4;
+  stroke: var(--border-3);
+  transition: opacity 0.2s ease, stroke-width 0.2s ease;
+}
+
+.arch-edge.e-data path { stroke-dasharray: 3 4; }
+.arch-edge.e-main path { stroke: var(--cat-2); stroke-width: 1.8; }
+.arch-edge.e-tool path { stroke: var(--cat-4); }
+.arch-edge.e-loop path,
+.arch-edge.e-feedback path { stroke: var(--data-neutral); stroke-dasharray: 6 5; }
+
+.arch-arr { fill: var(--border-3); }
+.arch-arr.e-main { fill: var(--cat-2); }
+.arch-arr.e-tool { fill: var(--cat-4); }
+.arch-arr.e-loop, .arch-arr.e-feedback { fill: var(--data-neutral); }
+
+.arch-dot { fill: var(--cat-2); opacity: 0.8; }
+
+/* Modo foco: lo que no es del paso baja, no desaparece — el contexto importa
+   para entender dónde encaja la etapa. */
+.arch-canvas.is-focused .arch-edge { opacity: 0.12; }
+.arch-canvas.is-focused .arch-edge.is-on { opacity: 1; }
+.arch-canvas.is-focused .arch-edge.is-on path { stroke-width: 2.2; }
+
+/* ── Nodos ────────────────────────────────────────────────────────────── */
+.arch-node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 184px;
+  height: 64px;
+  padding: 0 12px;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-left: 3px solid var(--arch-k, var(--data-neutral));
+  border-radius: 10px;
+  box-shadow: var(--elev-1);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.2s ease;
+}
+
+.arch-node:hover { border-color: var(--border-3); box-shadow: var(--elev-2); }
+
+.arch-node-ico {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--arch-k, var(--data-neutral));
+  background: color-mix(in srgb, var(--arch-k, var(--data-neutral)) 14%, transparent);
+  border-radius: 7px;
+}
+
+.arch-node-ico svg { width: 17px; height: 17px; }
+
+.arch-node-txt { min-width: 0; }
+
+.arch-node-txt strong {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+
+.arch-node-txt small {
+  display: block;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arch-canvas.is-focused .arch-node { opacity: 0.3; }
+.arch-canvas.is-focused .arch-node.is-on {
+  opacity: 1;
+  border-color: var(--arch-k, var(--border-3));
+  box-shadow: var(--elev-3);
+}
+
+/* Un hue por tipo. `--cat-1` queda afuera a propósito: es el rojo de marca. */
+.k-cloud { --arch-k: var(--cat-6); }
+.k-store { --arch-k: var(--cat-5); }
+.k-code  { --arch-k: var(--cat-2); }
+.k-llm   { --arch-k: var(--cat-3); }
+.k-tool  { --arch-k: var(--cat-4); }
+.k-human { --arch-k: var(--data-neutral); }
+/* La salida no toma hue nuevo: se distingue por el borde completo, que es lo
+   que la hace legible también en deuteranopía. */
+.k-out   { --arch-k: var(--text-strong); }
+.arch-node.k-out { border-color: var(--border-3); }
+
+/* ── Abajo: recorrido y detalle ───────────────────────────────────────── */
+.arch-below {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.arch-narration,
+.arch-detail {
+  padding: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+}
+
+.arch-narration h3,
+.arch-detail h3 {
+  margin: 10px 0 6px;
+  font-size: var(--text-h3);
+  color: var(--text-strong);
+}
+
+.arch-narration p,
+.arch-detail p {
+  margin: 0 0 8px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-strong);
+}
+
+.arch-muted { color: var(--text-secondary) !important; }
+
+.arch-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arch-step-dot {
+  width: 100%;
+  min-width: 18px;
+  height: 4px;
+  padding: 0;
+  background: var(--border-2);
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.arch-steps li { flex: 1; }
+.arch-step-dot.is-on { background: var(--cat-2); }
+
+.arch-step-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+.arch-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--arch-k, var(--text-secondary));
+  background: color-mix(in srgb, var(--arch-k, var(--data-neutral)) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--arch-k, var(--data-neutral)) 40%, transparent);
+  border-radius: 999px;
+}
+
+.arch-sub { color: var(--text-secondary) !important; font-size: var(--text-xs) !important; }
+.arch-how strong { color: var(--text-secondary); font-weight: 600; }
+
+.arch-src code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* ── KPIs ─────────────────────────────────────────────────────────────── */
+.arch-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  background: var(--border-2);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+}
+
+.arch-kpis div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+}
+
+.arch-kpi-v {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;  /* la sans no es tabular por defecto */
+}
+
+.arch-kpi-v small { font-size: var(--text-sm); color: var(--text-secondary); }
+.arch-kpi-l { font-size: var(--text-xs); color: var(--text-secondary); }
+
+/* ── Responsive ───────────────────────────────────────────────────────── */
+@media (max-width: 1000px) {
+  /* Son seis KPIs. `auto-fit` acá entra en cinco columnas y deja la sexta
+     celda vacía: un hueco del tamaño de un KPI al lado del último, que se lee
+     como un dato que no cargó. Tres columnas dan dos filas llenas. */
+  .arch-kpis { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (max-width: 900px) {
+  .arch-below { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  .arch-kpis { grid-template-columns: repeat(2, 1fr); }
+  .arch-toolbar { flex-direction: column; align-items: stretch; }
+  .arch-controls .arch-btn { flex: 1; }
+  /* El canvas no se reflowea: un diagrama de 6 carriles apretado a 375px es
+     ilegible. Scrollea en horizontal, que es lo honesto. */
+  .arch-scroll { margin: 0 -16px; border-radius: 0; border-left: 0; border-right: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-node, .arch-edge path, .arch-btn { transition: none; }
+  .arch-dot { display: none; }
+}

@@ -3,7 +3,26 @@
    Acentos → cat-1 (indigo). Tipografía sans-serif.
    ========================================================================= */
 .solution-view { flex: 1 1 0%; overflow: auto; background: var(--surface-1); padding: var(--space-7) var(--gutter) var(--space-8); }
-.solution-wrap { max-width: 760px; margin: 0 auto; }
+/* Columna de lectura de 760px para la prosa, con una salida para lo que no es
+   prosa. El diagrama de arquitectura mide 1320px: metido en la columna vive
+   scrolleando en horizontal, cuando lo que necesita es ancho. La grilla deja
+   el `content` idéntico para todos los hijos de siempre y agrega un carril
+   `full` para el bloque que lo pide. */
+.solution-wrap {
+  display: grid;
+  grid-template-columns:
+    [full-start] minmax(0, 1fr)
+    [content-start] min(760px, 100%) [content-end]
+    minmax(0, 1fr) [full-end];
+}
+
+.solution-wrap > * { grid-column: content; }
+
+.solution-wrap > .is-wide {
+  grid-column: full;
+  width: min(1352px, 100%);
+  justify-self: center;
+}
 
 .solution-hero { text-align: center; margin-bottom: var(--space-7); animation: welcomeIn 0.4s var(--ease-out); }
 .solution-mark { display: inline-grid; place-items: center; width: 64px; height: 64px; margin-bottom: var(--space-4); background: var(--surface-3); border: 1px solid var(--border-3); border-radius: var(--radius-lg); color: var(--cat-1); }
