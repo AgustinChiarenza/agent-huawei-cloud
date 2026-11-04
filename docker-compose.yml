@@ -117,14 +117,33 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
-      # Token de scrape (gitignored). Tiene que coincidir con PROM_SCRAPE_TOKEN
-      # del .env. Se genera con: make scrape-token
-      - ./prometheus/scrape_token:/etc/prometheus/scrape_token:ro
+      - promtoken:/etc/prometheus/token:ro
       - promdata:/prometheus
     depends_on:
       app:
         condition: service_healthy
+      prom-token:
+        condition: service_completed_successfully
     restart: unless-stopped
+
+  # Escribe el token de scrape en un volumen y termina. Existe para que el
+  # token tenga UNA sola fuente —PROM_SCRAPE_TOKEN del .env— en vez de dos que
+  # hay que mantener iguales a mano: antes vivía además en el archivo
+  # ./prometheus/scrape_token, que está gitignoreado y por lo tanto nunca
+  # llegaba a una instalación nueva.
+  prom-token:
+    image: alpine:3.20
+    command:
+      - sh
+      - -c
+      # 444: lo escribe root pero lo lee el usuario `nobody` con el que corre
+      # Prometheus. El volumen no sale de la red interna del compose.
+      - 'printf %s "$$PROM_SCRAPE_TOKEN" > /token/scrape_token && chmod 444 /token/scrape_token'
+    environment:
+      PROM_SCRAPE_TOKEN: ${PROM_SCRAPE_TOKEN:?definí PROM_SCRAPE_TOKEN en .env (lo genera `make setup`)}
+    volumes:
+      - promtoken:/token
+    restart: "no"
 
   # Grafana — dashboard de Huawei Cloud sobre Prometheus. Auth anónima Viewer
   # (datasources + dashboard via provisioning), embebido en el frontend via
@@ -159,6 +178,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  promtoken:
   pgdata:
   bsscache:
   bsscatalog:

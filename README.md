@@ -43,27 +43,44 @@ Backend FastAPI ── /api/*
 
 ## Levantar
 
-Los MCP viven en un submodule, así que el clone lo tiene que traer:
+Tres comandos en una máquina limpia. Lo único que hace falta tener es Docker.
 
 ```bash
 git clone --recurse-submodules https://github.com/AgustinChiarenza/agent-huawei-cloud.git
+cd agent-huawei-cloud
+make setup && make up
 ```
 
-Si ya lo clonaste sin eso: `git submodule update --init --recursive` (o `make up`,
-que lo hace solo).
+Y después, en **https://localhost:8444**: registrarse (el primer usuario queda
+admin automáticamente) y cargar la AK/SK de Huawei desde el login. Con eso ya
+cotiza y se ve la observabilidad. No hay que editar ningún archivo.
 
-```bash
-docker compose up --build
-# → https://localhost
-```
+Las tres cosas que esos comandos resuelven y que antes había que saber:
 
-Esto levanta **app + postgres + prometheus + grafana + MCPs** todo junto
-(llave en mano). Prometheus scrapea el exporter CES→Prom de la app cada 30s
-(`/api/obs/prometheus`) y Grafana sirve el dashboard `huawei-overview` embebido
-en la vista "Observabilidad" del front (iframe same-origin vía proxy `/grafana`).
-Datasource y dashboard se aprovisionan solos (`grafana/provisioning/`), no hay
-que configurar nada a mano. Para prod: `docker compose -f docker-compose.prod.yml
-up --build -d` (idem, suma Jaeger/OTel).
+- **`--recurse-submodules` no es opcional.** Los MCP viven en un submodule; sin
+  eso el build de `hwc-ops-mcp` falla.
+- **`make setup` genera el `.env`** con los cinco secretos
+  (`JWT_SECRET`, `HWC_CRED_MASTER_KEY`, `POSTGRES_PASSWORD`,
+  `GRAFANA_ADMIN_PASSWORD`, `PROM_SCRAPE_TOKEN`). Es idempotente: si ya hay
+  `.env` no lo toca, porque rotar `HWC_CRED_MASTER_KEY` dejaría las
+  credenciales ya guardadas imposibles de desencriptar.
+- **El catálogo de precios viene en el repo** (`data/bss_catalog/`). Docker
+  siembra el volumen desde la imagen en el primer arranque. Sin él, el
+  cotizador cae a los 45 precios hardcodeados de `_KNOWN_PRICES` en vez de
+  9469, y no da error: devuelve "sin precio en catálogo" para casi todo.
+
+Levanta **app + postgres + prometheus + grafana + los dos MCP**. Prometheus
+scrapea el exporter CES→Prom de la app cada 30s (`/api/obs/prometheus`) y
+Grafana sirve el dashboard `huawei-overview` embebido en la vista
+"Observabilidad" (iframe same-origin vía proxy `/grafana`). Datasource y
+dashboard se aprovisionan solos (`grafana/provisioning/`).
+
+> **No uses `docker-compose.prod.yml`.** Rompe postgres. El compose bueno es
+> `docker-compose.yml`, que es el que usan `make up` y `make logs`.
+
+Lo único que queda para completar a mano en el `.env` es `MAAS_API_KEY`, y sólo
+si se quiere usar el **chat del agente**: el cotizador, la observabilidad y la
+landing zone andan sin eso.
 
 o local:
 
@@ -99,9 +116,13 @@ completar `TF_VAR_access_key`/`TF_VAR_secret_key`.
 
 ## Configuración
 
-Copiar `.env.example` a `.env` y completar `MAAS_BASE_URL`, `MAAS_API_KEY`.
+`make setup` deja el `.env` listo con los secretos generados. Queda completar
+`MAAS_API_KEY` (y `MAAS_BASE_URL` si no es el default) sólo para el chat del
+agente.
+
 Las credenciales de Huawei Cloud (AK/SK) **no van en `.env`**: se cargan desde
-el login del front. (Opcionalmente pueden ir en `.env` como fallback.)
+el login del front y se guardan encriptadas con `HWC_CRED_MASTER_KEY`.
+(Opcionalmente pueden ir en `.env` como fallback single-tenant.)
 
 ## Endpoints principales
 

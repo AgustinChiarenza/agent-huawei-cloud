@@ -6,7 +6,9 @@ de CloudEye y las renderiza en texto Prometheus para que un server Prometheus la
 scrapee vía `GET /api/obs/prometheus`.
 
 Diseño:
-  - Cache TTL 30s (`_CACHE_TTL`): un scrape cada 30s → 1 fan-out CES, no N×M.
+  - Cache TTL 90s (`_CACHE_TTL`), 3x el scrape_interval: un scrape siempre
+    encuentra cache tibio. Con TTL == intervalo no encontraba ninguno.
+  - Single-flight (`_refresh_lock`): un solo fan-out a la vez.
   - Paralelismo por recurso (`ThreadPoolExecutor` + `bind_creds`): ContextVars
     no se propagan a threads, hay que re-publicar las creds del request.
   - Cardinalidad controlada: labels `instance_id`, `name`, `type`, `region`.
@@ -29,9 +31,22 @@ from .observability_service import list_resources, resource_metrics
 
 logger = logging.getLogger(__name__)
 
-# TTL del cache de exportación. Prometheus scrapea cada 30s → con 30s de cache
-# cada scrape sirve desde cache salvo el primero, que dispara el fan-out CES.
-_CACHE_TTL = 30.0
+# TTL del cache de exportación.
+#
+# Estaba en 30.0, exactamente el `scrape_interval` de Prometheus, y la cuenta no
+# cerraba por dos motivos a la vez: una entrada que vive 30s nunca llega tibia al
+# scrape siguiente, que cae justo en el borde; y el `ts` se estampaba ANTES del
+# fan-out, que acá tarda 20.4s medidos, así que la entrada nacía con dos tercios
+# de su vida ya gastados. Resultado: casi todos los scrapes disparaban el fan-out
+# completo, y como el `scrape_timeout` por defecto de Prometheus son 10s, el
+# target `huawei_resources` quedaba en "context deadline exceeded" —caído, sin
+# que nada en la app registrara un error.
+#
+# 90s es 3x el intervalo: dos de cada tres scrapes salen de cache en ~25ms y el
+# tercero paga los 20s, que entran holgados en el `scrape_timeout: 25s` que ahora
+# declara prometheus.yml. Los dos valores están atados: subir uno sin el otro
+# vuelve a romper el target.
+_CACHE_TTL = 90.0
 
 # Tipos de recurso que tienen métricas CES exportables.
 _EXPORTABLE_TYPES = ("ecs", "rds", "elb", "cce")
@@ -98,6 +113,11 @@ _CANONICAL: dict[str, tuple[tuple[str, str], ...]] = {
 # Cache: (rendered_text, meta). Meta para el endpoint /status.
 _cache: dict[str, Any] = {"key": None, "ts": 0.0, "text": "", "meta": {}}
 _cache_lock = __import__("threading").Lock()
+# Serializa el fan-out. `_cache_lock` sólo protege el dict y se suelta
+# enseguida, así que sin esto N scrapes concurrentes que llegan con el cache
+# vencido disparan N fan-outs contra CES en paralelo —y acá hay dos jobs de
+# Prometheus pegándole al mismo endpoint.
+_refresh_lock = __import__("threading").Lock()
 
 
 def _metric_prom_name(resource_type: str, metric_name: str, unit: str) -> str:
@@ -176,12 +196,26 @@ def export(force_refresh: bool = False) -> tuple[str, dict[str, Any]]:
     Devuelve (texto, meta). Meta tiene: up, resource_count, metric_count,
     duration_ms, cached, error. Cachea 30s salvo force_refresh.
     """
-    now = time.time()
-    with _cache_lock:
-        if not force_refresh and _cache["text"] and now - _cache["ts"] < _CACHE_TTL:
-            meta = {**_cache["meta"], "cached": True}
-            return _cache["text"], meta
+    def _tibio() -> tuple[str, dict[str, Any]] | None:
+        with _cache_lock:
+            if _cache["text"] and time.time() - _cache["ts"] < _CACHE_TTL:
+                return _cache["text"], {**_cache["meta"], "cached": True}
+        return None
 
+    if not force_refresh and (hit := _tibio()) is not None:
+        return hit
+
+    # Un solo fan-out a la vez. El que espera vuelve a mirar el cache al entrar:
+    # si el que iba adelante ya refrescó, se lleva el resultado en vez de pedir
+    # lo mismo de nuevo a CES.
+    with _refresh_lock:
+        if not force_refresh and (hit := _tibio()) is not None:
+            return hit
+        return _refrescar()
+
+
+def _refrescar() -> tuple[str, dict[str, Any]]:
+    """Hace el fan-out a CES y actualiza el cache. Se llama con `_refresh_lock`."""
     t0 = time.monotonic()
     up = True
     error: str | None = None
@@ -217,7 +251,9 @@ def export(force_refresh: bool = False) -> tuple[str, dict[str, Any]]:
         "ttl_sec": _CACHE_TTL,
     }
     with _cache_lock:
-        _cache.update(key="default", ts=now, text=text, meta=meta)
+        # `time.time()` acá y no al entrar a export(): el fan-out tarda ~20s y
+        # estampar la hora previa hacía nacer la entrada vencida en dos tercios.
+        _cache.update(key="default", ts=time.time(), text=text, meta=meta)
     return text, meta
 
 

@@ -1,6 +1,15 @@
 node_modules/
 dist/
 *.db
+# Excepción: el catálogo de precios SÍ se versiona. Es el que hace andar al
+# cotizador y no sale de la cuenta de nadie —son precios de lista públicos,
+# specs y flavors—, así que no es secreto. Sin esto, una instalación nueva
+# arranca con los 45 precios hardcodeados de `_KNOWN_PRICES` en vez de 9469 y
+# cotiza mal sin avisar: no da error, devuelve "sin precio en catálogo".
+# El Dockerfile ya hace `COPY data/ data/` y `data/bss_catalog` es el
+# mountpoint del volumen `bsscatalog`, así que Docker siembra el volumen vacío
+# desde la imagen en el primer arranque. No hace falta código de seeding.
+!data/bss_catalog/bss_catalog.db
 *.tar.gz
 .env
 __pycache__/
@@ -20,7 +29,10 @@ venv/
 # Config local de Claude Code (por máquina)
 **/.claude/settings.local.json
 
-# Token de scrape de Prometheus (secreto, por instalación)
+# Token de scrape de Prometheus. Ya no se usa: ahora sale de PROM_SCRAPE_TOKEN
+# y lo materializa el servicio `prom-token` del compose en un volumen. La regla
+# queda para que un archivo viejo que haya quedado dando vueltas en alguna
+# máquina no termine commiteado.
 prometheus/scrape_token
 
 # macOS

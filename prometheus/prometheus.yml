@@ -17,10 +17,20 @@ scrape_configs:
     metrics_path: /api/obs/prometheus
     # El exporter dejó de ser público (usa las credenciales Huawei de un usuario
     # y devuelve el inventario de la cuenta). Token compartido, no un JWT.
+    # El archivo lo materializa el servicio `prom-token` del compose a partir de
+    # PROM_SCRAPE_TOKEN del .env, en un volumen. Antes era un bind mount del
+    # host a ./prometheus/scrape_token, que está gitignoreado: en una clonada
+    # limpia el archivo no existe y Docker crea un DIRECTORIO en su lugar, así
+    # que Prometheus no podía autenticarse y los dashboards quedaban vacíos sin
+    # un solo error visible.
     authorization:
       type: Bearer
-      credentials_file: /etc/prometheus/scrape_token
+      credentials_file: /etc/prometheus/token/scrape_token
     scrape_interval: 30s
+    # El default de Prometheus son 10s y el fan-out a CES tarda 20.4s medidos,
+    # así que todo scrape en frío moría en "context deadline exceeded" y el
+    # target figuraba caído. Atado a `_CACHE_TTL` en app/obs_prometheus.py.
+    scrape_timeout: 25s
     static_configs:
       - targets: ["app:8000"]
 
