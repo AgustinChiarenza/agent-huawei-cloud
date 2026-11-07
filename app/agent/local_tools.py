@@ -168,6 +168,13 @@ _ITEM_SCHEMA: dict[str, Any] = {
             "mandá vcpus y ram_gb y la tool elige."
         )},
         "os_type": {"type": "string", "enum": sorted(OS_SUFFIX), "default": "linux"},
+        "gpu": {"type": "boolean", "default": False, "description": (
+            "True si esa máquina necesita GPU: el inventario dice GPU, CUDA, "
+            "NVIDIA, inferencia o entrenamiento, o trae un tipo de instancia "
+            "con acelerador (g4dn, g5, p3, p5, inf2 de AWS). Sin esto se elige "
+            "cómputo general con los mismos vCPU y RAM y la GPU no se cotiza: "
+            "el renglón sale a un quinto del precio y nada avisa."
+        )},
         "system_disk": dict(_DISK_SCHEMA, description=(
             "Disco de sistema POR MÁQUINA. Omitilo si el inventario no lo dice: "
             "se cotizan 40 GB de propósito general."
@@ -320,6 +327,14 @@ _FACTURA_ITEM_SCHEMA: dict[str, Any] = {
         "vcpus": {"type": "integer", "description": "vCPU — para kind=ecs o kind=rds."},
         "ram_gb": {"type": "number", "description": "RAM en GB — para kind=ecs o kind=rds."},
         "os_type": {"type": "string", "enum": ["linux", "windows"], "default": "linux", "description": "SO — sólo para kind=ecs."},
+        "gpu": {"type": "boolean", "default": False, "description": (
+            "True si la instancia de origen tiene GPU o acelerador: g4dn, g5, "
+            "g6, p3, p4d, p5, inf1, inf2, trn1 de AWS; NC/ND/NV de Azure; "
+            "a2/a3/g2 de GCP. Sin esto se cotiza cómputo general con los mismos "
+            "vCPU y RAM y la GPU desaparece del total: una g4dn.xlarge sale "
+            "USD 76/mes en vez de USD 384. La tool también lo deduce del `spec`, "
+            "así que mandá el tipo de instancia completo en `spec` igual."
+        )},
         "source_cost": {"type": "number", "description": (
             "Costo original en la nube de origen (USD). OBLIGATORIO para todos los "
             "items — se usa para la reconciliación y el cálculo de coverage."
@@ -1254,6 +1269,7 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
                 edition=str(it.get("edition") or ""),
                 ha=bool(it.get("ha", False)),
                 license=str(it.get("license") or ""),
+                gpu=bool(it.get("gpu", False)),
             ))
         except (TypeError, ValueError, KeyError) as e:
             return {
@@ -1272,6 +1288,8 @@ async def _ejecutar_factura(args: dict, on_artifact=None) -> dict:
             region=region, vcpus=vcpus, ram_gb=ram_gb, os_type=os_type,
             **kwargs,
         )
+    # `gpu` viaja por **kwargs igual que `source_burstable`. Queda anotado
+    # porque es el segundo flag que pasa por acá y la firma no lo muestra.
 
     try:
         result = await asyncio.to_thread(

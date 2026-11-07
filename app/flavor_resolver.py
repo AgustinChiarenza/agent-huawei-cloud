@@ -45,6 +45,15 @@ PERF_ESPECIALIZADA = {"highmem", "highio"}
 # vCPU no dedicada (T flavors). No se cotiza: el usuario pidió solo Flexus (x0).
 PERF_BURSTABLE = {"entry", "entry_smb"}
 
+# Con GPU adosada. Queda FUERA de las estrategias normales a propósito: nadie
+# que pide 4 vCPU y 16 GB quiere pagar una T4 que no va a usar. Sólo entra si el
+# que cotiza lo pide explícito con `gpu=True`, y entonces es el único set que se
+# considera —un pedido de GPU resuelto con cómputo general no es equivalencia,
+# es otra máquina—. Antes no existía: una g4dn.xlarge de AWS (4 vCPU, 16 GB,
+# NVIDIA T4) caía en x0.4u.16g y se cotizaba a USD 75.92/mes en vez de los
+# USD 383.98 de la g6.xlarge.4, sin que nada avisara que la GPU no estaba.
+PERF_GPU = {"gpu"}
+
 # En inglés porque estas frases se muestran tal cual: en la UI, en la respuesta
 # del chat y en la planilla de Excel. El resto del módulo comenta en castellano.
 _MOTIVO = {
@@ -249,7 +258,8 @@ def _precios(nombres: list[str], region: str, os_type: str,
 def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             client: Any = None, ecs_client: Any = None,
             max_alternativas: int = 3,
-            source_burstable: bool = False) -> Resolucion:
+            source_burstable: bool = False,
+            gpu: bool = False) -> Resolucion:
     """El flavor más barato que cumpla vCPU y RAM, comparando entre todos los pasos.
 
     Se prueban cuatro criterios (exacto/cubre × general/especializada) y se
@@ -269,6 +279,13 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
 
     Las burstable (`entry`, `entry_smb`) que no son elegidas van a
     `descartados` con el motivo, para que quien cotiza sepa que existen.
+
+    `gpu=True` restringe la búsqueda a las familias con GPU y no cae a cómputo
+    general si no hay ninguna que cumpla: tira `FlavorError`. Entregar un flavor
+    sin GPU para un pedido con GPU es cambiar la máquina, y el precio sale un
+    quinto, así que el error es más barato que el silencio. En el catálogo
+    actual las familias GPU existen sólo en la-south-2, de modo que el pedido
+    también fija la región.
     """
     if vcpus <= 0 or ram_gb <= 0:
         raise FlavorError("vCPU and RAM must be greater than 0")
@@ -280,12 +297,18 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
     no_burstable = [f for f in todos if f.perf_type not in PERF_BURSTABLE]
     res = Resolucion()
 
-    ESTRATEGIAS = [
-        (True, PERF_GENERAL),
-        (True, PERF_GENERAL | PERF_ESPECIALIZADA),
-        (False, PERF_GENERAL),
-        (False, PERF_GENERAL | PERF_ESPECIALIZADA),
-    ]
+    if gpu:
+        # Un solo set y sin fallback: si no hay GPU que cumpla, el llamador se
+        # tiene que enterar. Igual se prueba exacto antes que "cubre", para no
+        # entregar una T4 de 32 vCPU cuando alcanza la de 8.
+        ESTRATEGIAS = [(True, PERF_GPU), (False, PERF_GPU)]
+    else:
+        ESTRATEGIAS = [
+            (True, PERF_GENERAL),
+            (True, PERF_GENERAL | PERF_ESPECIALIZADA),
+            (False, PERF_GENERAL),
+            (False, PERF_GENERAL | PERF_ESPECIALIZADA),
+        ]
 
     # Juntar candidatos de TODOS los pasos, no sólo del primero que da algo.
     # Cada candidato recuerda de qué paso vino (es_exacto) para poder escribir
@@ -306,6 +329,16 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
             if f.name not in vistos:
                 vistos[f.name] = (f, es_exacto)
 
+    if gpu and not vistos:
+        # Cortamos acá y no en el chequeo de abajo: ese mira si hay alguna
+        # burstable que cumpla y, si la hay, deja seguir. Para un pedido con GPU
+        # eso terminaba en el error de "no pudo precificar", que manda a mirar
+        # BSS cuando el problema es que la región no tiene GPU.
+        raise FlavorError(
+            f"no GPU flavor in {region} with at least {vcpus} vCPU "
+            f"and {ram_gb:g} GB"
+        )
+
     if not vistos and not [f for f in todos
                            if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]:
         raise FlavorError(
@@ -315,8 +348,11 @@ def resolve(region: str, vcpus: int, ram_gb: float, os_type: str = "linux",
 
     elegidos = [v[0] for v in vistos.values()]
     # Las burstable que cumplen — siempre las buscamos, para tener la opción.
-    descartables = [f for f in todos
-                    if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]
+    # Con `gpu` no: una burstable no es alternativa de una GPU ni como opción a
+    # mirar, y ofrecerla como "más barata" invita a elegir otra máquina.
+    descartables = [] if gpu else [
+        f for f in todos
+        if f.perf_type in PERF_BURSTABLE and _cumple(f, vcpus, ram_gb, False)]
 
     precios = _precios([f.name for f in elegidos + descartables], region, os_type,
                        client=client)

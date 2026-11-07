@@ -126,7 +126,8 @@ def _resolver(raw: dict, req: EcsQuoteRequest) -> dict | None:
     if not vcpus or not ram:
         raise FlavorError("falta el flavor, o vcpus y ram_gb para elegir uno")
     r = flavor_resolver.resolve(region=req.region, vcpus=int(vcpus),
-                                ram_gb=float(ram), os_type=req.os_type)
+                                ram_gb=float(ram), os_type=req.os_type,
+                                gpu=bool(raw.get("gpu", False)))
     if r.elegido is None or r.elegido.flavor is None:
         raise FlavorError("; ".join(r.notas) or "no hay flavor que cumpla esos specs")
     req.flavor = r.elegido.flavor.name

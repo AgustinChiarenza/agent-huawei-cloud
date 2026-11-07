@@ -100,6 +100,12 @@ class BillItem:
     edition: str = ""
     ha: bool = False
     license: str = ""
+    # Para ECS: la instancia de origen tiene GPU (g4dn, p3, g5, inf1…). Sin
+    # esto el resolver sólo mira vCPU y RAM, así que una g4dn.xlarge (4 vCPU,
+    # 16 GB, NVIDIA T4) se cotizaba como x0.4u.16g: USD 75.92/mes en lugar de
+    # los USD 383.98 de la g6.xlarge.4, con la GPU desaparecida del total y sin
+    # un aviso en ninguna parte.
+    gpu: bool = False
 
 
 # --- Conversión a QuoteLines ------------------------------------------------
@@ -811,6 +817,43 @@ def _es_burstable(spec: str) -> bool:
     return "flex" in spec.lower()
 
 
+# Familias de AWS con acelerador adosado. Se detecta por family y no por una
+# lista de instancias completas: las familias se renuevan seguido y una lista de
+# specs queda vieja en silencio, que es justo el modo de fallar que se está
+# arreglando.
+_FAMILIAS_GPU_AWS = frozenset((
+    # GPU de inferencia y de entrenamiento.
+    "g3", "g3s", "g4dn", "g4ad", "g5", "g5g", "g6", "g6e", "gr6",
+    "p2", "p3", "p3dn", "p4d", "p4de", "p5", "p5e", "p5en",
+    # Aceleradores propios de AWS. No son GPU NVIDIA, pero tampoco son cómputo
+    # general: cotizarlos como x0 es el mismo error.
+    "inf1", "inf2", "trn1", "trn1n", "trn2", "dl1", "dl2q", "f1", "f2", "vt1",
+))
+
+# Azure y GCP no nombran como AWS: no hay punto que separe la familia del
+# tamaño. Azure usa `Standard_NC6s_v3` o `ND96asr_v4`, GCP usa `a2-highgpu-1g`.
+# Partir por "." dejaba el nombre entero como "familia" y no matcheaba nada, así
+# que un bill de Azure con GPU se cotizaba como cómputo general igual que antes.
+_GPU_OTRAS_NUBES = re.compile(
+    r'^(?:standard_)?(?:nc|nd|nv)\d'      # Azure NC / ND / NV
+    r'|^(?:a2|a3|g2)-',                   # GCP a2 / a3 / g2
+    re.IGNORECASE,
+)
+
+
+def _tiene_gpu(spec: str) -> bool:
+    """Clasifica si una instancia origen trae GPU por su family.
+
+    Una g4dn.xlarge y una m5.xlarge declaran los mismos 4 vCPU y 16 GB: sin
+    mirar la family, el resolver las trata igual y la GPU se evapora del total.
+    """
+    if not spec:
+        return False
+    if spec.split(".")[0].lower() in _FAMILIAS_GPU_AWS:
+        return True
+    return bool(_GPU_OTRAS_NUBES.match(spec.strip()))
+
+
 def _grupos_unicos(items: list[BillItem]) -> list[str]:
     """Nombre de grupo (servidor) para cada item, único aunque el label se
     repita. Dos filas del bill "EC2 t3.medium" son dos servidores: con el
@@ -836,12 +879,22 @@ def _build_ecs(cotizables: list, passthrough: list, item: BillItem,
         _add_passthrough(passthrough, item, region)
         return
     source_burstable = _es_burstable(item.spec)
+    gpu = item.gpu or _tiene_gpu(item.spec)
     try:
         r = resolve_flavor(region=region, vcpus=item.vcpus,
                            ram_gb=item.ram_gb, os_type=item.os_type,
-                           source_burstable=source_burstable)
+                           source_burstable=source_burstable,
+                           gpu=gpu)
     except Exception as e:  # noqa: BLE001 — si el resolver falla, no tumbar todo.
         logger.warning("flavor resolver falló para %s: %s", item.spec, e)
+        # Un pedido con GPU que no se pudo resolver va a passthrough con el
+        # costo de origen y la nota. Antes caía acá sin distinguirse y la línea
+        # quedaba como si la GPU estuviera cotizada.
+        if gpu:
+            item.note = (
+                (item.note + " " if item.note else "")
+                + f"No GPU flavor available in {region} — kept at source cost."
+            ).strip()
         _add_passthrough(passthrough, item, region)
         return
     if r is None or r.elegido is None or r.elegido.flavor is None:

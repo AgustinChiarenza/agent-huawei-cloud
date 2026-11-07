@@ -37,6 +37,27 @@ _AWS_INSTANCE_SPECS: dict[str, tuple[int, float, bool]] = {
     "c5.large": (2, 4.0, False), "c5.xlarge": (4, 8.0, False),
 }
 
+# Instancias con GPU. Van aparte porque el flag que importa no es burstable
+# sino la GPU: sin esto, una g4dn.xlarge ni siquiera entraba al regex de
+# `_parsear_ec2` y el ítem más caro del documento no aparecía en la lista
+# normalizada —en el costeo de un piloto real eran USD 400 de USD 552—.
+_AWS_GPU_SPECS: dict[str, tuple[int, float]] = {
+    "g4dn.xlarge": (4, 16.0), "g4dn.2xlarge": (8, 32.0),
+    "g4dn.4xlarge": (16, 64.0), "g4dn.8xlarge": (32, 128.0),
+    "g4dn.12xlarge": (48, 192.0), "g4dn.16xlarge": (64, 256.0),
+    "g5.xlarge": (4, 16.0), "g5.2xlarge": (8, 32.0),
+    "g5.4xlarge": (16, 64.0), "g5.8xlarge": (32, 128.0),
+    "g5.12xlarge": (48, 192.0), "g5.16xlarge": (64, 256.0),
+    "g6.xlarge": (4, 16.0), "g6.2xlarge": (8, 32.0),
+    "g6.4xlarge": (16, 64.0), "g6.8xlarge": (32, 128.0),
+    "p3.2xlarge": (8, 61.0), "p3.8xlarge": (32, 244.0),
+    "p3.16xlarge": (64, 488.0),
+    "p4d.24xlarge": (96, 1152.0), "p5.48xlarge": (192, 2048.0),
+    "inf1.xlarge": (4, 8.0), "inf1.2xlarge": (8, 16.0),
+    "inf2.xlarge": (4, 16.0), "inf2.8xlarge": (32, 128.0),
+    "trn1.2xlarge": (8, 32.0), "trn1.32xlarge": (128, 512.0),
+}
+
 # Mapeo de tipos de disco de AWS a Huawei
 _AWS_DISK_MAP: dict[str, str] = {
     "gp3": "GPSSD", "gp2": "GPSSD",
@@ -58,38 +79,74 @@ def _es_analisis_infra(text: str) -> bool:
     return hits >= 3
 
 
+# Una cantidad escrita justo antes del tipo de instancia: "2x t3.medium",
+# "2 × t3.medium", "3 instancias t3.medium", "2 nodos g4dn.xlarge". Es lo único
+# que se acepta como cantidad; cualquier otra cosa vale 1.
+# El `(?<![A-Za-z])` no es decorativo: sin él, "EC2 g4dn.xlarge" daba qty=2,
+# porque el 2 del propio "EC2" quedaba pegado al tipo de instancia. En este
+# documento eso duplicaba la GPU y el backend.
+_QTY_ANTES = re.compile(
+    r'(?<![A-Za-z])(\d{1,4})\s*(?:x|×|unidades?|instancias?|nodos?|servidores?|m[áa]quinas?|vms?)?\s*$',
+    re.IGNORECASE,
+)
+
+
 def _parsear_ec2(text: str) -> list[dict]:
-    """Extrae instancias EC2 de tablas o bullet points."""
-    items = []
-    # Buscar tipos de instancia conocidos en el texto.
-    for match in re.finditer(r'\b(t3a?\.\w+|t4g\.\w+|m5\.\w+|r5[b]?\.\w+|c?5\.\w+)\b',
-                             text, re.IGNORECASE):
+    """Extrae instancias EC2 de tablas o bullet points.
+
+    La cantidad sale de un número escrito al lado del tipo, no de cuántas veces
+    el tipo aparece en el texto. Contar menciones era el bug más caro de este
+    módulo: un documento nombra `t3.medium` en la tabla y otra vez en la prosa
+    que la justifica, y salían dos máquinas; `t3.small`, mencionada tres veces
+    y sólo como alternativa descartada, salía como tres servidores a cotizar.
+    Nada de eso daba error — la lista normalizada se le entrega al modelo como
+    dato bueno, así que el número inventado llegaba al Excel.
+    """
+    specs = [(k, v[0], v[1], v[2], False) for k, v in _AWS_INSTANCE_SPECS.items()]
+    specs += [(k, v[0], v[1], False, True) for k, v in _AWS_GPU_SPECS.items()]
+    por_nombre = {k: (vc, ram, burst, gpu) for k, vc, ram, burst, gpu in specs}
+
+    # Alternancia con los nombres exactos del mapeo, ordenados de más largo a
+    # más corto para que `g4dn.12xlarge` gane sobre `g4dn.1`. El regex anterior
+    # era por familia (`m5\.\w+`) y no incluía ninguna familia con GPU, así que
+    # las instancias aceleradas eran invisibles.
+    patron = re.compile(
+        r'\b(' + "|".join(re.escape(n) for n in sorted(por_nombre, key=len, reverse=True)) + r')\b',
+        re.IGNORECASE,
+    )
+
+    encontrados: dict[str, dict] = {}
+    for match in patron.finditer(text):
         inst_type = match.group(1).lower()
-        spec = _AWS_INSTANCE_SPECS.get(inst_type)
-        if spec is None:
+        vcpus, ram_gb, burstable, gpu = por_nombre[inst_type]
+        # OS por contexto (Windows/Linux).
+        ventana = text[max(0, match.start() - 80):match.end() + 80]
+        os_type = "windows" if re.search(r'windows', ventana, re.IGNORECASE) else "linux"
+
+        antes = text[max(0, match.start() - 24):match.start()]
+        m_qty = _QTY_ANTES.search(antes)
+        qty = int(m_qty.group(1)) if m_qty else 1
+
+        key = f"{inst_type}:{os_type}"
+        it = encontrados.get(key)
+        if it is None:
+            encontrados[key] = {
+                "kind": "ecs", "vcpus": vcpus, "ram_gb": ram_gb,
+                "os_type": os_type, "spec": inst_type,
+                "burstable": burstable, "gpu": gpu, "qty": qty,
+                "qty_explicita": m_qty is not None,
+            }
             continue
-        vcpus, ram_gb, burstable = spec
-        # Determinar OS por contexto (Windows/Linux).
-        window = re.search(r'windows', text[max(0, match.start()-80):match.end()+80],
-                           re.IGNORECASE)
-        os_type = "windows" if window else "linux"
-        items.append({
-            "kind": "ecs",
-            "vcpus": vcpus,
-            "ram_gb": ram_gb,
-            "os_type": os_type,
-            "spec": inst_type,
-            "burstable": burstable,
-        })
-    # Deduplicar por (spec, os_type) y contar qty.
-    unicos: dict[str, dict] = {}
-    for it in items:
-        key = f"{it['spec']}:{it['os_type']}"
-        if key in unicos:
-            unicos[key]["qty"] += 1
-        else:
-            unicos[key] = {**it, "qty": 1}
-    return list(unicos.values())
+        # Misma instancia nombrada de nuevo. Si esta vez trae cantidad explícita
+        # y la anterior no, la explícita manda; si las dos la traen, gana la
+        # mayor, que es la que el documento declara en la tabla de capacidad.
+        if m_qty is not None:
+            it["qty"] = max(it["qty"], qty) if it["qty_explicita"] else qty
+            it["qty_explicita"] = True
+
+    for it in encontrados.values():
+        it.pop("qty_explicita", None)
+    return list(encontrados.values())
 
 
 def _parsear_s3(text: str) -> list[dict]:
@@ -102,7 +159,16 @@ def _parsear_s3(text: str) -> list[dict]:
         gb = int(tb * 1024)
         items.append({"kind": "obs_storage", "size": gb, "label": f"S3 Standard {tb}TB"})
         return items
-    gb_match = re.search(r'(\d[\d,]*)\s*GB.*(?:S3|storage|almacen)', text, re.IGNORECASE)
+    # El número y la palabra S3/storage tienen que estar en el mismo renglón y
+    # a menos de 60 caracteres. Con `.*` el regex cruzaba líneas enteras y
+    # agarraba cualquier número: en un costeo real devolvió "S3 size=13" para
+    # un bucket de 500 GB, tomando el 13 de otra tabla. Además se exige `hasta
+    # N GB`/`N GB` con el token cerca, en cualquiera de los dos órdenes.
+    # Sólo `S3` o `bucket`, no "storage" ni "almacenamiento" sueltos, y el
+    # número después del token. Con los genéricos y el orden invertido el regex
+    # tomaba "13 GB mensuales de almacenamiento" —una línea de logs— para un
+    # bucket declarado en 500 GB.
+    gb_match = re.search(r'(?:S3|bucket)[^\n]{0,60}?(\d[\d,]*)\s*GB', text, re.IGNORECASE)
     if gb_match:
         gb = int(gb_match.group(1).replace(",", ""))
         items.append({"kind": "obs_storage", "size": gb, "label": "S3 Standard"})
@@ -217,9 +283,13 @@ def _parsear_lambda(text: str) -> list[dict]:
     func_match = re.search(r'(\d+)\s*(?:funciones|functions)', text, re.IGNORECASE)
     inv_match = re.search(r'(\d+\.?\d*)\s*[Mm]\s*(?:invocaciones|invocations)', text, re.IGNORECASE)
     has_lambda = bool(re.search(r'lambda', text, re.IGNORECASE))
-    if has_lambda or func_match:
-        funcs = int(func_match.group(1)) if func_match else 0
-        inv = float(inv_match.group(1)) if inv_match else 0
+    funcs = int(func_match.group(1)) if func_match else 0
+    inv = float(inv_match.group(1)) if inv_match else 0
+    # Hace falta Lambda Y alguna magnitud. Con sólo `has_lambda` alcanzaba que
+    # la palabra apareciera en cualquier parte para emitir "Lambda 0 funciones"
+    # en un documento que no tiene Lambda: un ítem con cero de todo que el
+    # modelo tiene que cotizar y no puede.
+    if (has_lambda or func_match) and (funcs > 0 or inv > 0):
         label = f"Lambda {funcs} funciones"
         if inv > 0:
             label += f", {inv}M invocaciones"
@@ -269,14 +339,30 @@ def _formatear_items(items: list[dict]) -> str:
         for key in ("qty", "size", "spec", "vcpus", "ram_gb", "os_type", "source_cost"):
             if key in it:
                 parts.append(f"{key}={it[key]}")
+        if it.get("gpu"):
+            parts.append("gpu=True")
         lineas.append(f"[{i}] {label}")
         lineas.append(f"    → {', '.join(parts)}")
+        if it.get("gpu"):
+            # Va antes del aviso de burstable y manda sobre la nota general de
+            # "los ECS van a Flexus x0" del pie: un pedido con GPU no va a x0.
+            lineas.append("    → GPU. Mandá gpu=True en el item: el flavor sale de "
+                          "las familias G6/P2s/Pi2, NO de Flexus x0.")
         if it.get("burstable"):
             lineas.append("    → Burstable. Equivalente Huawei: Flexus x0 (ej: x0.2u.4g)")
         lineas.append("")
+    lineas.append(
+        "NOTA: Tráfico interno (Lambda↔S3 misma región, EC2→Internet mínimo) NO se cotiza.")
+    # Antes esta línea era incondicional y contradecía al ítem con GPU que está
+    # tres renglones más arriba.
+    if any(it.get("gpu") for it in items):
+        lineas.append("      Los ECS SIN GPU van a flavors Flexus x0 (NO flavors T como "
+                      "t6/t7). Los que tienen gpu=True van a G6/P2s/Pi2.")
+    else:
+        lineas.append("      Los ECS van a flavors Flexus x0 (NO flavors T como t6/t7).")
     lineas.extend([
-        "NOTA: Tráfico interno (Lambda↔S3 misma región, EC2→Internet mínimo) NO se cotiza.",
-        "      Los ECS van a flavors Flexus x0 (NO flavors T como t6/t7).",
+        "      Las cantidades salen del documento. Si un recurso del documento no "
+        "figura acá, cotizalo igual leyendo el texto.",
         "═══════════════════════════════════════════════════════════════",
     ])
     return "\n".join(lineas)
