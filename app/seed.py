@@ -15,8 +15,8 @@ from .models import Agent, AgentRun, Conversation, Message, Quote, ToolLog
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.2")
-TERRAFORM_AGENT_MODEL = os.getenv("TERRAFORM_AGENT_MODEL", "deepseek-v4-flash")
+DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.3")
+TERRAFORM_AGENT_MODEL = os.getenv("TERRAFORM_AGENT_MODEL", "glm-5.3")
 
 # Nombre canónico del agente. El pipeline y el front lo buscan por este nombre.
 TERRAFORM_AGENT_NAME = "Cloud Copilot"

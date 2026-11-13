@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 MAAS_BASE_URL = os.getenv("MAAS_BASE_URL", "").rstrip("/")
 MAAS_API_KEY = os.getenv("MAAS_API_KEY", "")
-MAAS_DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.1")
+MAAS_DEFAULT_MODEL = os.getenv("MAAS_DEFAULT_MODEL", "glm-5.3")
 
 
 def _check_config():
