@@ -62,6 +62,18 @@ def logged_in():
 
 
 @pytest.fixture(autouse=True)
+def sin_catalogo_local(tmp_path, monkeypatch):
+    """`data/bss_catalog/bss_catalog.db` es el snapshot real de precios que baja
+    el scraper. Si existe, `rate_on_demand` ratea desde ahí (`catalog_db`) antes
+    de llamar a BSS, y los tests de BSS/catálogo pasaban o fallaban según si ese
+    archivo estaba en la máquina. Por defecto la suite corre sin catálogo local;
+    el test que lo necesite monkeypatchea `_DEFAULT_DB` con el suyo."""
+    import app.bss_catalog as bc
+
+    monkeypatch.setattr(bc, "_DEFAULT_DB", tmp_path / "sin_catalogo.db")
+
+
+@pytest.fixture(autouse=True)
 def sin_cache_de_recursos():
     """El cache de `list_resources` vive en el módulo y su key lleva la huella
     de la cuenta — que acá es SIEMPRE la misma, porque la pone `logged_in`.
