@@ -167,3 +167,7 @@ el login del front y se guardan encriptadas con `HWC_CRED_MASTER_KEY`.
 Para exponerlo a internet: certificados reales, `ALLOW_PUBLIC_REGISTRATION=0`
 después de crear tu usuario, y no publicar los puertos `8088` y `8888` de los
 MCP (cerrarlos en el firewall o el security group).
+
+## Licencia
+
+[MIT](LICENSE).
