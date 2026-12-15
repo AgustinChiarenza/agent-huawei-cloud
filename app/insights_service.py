@@ -10,7 +10,7 @@ Este módulo conserva: config (env), settings persistidos (budget, last_tick),
 persistencia de insights (list/ack/get_report) y re-exports de la API pública
 para que `main.py` y los tests sigan usando `insights_service.X`.
 
-Reusa `maas_client` (glm-5.2, OpenAI-compatible) y `observability_service`.
+Reusa `maas_client` (deepseek-v4.1-flash-1017, OpenAI-compatible) y `observability_service`.
 """
 
 from __future__ import annotations

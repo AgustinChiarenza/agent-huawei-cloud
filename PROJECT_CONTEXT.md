@@ -5,7 +5,7 @@
 
 ## Qué es
 
-Copilot SRE/FinOps de **Huawei Cloud**. Un solo agente de IA (glm-5.2 vía MaaS, OpenAI-compatible) que opera tu cuenta de Huawei Cloud desde el navegador:
+Copilot SRE/FinOps de **Huawei Cloud**. Un solo agente de IA (deepseek-v4.1-flash-1017 vía MaaS, OpenAI-compatible) que opera tu cuenta de Huawei Cloud desde el navegador:
 
 - **Chat IaC**: generá `.tf` desde lenguaje natural → `init → validate → plan → apply` con auto-curación.
 - **Ops & FinOps**: inventario live (ECS/RDS/ELB/VPC/CCE/EVS/…), métricas CloudEye en tiempo real, facturación BSS exacta, historial multi-mes, breakdown por servicio.
@@ -30,7 +30,7 @@ app/ (FastAPI, Python 3.11)
   ├─ tf_{executor,modules,drift,guardrails}.py — Terraform + política
   ├─ terraform_executor.py — corre TF en subprocess con timeout
   ├─ models.py / database.py — SQLAlchemy ORM + Alembic
-  └─ maas_client.py — LLM glm-5.2 (OpenAI-compatible)
+  └─ maas_client.py — LLM deepseek-v4.1-flash-1017 (OpenAI-compatible)
 
 migrations/ (Alembic)
   ├─ 0001_baseline
@@ -66,7 +66,7 @@ DATABASE_URL=postgresql://agent_huawei_cloud:agent_huawei_cloud@postgres:5432/ag
 HWC_CRED_MASTER_KEY=<Fernet key — generar con: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
 MCP_TERRAFORM_URL=http://terraform-mcp:8080
 MCP_HUAWEI_URL=http://hwc-ops-mcp:8080
-# LLM (MaaS glm-5.2)
+# LLM (MaaS deepseek-v4.1-flash-1017)
 HWC_MaaS_*  (ver maas_client.py)
 # Guardrails
 HWC_GUARDRAILS_ENABLED=1
@@ -127,6 +127,6 @@ Requiere Docker + Docker Compose, nada más: `terraform-mcp` sale de la imagen p
 
 ## Notas
 
-- El agente usa **glm-5.2** vía MaaS (OpenAI-compatible). Si cambiás de modelo, ver `maas_client.py`.
+- El agente usa **deepseek-v4.1-flash-1017** vía MaaS (OpenAI-compatible). Si cambiás de modelo, ver `maas_client.py`.
 - Los detectores de insights son deterministas (no LLM); la narrativa del daily report sí usa LLM con fallback determinista si falla.
 - `observability_service` usa el SDK de Huawei Cloud síncrono — se despacha al executor (`asyncio.to_thread`) para no bloquear el event loop.
