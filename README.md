@@ -1,18 +1,27 @@
 # Huawei IaC Studio
 
-Agente único de Terraform para Huawei Cloud. Genera IaC archivo por archivo y
-corre el pipeline `init → validate → plan → apply` con auto-curación.
+Copiloto SRE/FinOps para Huawei Cloud. Un agente de IA que opera tu cuenta
+desde el navegador:
 
-> Antes era un PoC multi-agente (General, Cloud Architect, Terraform, Gmail,
-> Multi-Agent Dashboard). Se redujo a un único agente Terraform y se rebrandeó
-> a **Huawei IaC Studio**.
+- **Terraform**: genera los `.tf` desde lenguaje natural y corre
+  `init → validate → plan → apply` con auto-curación. El `apply` pide
+  aprobación explícita por default.
+- **Cotizador**: cotiza una migración desde una factura de AWS/Azure/GCP, un
+  inventario o un documento (Word, PDF, Excel o CSV) con precios reales de
+  Huawei, y exporta la cotización a Excel.
+- **Observabilidad y FinOps**: inventario multi-región, métricas de CloudEye,
+  facturación de BSS, rightsizing y dashboards de Grafana.
+- **Insights**: detectores de recursos ociosos, picos de CPU, security groups
+  abiertos y drift de costo, más un reporte diario.
+- **Landing Zone**: OUs, cuentas y accesos vía RGC e Identity Center.
 
 ## Arquitectura
 
 ```
 Usuario (navegador)
-  │  1. Login AK/SK + región
-  │  2. Pide infraestructura en lenguaje natural
+  │  1. Login con email + password (JWT)
+  │  2. Conecta su AK/SK de Huawei (se guarda cifrada)
+  │  3. Pide infraestructura, cotizaciones o datos de la cuenta
   ▼
 Frontend (HTML/CSS/JS) ── servido por FastAPI en /
   │  HTTP
@@ -23,10 +32,9 @@ Backend FastAPI ── /api/*
   └──► terraform CLI (subprocess, hereda TF_VAR_* del env)
 ```
 
-- **Login**: el usuario carga su AK/SK y región. El backend los vuelca a
-  `TF_VAR_access_key` / `TF_VAR_secret_key` / `HUAWEI_DEFAULT_REGION` en el
-  entorno del proceso. Cuando el subprocess de `terraform` corre, hereda esas
-  vars. **El agente nunca escribe las credenciales en el código `.tf` ni en
+- **Credenciales**: cada usuario conecta una o más cuentas (AK/SK + región),
+  que se guardan cifradas con Fernet. Al correr `terraform`, el backend se las
+  pasa al subprocess como `TF_VAR_access_key` / `TF_VAR_secret_key`. **El agente nunca escribe las credenciales en el código `.tf` ni en
   `terraform.tfvars`** — el reconciliador las stripea de tfvars justamente para
   que `TF_VAR_*` sea la única fuente.
 - **Agente**: un solo agente (`Terraform Assistant`). Genera los archivos con
@@ -128,16 +136,34 @@ el login del front y se guardan encriptadas con `HWC_CRED_MASTER_KEY`.
 
 | Método | Path | Descripción |
 |--------|------|-------------|
-| POST | `/api/auth/login` | Login AK/SK + región |
-| GET  | `/api/auth/status` | Estado de credenciales (mascaradas) |
-| GET  | `/api/agents` | Lista el agente Terraform |
-| POST | `/api/chat` | Chat (genera .tf + pipeline) |
-| POST | `/api/chat/stream` | SSE streaming en vivo |
+| POST | `/api/users/register` · `/api/users/login` | Cuenta de la app (JWT) |
+| POST | `/api/auth/login` | Conectar una cuenta de Huawei (AK/SK + región) |
+| GET  | `/api/auth/credentials` | Cuentas conectadas (enmascaradas) |
+| POST | `/api/chat/stream` | Chat con el agente (SSE) |
+| POST | `/api/extract` | Extraer texto de un documento para cotizar |
+| POST | `/api/quote` · `/api/quote/fleet` | Cotizar recursos o una flota |
+| GET  | `/api/quote/{id}/export.xlsx` | Exportar una cotización a Excel |
 | POST | `/api/tf/run` | init/validate/plan/apply/destroy |
 | POST | `/api/tf/pipeline` | init→validate→plan con auto-curación |
+| GET  | `/api/obs/*` | Inventario, métricas y facturación |
+| GET  | `/api/insights/*` | Hallazgos y reporte diario |
+| GET  | `/api/health` | Health check (público) |
 
 ## Seguridad
 
-PoC single-user. Las credenciales viven solo en la sesión del backend (no se
-persisten a disco). Para producción: HTTPS, auth real (JWT/OAuth), rotación de
-AK/SK, no exponer PostgreSQL, rate limiting.
+- **Usuarios**: login con email + password y JWT. El primer usuario que se
+  registra queda admin; los siguientes registros se pueden cerrar con
+  `ALLOW_PUBLIC_REGISTRATION=0`.
+- **Credenciales de Huawei**: cifradas en la base con Fernet
+  (`HWC_CRED_MASTER_KEY`). Nunca se escriben en `.tf` ni en `terraform.tfvars`.
+  El MCP de Huawei no guarda credenciales propias: usa las del usuario de cada
+  request.
+- **Mutaciones**: el modo por default de una conversación es `plan`. Un
+  `apply` o `destroy` pide aprobación explícita y pasa por guardrails.
+- **Red**: TLS self-signed si no se montan certificados reales; Postgres y
+  Prometheus no se publican; Grafana sólo se alcanza a través de la app, con
+  sesión.
+
+Para exponerlo a internet: certificados reales, `ALLOW_PUBLIC_REGISTRATION=0`
+después de crear tu usuario, y no publicar los puertos `8088` y `8888` de los
+MCP (cerrarlos en el firewall o el security group).

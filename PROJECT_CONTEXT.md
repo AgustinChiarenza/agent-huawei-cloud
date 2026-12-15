@@ -1,7 +1,7 @@
 # Huawei Cloud Copilot — Contexto del proyecto
 
 > Agustin Chiarenza · 2026-09-04
-> Repo: `agent-huawei-cloud` (private). Stack: FastAPI + vanilla JS (ES modules) + PostgreSQL 16 + Docker Compose + 2 MCP servers.
+> Repo: [`agent-huawei-cloud`](https://github.com/AgustinChiarenza/agent-huawei-cloud). Stack: FastAPI + vanilla JS (ES modules) + PostgreSQL 16 + Docker Compose + 2 MCP servers.
 
 ## Qué es
 
@@ -53,7 +53,7 @@ docker-compose.yml
 ## MCPs
 
 - **terraform-mcp** (`MCP_TERRAFORM_URL`): lookup de versión/source de providers y módulos.
-- **hwc-ops-mcp** (`MCP_HUAWEI_URL`): tools live de Huawei Cloud (read-only: list, metrics, billing). El contenedor tiene AK/SK; el app pasa la región.
+- **hwc-ops-mcp** (`MCP_HUAWEI_URL`): tools live de Huawei Cloud (read-only: list, metrics, billing). No guarda credenciales: la app le manda las del usuario de cada request en headers.
 - Routing por intención (`_is_live_ops_query` / `_is_registry_query`): lecturas de recursos → hwc-ops; versiones → terraform-mcp; resto → pipeline TF local.
 - Badges en el sidebar: `TF` (terraform-mcp) + `HWC` (hwc-ops-mcp). Health: `GET /api/mcp/health`.
 
@@ -124,11 +124,6 @@ Requiere Docker + Docker Compose, nada más: `terraform-mcp` sale de la imagen p
 - **Inventario multi-región**: `list_resources` hace fan-out por (región × lister) sobre las regiones donde la cuenta tiene proyecto habilitado (descubiertas vía IAM, `obs_regions.py`). Antes miraba sólo la del login: un cliente con infra en tres regiones veía un tercio, y los costos y detectores salían de esa parte sin aviso. Una región que falla no tira las demás; si fallan **todas** se levanta `ObsError` en vez de devolver una lista vacía que parece "no hay nada".
 - **`credentials.en_region(fn, region)`**: todo lo que pregunta algo *por recurso* (métricas CES, costo, rightsizing) corre en la región de ESE recurso. CloudEye es regional y desde la región equivocada no falla — devuelve vacío, que es peor.
 
-## Historial reciente de fixes
-
-- `7438910` — migración 0002 usaba `DEFAULT 1` para BOOLEAN (Postgres lo rechaza) → `text("true")`.
-- `c2bc35e` — errores de sintaxis ES module que crasheaban el grafo de imports (`toast` duplicada en `insights.js`, ternario mal formado en `account.js`).
-- `bb777ee` — `import asyncio` faltante en `insights_report.py` (daily report HTTP 500) + merge vista Ops/FinOps + UX política (banner de prereqs + parseo de errores) + badge MCP Huawei.
 
 ## Notas
 
