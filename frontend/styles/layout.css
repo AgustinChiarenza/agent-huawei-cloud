@@ -224,9 +224,17 @@
 /* ≤420: el título de la vista competía con cinco controles por ~120px y
    quedaba en "Cloud Cop…". El badge AK/SK es estado, no acción: se queda con
    el punto de color (que es lo que se mira de reojo) y suelta el texto. */
-@media (max-width: 420px) {
+@media (max-width: 440px) {
   .cred-badge { padding-inline: var(--space-2); }
   .cred-badge #cred-badge-text { display: none; }
+  /* El menú de runs es reconocible por el ícono; el texto se comía el título. */
+  .runs-dropdown-label { display: none; }
+}
+
+/* iOS hace zoom al enfocar un campo con letra < 16px y no vuelve solo: en el
+   iPhone cada vez que se tocaba el chat la vista quedaba agrandada. */
+@media (pointer: coarse) {
+  .input-area textarea, input, select { font-size: max(16px, 1em); }
 }
 
 /* ≤375: el chrome se queda sólo con lo que se usa. */

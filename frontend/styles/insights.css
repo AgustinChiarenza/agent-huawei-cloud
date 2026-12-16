@@ -312,5 +312,6 @@
   .insights-header { flex-direction: column; align-items: stretch; gap: var(--space-3); }
   .insights-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* La franja del pulse compite con el título en pantalla chica. */
-  .pulse-sep, .pulse-strip .pulse-extra { display: none; }
+  .pulse-strip .pulse-extra { display: none; }
+  .pulse-sep { margin: 0 4px; }
 }
