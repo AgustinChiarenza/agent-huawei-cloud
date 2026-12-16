@@ -880,9 +880,17 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         # modelo repetía lo mismo ("apretá el botón"); su respuesta llega después
         # del apply, cuando el recurso ya está desplegado (/followup).
         answer = "\n".join(f"Pendiente de aprobación: {e['title']}" for e in aprobaciones)
-        db.add(Message(conversation_id=conv.id, role="assistant", content=answer))
+        msg_pendiente = Message(conversation_id=conv.id, role="assistant", content=answer)
+        db.add(msg_pendiente)
         conv.updated_at = datetime.now(UTC)
         db.commit()
+        # Colgadas del mensaje, las tarjetas vuelven a aparecer al recargar.
+        from .agent import api_tools
+        try:
+            api_tools.vincular_al_mensaje(db, [e["action_id"] for e in aprobaciones],
+                                          msg_pendiente.id)
+        except Exception as e:  # noqa: BLE001 — la propuesta ya está guardada
+            logger.warning("no se pudieron vincular las aprobaciones del turno: %s", e)
         yield {"type": "done", "conversation_id": conv.id, "answer": answer,
                "tool_used": True, "tools": tools_turno, "pending_approval": True}
         return

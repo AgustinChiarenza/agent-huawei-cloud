@@ -180,6 +180,19 @@ export function appendApiApprovalCard(ev) {
 
   const estado = panel.querySelector(".aprob-estado");
   const botones = panel.querySelectorAll("[data-aprob]");
+
+  // Al recargar la conversación la tarjeta llega con el estado guardado: las
+  // resueltas se muestran sin botones activos; las pendientes se pueden aprobar.
+  const resuelta = {
+    applied: "Approved and executed.",
+    rejected: "Rejected. Nothing was changed.",
+    failed: `Not applied: ${String(ev.result?.error || ev.result?.result || "").slice(0, 300)}`,
+  }[ev.status];
+  if (resuelta) {
+    botones.forEach((x) => { x.disabled = true; });
+    estado.textContent = resuelta;
+  }
+
   botones.forEach((b) => b.addEventListener("click", async () => {
     botones.forEach((x) => { x.disabled = true; });
     const id = ev.action_id;
@@ -190,7 +203,11 @@ export function appendApiApprovalCard(ev) {
         return;
       }
       estado.textContent = "Running…";
-      await fetch(`/api/actions/${id}/approve`, { method: "POST", headers: authHeaders() });
+      // Una aprobada cuyo apply no llegó a correr (se cortó la red) no se
+      // vuelve a aprobar: el endpoint sólo acepta pendientes.
+      if (ev.status !== "approved") {
+        await fetch(`/api/actions/${id}/approve`, { method: "POST", headers: authHeaders() });
+      }
       const res = await fetch(`/api/actions/${id}/apply`, { method: "POST", headers: authHeaders() });
       const data = await res.json().catch(() => null);
       const r = data?.result || {};

@@ -643,3 +643,47 @@ async def seguimiento(db, a) -> str:
         conv.updated_at = datetime.now(UTC)
         db.commit()
     return texto
+
+
+# --- Tarjetas al recargar la conversación --------------------------------------
+#
+# Como las cotizaciones: la tarjeta de aprobación vivía sólo en el evento del
+# stream y al reabrir el chat quedaba una línea "Pendiente de aprobación" sin
+# botón. La propuesta se cuelga del mensaje del turno y se redibuja con su
+# estado actual, así una pendiente se puede aprobar después.
+
+def vincular_al_mensaje(db, action_ids: list[int], message_id: int) -> None:
+    from ..models import ProposedAction
+
+    for a in db.query(ProposedAction).filter(ProposedAction.id.in_(action_ids)).all():
+        params = json.loads(a.params_json or "{}")
+        params["message_id"] = message_id
+        a.params_json = json.dumps(params, ensure_ascii=False)
+    db.commit()
+
+
+def tarjeta(a) -> dict:
+    """La misma forma que el evento `approval` del stream, más el estado."""
+    params = json.loads(a.params_json or "{}")
+    tool, args = params.get("tool", ""), params.get("args", {})
+    try:
+        titulo, lineas = _resumen(tool, args)
+    except (KeyError, TypeError):
+        titulo, lineas = a.target_name or tool, []
+    resultado = json.loads(a.result_json) if a.result_json else None
+    return {"type": "approval", "action_id": a.id, "title": titulo, "lines": lineas,
+            "status": a.status, "result": resultado}
+
+
+def tarjetas_por_mensaje(db, conversation_id: int, user_id: int) -> dict[int, list[dict]]:
+    from ..models import ProposedAction
+
+    out: dict[int, list[dict]] = {}
+    filas = (db.query(ProposedAction)
+             .filter(ProposedAction.user_id == user_id, ProposedAction.kind.like("api_%"))
+             .order_by(ProposedAction.id).all())
+    for a in filas:
+        params = json.loads(a.params_json or "{}")
+        if params.get("conversation_id") == conversation_id and params.get("message_id"):
+            out.setdefault(params["message_id"], []).append(tarjeta(a))
+    return out

@@ -2,6 +2,7 @@ import { state } from "./state.js";
 import { api } from "./api.js";
 import { esc, scrollToBottom } from "./dom.js";
 import { appendMessage } from "./render.js";
+import { appendApiApprovalCard } from "./approvals.js?v=3";
 import { hideTfActionBar } from "./terraform.js";
 import { agentMeta } from "./agents.js";
 
@@ -79,8 +80,14 @@ export async function openConversation(id) {
   state.tfFiles = {};
   state.tfConversationId = id;
   hideTfActionBar();
-  conv.messages.forEach((m) => appendMessage(m.role, m.content, {
-    tools: m.tools || [], quotes: m.quotes || [],
-  }));
+  conv.messages.forEach((m) => {
+    // El turno que dejó algo para aprobar se muestra como en vivo: sólo la
+    // tarjeta (con su estado actual), sin la línea "Pendiente de aprobación".
+    if (m.approvals && m.approvals.length) {
+      m.approvals.forEach((a) => appendApiApprovalCard(a));
+      return;
+    }
+    appendMessage(m.role, m.content, { tools: m.tools || [], quotes: m.quotes || [] });
+  });
   scrollToBottom();
 }

@@ -299,3 +299,22 @@ def test_sin_modelo_el_seguimiento_igual_avisa_como_termino(monkeypatch):
         db.add(a)
         db.commit()
         assert "quota exceeded" in asyncio.run(api_tools.seguimiento(db, a))
+
+
+def test_la_tarjeta_vuelve_al_recargar_con_su_estado(monkeypatch, usuario):
+    """Como las cotizaciones: la tarjeta vivía sólo en el stream y al reabrir la
+    conversación quedaba "Pendiente de aprobación" sin botón para aprobar."""
+    _con_modo(monkeypatch, Modo.PLAN)
+    eventos = []
+    asyncio.run(api_tools.ejecutar("crear_ecs", {"vcpus": 2, "ram_gb": 4},
+                                   on_artifact=eventos.append))
+    with SessionLocal() as db:
+        api_tools.vincular_al_mensaje(db, [eventos[0]["action_id"]], message_id=99)
+        tarjetas = api_tools.tarjetas_por_mensaje(db, conversation_id=7, user_id=1)
+        # Otra conversación u otro usuario no la ven.
+        assert api_tools.tarjetas_por_mensaje(db, conversation_id=8, user_id=1) == {}
+        assert api_tools.tarjetas_por_mensaje(db, conversation_id=7, user_id=2) == {}
+
+    t = tarjetas[99][0]
+    assert t["action_id"] == eventos[0]["action_id"] and t["status"] == "pending"
+    assert t["title"] == eventos[0]["title"] and t["lines"] == eventos[0]["lines"]

@@ -77,6 +77,9 @@ class MessageOut(BaseModel):
     # Cotizaciones que se hicieron en este turno: sin esto el botón de descarga
     # vivía sólo en el evento del stream y desaparecía al reabrir el chat.
     quotes: list[QuoteCard] = []
+    # Tarjetas de aprobación de operaciones por API (crear/borrar), con su
+    # estado actual: lo mismo que `quotes`, para que no desaparezcan al recargar.
+    approvals: list[dict] = []
 
     class Config:
         from_attributes = True

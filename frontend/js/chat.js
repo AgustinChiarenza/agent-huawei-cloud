@@ -4,10 +4,10 @@ import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
 import { appendMessage, appendProvenance, appendQuoteCard, renderContentWithFiles } from "./render.js";
 import { downloadXlsx } from "./quote.js?v=4";
 import { showTfActionBar } from "./terraform.js";
-import { appendApiApprovalCard } from "./approvals.js?v=2";
+import { appendApiApprovalCard } from "./approvals.js?v=3";
 import { saveDraft } from "./draft.js";
 import { buildMessage } from "./files.js";
-import { loadConversations } from "./conversations.js";
+import { loadConversations } from "./conversations.js?v=2";
 
 export async function sendMessage(textOverride) {
   if (state.isSending) return;

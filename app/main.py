@@ -710,10 +710,13 @@ def get_conversation(conv_id: int, db: Session = Depends(get_db), user: User = D
 
     tools = agent_runs.herramientas_por_mensaje(db, conv.id, conv.messages)
     cotizaciones = quote_store.tarjetas_por_mensaje(db, conv.id)
+    from .agent import api_tools
+    aprobaciones = api_tools.tarjetas_por_mensaje(db, conv.id, user.id)
     detalle = ConversationDetail.model_validate(conv)
     for m in detalle.messages:
         m.tools = tools.get(m.id, [])
         m.quotes = [QuoteCard.model_validate(t) for t in cotizaciones.get(m.id, [])]
+        m.approvals = aprobaciones.get(m.id, [])
     return detalle
 
 

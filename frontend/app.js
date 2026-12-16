@@ -3,9 +3,9 @@
 // Cablea módulos, gatea el login de AK/SK y los handlers. Sin onclick inline.
 // =========================================================================
 import { loadAgents, selectAgent } from "./js/agents.js";
-import { loadConversations, openConversation } from "./js/conversations.js";
+import { loadConversations, openConversation } from "./js/conversations.js?v=2";
 import { loadMCPStatus } from "./js/mcp.js";
-import { sendMessage } from "./js/chat.js?v=55";
+import { sendMessage } from "./js/chat.js?v=56";
 import { toggleRecording } from "./js/voice.js";
 import { handleFileSelect, clearFileAttachment } from "./js/files.js";
 import { restoreDraft } from "./js/draft.js";
