@@ -8,6 +8,7 @@
 // =========================================================================
 import { authHeaders } from "./api.js";
 import { esc } from "./dom.js";
+import { appendMessage } from "./render.js";
 
 /** Pide el comando. Devuelve qué pasó, en vez de tirar excepción por 202/403. */
 export async function pedirComandoTf(conversationId, command) {
@@ -200,10 +201,13 @@ export function appendApiApprovalCard(ev) {
         botones.forEach((x) => { x.disabled = false; });
         return;
       }
-      const ids = (r.server_ids || []).join(", ");
-      estado.textContent = ids
-        ? `Done. Server ${ids} is being created (job ${r.job_id}). It takes about a minute.`
-        : "Done.";
+      // Aplicado: Huawei acepta el pedido al instante pero el recurso tarda.
+      // El server espera el job y recién ahí contesta el modelo, en el chat.
+      estado.textContent = "Approved. Deploying on Huawei Cloud…";
+      const seg = await fetch(`/api/actions/${id}/followup`, { method: "POST", headers: authHeaders() });
+      const fin = await seg.json().catch(() => null);
+      estado.textContent = seg.ok ? "Approved and executed." : "Approved. Could not confirm the final state.";
+      if (fin?.answer) appendMessage("assistant", fin.answer);
     } catch (err) {
       estado.textContent = `Error: ${err.message}`;
       botones.forEach((x) => { x.disabled = false; });

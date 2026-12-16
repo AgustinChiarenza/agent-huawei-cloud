@@ -5,7 +5,7 @@
 import { loadAgents, selectAgent } from "./js/agents.js";
 import { loadConversations, openConversation } from "./js/conversations.js";
 import { loadMCPStatus } from "./js/mcp.js";
-import { sendMessage } from "./js/chat.js?v=54";
+import { sendMessage } from "./js/chat.js?v=55";
 import { toggleRecording } from "./js/voice.js";
 import { handleFileSelect, clearFileAttachment } from "./js/files.js";
 import { restoreDraft } from "./js/draft.js";

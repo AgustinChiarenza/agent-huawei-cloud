@@ -242,3 +242,60 @@ def test_la_tarjeta_dice_que_hace_y_sobre_que():
     titulo, _ = api_tools._resumen("ecs_delete_server", {"server_id": "90e1", "region": "la-south-2"})
     assert titulo == "Eliminar ECS 90e1"
     assert set(api_tools._TITULOS) == set(api_tools.MCP_ESCRITURA)
+
+
+def test_el_seguimiento_espera_el_job_y_guarda_la_respuesta(monkeypatch):
+    """Al aprobar, el modelo contesta recién cuando Huawei terminó: con el
+    estado real del job y la IP de la máquina, no con "ya se está creando"."""
+    from app import maas_client
+    from app.models import Agent, Conversation, Message
+
+    estados = iter([("RUNNING", None), ("SUCCESS", None)])
+    monkeypatch.setattr(api_tools, "_estado_job", lambda job_id: next(estados))
+    monkeypatch.setattr(api_tools, "_ESPERA_PASO_S", 0)
+    monkeypatch.setattr(api_tools, "_detalle_servidores", lambda ids: [
+        {"id": "srv-1", "name": "demo", "status": "ACTIVE", "flavor": "x0.2u.4g", "ips": ["10.1.0.5"]}])
+    visto = {}
+
+    async def _llm(messages, **k):
+        visto["prompt"] = messages[-1]["content"]
+        return "La ECS demo ya está ACTIVE con IP 10.1.0.5."
+    monkeypatch.setattr(maas_client, "chat_completion", _llm)
+
+    with SessionLocal() as db:
+        agente = Agent(name="t", system_prompt="x", model_name="m")
+        db.add(agente)
+        db.commit()
+        conv = Conversation(user_id=1, title="t", agent_id=agente.id)
+        db.add(conv)
+        db.commit()
+        a = ProposedAction(
+            user_id=1, kind="api_crear_ecs", target_type="api", target_id="u2", reason="x",
+            status="applied",
+            params_json=json.dumps({"tool": "crear_ecs", "args": _PARAMS, "conversation_id": conv.id}),
+            result_json=json.dumps({"ok": True, "job_id": "job-1", "server_ids": ["srv-1"]}))
+        db.add(a)
+        db.commit()
+        texto = asyncio.run(api_tools.seguimiento(db, a))
+        guardado = db.query(Message).filter_by(conversation_id=conv.id).one()
+
+    assert "SUCCESS" in visto["prompt"] and "10.1.0.5" in visto["prompt"]
+    assert guardado.role == "assistant" and guardado.content == texto
+
+
+def test_sin_modelo_el_seguimiento_igual_avisa_como_termino(monkeypatch):
+    from app import maas_client
+
+    monkeypatch.setattr(api_tools, "_estado_job", lambda job_id: ("FAIL", "quota exceeded"))
+
+    async def _caido(*a, **k):
+        raise RuntimeError("MaaS caído")
+    monkeypatch.setattr(maas_client, "chat_completion", _caido)
+    with SessionLocal() as db:
+        a = ProposedAction(user_id=1, kind="api_crear_ecs", target_type="api", target_id="u3",
+                           reason="x", status="applied",
+                           params_json=json.dumps({"tool": "crear_ecs", "args": _PARAMS}),
+                           result_json=json.dumps({"ok": True, "job_id": "job-1", "server_ids": []}))
+        db.add(a)
+        db.commit()
+        assert "quota exceeded" in asyncio.run(api_tools.seguimiento(db, a))

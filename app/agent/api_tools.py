@@ -517,3 +517,129 @@ def _proponer(user_id: int, conversation_id: int | None, tool: str,
         db.refresh(a)
         logger.info("api_tools: propuesto %s (action %d)", tool, a.id)
         return a.id
+
+
+# --- Seguimiento: después de aprobar, esperar a Huawei y contestar -------------
+#
+# Cuando una operación queda para aprobar, el chat muestra sólo la tarjeta: un
+# texto del modelo arriba diciendo "quedó pendiente, apretá el botón" repetía lo
+# que la tarjeta ya dice. La respuesta del modelo llega acá, cuando el recurso
+# está desplegado (o falló), con los datos reales: IP, estado, flavor.
+
+_ESPERA_MAX_S = 300
+_ESPERA_PASO_S = 5
+
+
+def _job_id(resultado: dict) -> str | None:
+    if resultado.get("job_id"):
+        return resultado["job_id"]
+    crudo = resultado.get("result")
+    if isinstance(crudo, str):
+        try:
+            crudo = json.loads(crudo)
+        except ValueError:
+            return None
+    return crudo.get("job_id") if isinstance(crudo, dict) else None
+
+
+def _estado_job(job_id: str) -> tuple[str, str | None]:
+    from huaweicloudsdkecs.v2 import ShowJobRequest
+
+    from .. import obs_client
+
+    job = obs_client.client("ecs").show_job(ShowJobRequest(job_id=job_id))
+    return (job.status or "").upper(), getattr(job, "fail_reason", None)
+
+
+def _detalle_servidores(ids: list[str]) -> list[dict]:
+    from huaweicloudsdkecs.v2 import ShowServerRequest
+
+    from .. import obs_client
+
+    out = []
+    for sid in ids:
+        try:
+            s = obs_client.client("ecs").show_server(ShowServerRequest(server_id=sid)).server
+        except Exception as e:  # noqa: BLE001 — el detalle es un extra, no el resultado
+            out.append({"id": sid, "error": str(e)[:200]})
+            continue
+        ips = [d.get("addr") if isinstance(d, dict) else getattr(d, "addr", None)
+               for red in (s.addresses or {}).values() for d in red]
+        out.append({"id": s.id, "name": s.name, "status": s.status,
+                    "flavor": getattr(s.flavor, "id", None), "ips": [i for i in ips if i]})
+    return out
+
+
+async def esperar_resultado(tool: str, params: dict, resultado: dict) -> dict:
+    """Espera el job de Huawei (si lo hay) y junta lo que el usuario quiere saber."""
+    from .. import credentials
+
+    region = params.get("region") or getattr(credentials.resolve_creds(), "region", None)
+    job_id = _job_id(resultado) if resultado.get("ok") else None
+    estado, motivo = ("SUCCESS" if resultado.get("ok") else "FAIL"), None
+    if job_id and (tool == CREAR_ECS or tool.startswith("ecs_")):
+        transcurrido = 0
+        while transcurrido < _ESPERA_MAX_S:
+            estado, motivo = await asyncio.to_thread(
+                credentials.en_region(lambda: _estado_job(job_id), region))
+            if estado in ("SUCCESS", "FAIL"):
+                break
+            await asyncio.sleep(_ESPERA_PASO_S)
+            transcurrido += _ESPERA_PASO_S
+        else:
+            estado = "RUNNING"
+    final = {"tool": tool, "job_id": job_id, "job_status": estado, "fail_reason": motivo,
+             "params": params, "result": resultado}
+    if tool == CREAR_ECS and estado == "SUCCESS" and resultado.get("server_ids"):
+        final["servers"] = await asyncio.to_thread(credentials.en_region(
+            lambda: _detalle_servidores(resultado["server_ids"]), region))
+    return final
+
+
+_PROMPT_SEGUIMIENTO = (
+    "Sos Cloud Copilot. El usuario aprobó una operación en su cuenta de Huawei Cloud y "
+    "abajo está el resultado real. Contale en español rioplatense (voseo), en 2 a 6 "
+    "renglones, qué pasó: si se desplegó, con los datos útiles (nombre, estado, IP "
+    "privada, flavor); si falló, el motivo; si sigue en curso, que todavía está "
+    "terminando. No inventes nada que no esté en el resultado. Sin títulos ni JSON."
+)
+
+
+def _texto_de_respaldo(final: dict) -> str:
+    titulo = _TITULOS.get(final["tool"], "La operación")
+    if final["job_status"] == "SUCCESS":
+        srv = ", ".join(f"{s.get('name')} ({s.get('status')}, IP {', '.join(s.get('ips') or []) or '—'})"
+                        for s in final.get("servers") or [])
+        return f"Listo: {srv}." if srv else f"Listo: {titulo.lower()} terminó bien."
+    if final["job_status"] == "RUNNING":
+        return "Huawei todavía está terminando la operación; en un rato debería quedar lista."
+    return f"No se pudo completar: {final.get('fail_reason') or final['result']}"
+
+
+async def seguimiento(db, a) -> str:
+    """Espera la operación aprobada y guarda en la conversación la respuesta del modelo."""
+    from datetime import UTC, datetime
+
+    from .. import maas_client
+    from ..models import Conversation, Message
+
+    params = json.loads(a.params_json or "{}")
+    resultado = json.loads(a.result_json or "{}")
+    final = await esperar_resultado(params.get("tool", ""), params.get("args", {}), resultado)
+    try:
+        texto = await maas_client.chat_completion(messages=[
+            {"role": "system", "content": _PROMPT_SEGUIMIENTO},
+            {"role": "user", "content": json.dumps(final, ensure_ascii=False, default=str)[:12000]},
+        ], temperature=0.2)
+    except Exception as e:  # noqa: BLE001 — sin modelo igual hay que avisar cómo terminó
+        logger.warning("api_tools: seguimiento sin LLM: %s", e)
+        texto = ""
+    texto = (texto or "").strip() or _texto_de_respaldo(final)
+
+    cid = params.get("conversation_id")
+    conv = db.get(Conversation, cid) if cid else None
+    if conv is not None and conv.user_id == a.user_id:
+        db.add(Message(conversation_id=conv.id, role="assistant", content=texto))
+        conv.updated_at = datetime.now(UTC)
+        db.commit()
+    return texto

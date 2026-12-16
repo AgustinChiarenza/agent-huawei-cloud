@@ -771,6 +771,7 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     tool_used = False
     tool_result_str = None
     tools_turno: list[str] = []
+    aprobaciones: list[dict] = []  # tarjetas de aprobación emitidas en el turno
     mcp_url = mcp_client.get_mcp_url_for_agent(agent.name)
     should_use_tool = mcp_client.needs_tool(req.message) and mcp_url
 
@@ -793,7 +794,10 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
         try:
             while True:
                 try:
-                    yield await asyncio.wait_for(cola_tools.get(), timeout=0.4)
+                    ev = await asyncio.wait_for(cola_tools.get(), timeout=0.4)
+                    if ev.get("type") == "approval":
+                        aprobaciones.append(ev)
+                    yield ev
                 except TimeoutError:
                     if tarea_tools.done():
                         break
@@ -802,7 +806,10 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
                     # queda mudo y Safari suelta "Load failed".
                     yield {"type": "keepalive"}
             while not cola_tools.empty():
-                yield cola_tools.get_nowait()
+                ev = cola_tools.get_nowait()
+                if ev.get("type") == "approval":
+                    aprobaciones.append(ev)
+                yield ev
             call_result = await tarea_tools
             if call_result.get("_pasos"):
                 from .agent import runs as agent_runs
@@ -868,6 +875,17 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
             })
 
     tf_pedido = quiere_terraform(req.message)
+    if not tf_pedido and aprobaciones:
+        # Quedó algo para aprobar: el chat muestra sólo la tarjeta. El texto del
+        # modelo repetía lo mismo ("apretá el botón"); su respuesta llega después
+        # del apply, cuando el recurso ya está desplegado (/followup).
+        answer = "\n".join(f"Pendiente de aprobación: {e['title']}" for e in aprobaciones)
+        db.add(Message(conversation_id=conv.id, role="assistant", content=answer))
+        conv.updated_at = datetime.now(UTC)
+        db.commit()
+        yield {"type": "done", "conversation_id": conv.id, "answer": answer,
+               "tool_used": True, "tools": tools_turno, "pending_approval": True}
+        return
     if not tf_pedido:
         maas_messages.append({"role": "system", "content": _SIN_TERRAFORM})
     yield {"type": "stage", "stage": "generating",

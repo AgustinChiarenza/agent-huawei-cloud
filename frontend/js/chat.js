@@ -4,7 +4,7 @@ import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
 import { appendMessage, appendProvenance, appendQuoteCard, renderContentWithFiles } from "./render.js";
 import { downloadXlsx } from "./quote.js?v=4";
 import { showTfActionBar } from "./terraform.js";
-import { appendApiApprovalCard } from "./approvals.js";
+import { appendApiApprovalCard } from "./approvals.js?v=2";
 import { saveDraft } from "./draft.js";
 import { buildMessage } from "./files.js";
 import { loadConversations } from "./conversations.js";
@@ -196,6 +196,13 @@ async function sendTerraformStream(rawText, text) {
           const detailStr = detail.length ? ` (${detail.join(", ")})` : "";
           accumulated += `\n\n> 💰 **Estimación pre-apply**: este plan **${verb} ~$${Math.abs(delta).toFixed(2)}/mes**${detailStr}\n`;
           renderLive();
+        } else if (ev.type === "done" && ev.pending_approval) {
+          // Quedó algo para aprobar: sólo la tarjeta, sin burbuja del modelo.
+          // La respuesta llega después del apply, con el recurso ya desplegado.
+          state.currentConversationId = ev.conversation_id || state.currentConversationId;
+          bubble.remove();
+          loadConversations();
+          return;
         } else if (ev.type === "done") {
           accumulated = ev.answer || accumulated;
           state.currentConversationId = ev.conversation_id || state.currentConversationId;

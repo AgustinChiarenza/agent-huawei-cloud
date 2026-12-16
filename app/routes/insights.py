@@ -232,3 +232,18 @@ async def actions_apply(action_id: int, user: User = Depends(current_user), db: 
     if not a:
         raise HTTPException(status_code=404, detail="acción no encontrada o no está approved")
     return _action_to_dict(a)
+
+
+@router.post("/api/actions/{action_id}/followup")
+async def actions_followup(action_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Después del apply de una operación por API: espera a que Huawei termine y
+    devuelve (y guarda en la conversación) la respuesta del modelo."""
+
+    from ..agent import api_tools
+    from ..models import ProposedAction
+    require_cloud_creds(user, db)
+    a = db.get(ProposedAction, action_id)
+    if a is None or a.user_id != user.id or not a.kind.startswith("api_") \
+            or a.status not in ("applied", "failed"):
+        raise HTTPException(status_code=404, detail="acción no encontrada o todavía no se ejecutó")
+    return {"answer": await api_tools.seguimiento(db, a)}
