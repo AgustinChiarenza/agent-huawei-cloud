@@ -337,6 +337,10 @@ async def execute(db: Session, action_id: int, user_id: int) -> ProposedAction |
             res = await _execute_resize(a)
         elif a.kind.startswith("tf_"):
             res = await _ejecutar_tf(a)
+        elif a.kind.startswith("api_"):
+            # Crear/borrar por API pedido desde el chat (agent/api_tools.py).
+            from .agent import api_tools
+            res = await api_tools.ejecutar_aprobada(a)
         else:
             _set_result(a, "failed", {"error": f"kind desconocido: {a.kind}"})
             db.commit()

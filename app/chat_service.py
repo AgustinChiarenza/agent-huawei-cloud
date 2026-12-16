@@ -5,9 +5,11 @@ Esta app tiene un único agente (Cloud Copilot). Toda la lógica multi-agente
 """
 
 import asyncio
+import dataclasses
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -65,6 +67,28 @@ TF_CREDENTIAL_ERROR_MARKERS = (
     "shared credentials",
     "ak/sk",
     "credenciales",
+)
+
+
+# Terraform sólo cuando el usuario lo pide con esa palabra. Crear o borrar un
+# recurso va por API (agent/api_tools.py); antes cualquier "creá una ECS"
+# terminaba en HCL + init/validate/plan, que es lento y deja un work dir por
+# máquina suelta.
+_PIDE_TERRAFORM = re.compile(
+    r"terraform|\bhcl\b|\biac\b|infraestructura como c[oó]digo|\.tf\b|tfvars",
+    re.IGNORECASE,
+)
+
+
+def quiere_terraform(mensaje: str) -> bool:
+    return bool(_PIDE_TERRAFORM.search(mensaje or ""))
+
+
+_SIN_TERRAFORM = (
+    "El usuario NO pidió Terraform: no generes archivos ni bloques <<<FILE:...>>>, "
+    "ni HCL. Respondé en texto con lo que hicieron las herramientas. Si una "
+    "operación quedó pendiente de aprobación, decí que se aprueba con el botón "
+    "del chat."
 )
 
 
@@ -644,7 +668,7 @@ async def handle_chat_with_terraform(db: Session, req: ChatRequest, user_id: int
         return response
 
     file_set = terraform_executor.parse_file_output(response.answer)
-    if not file_set.files:
+    if not file_set.files or not quiere_terraform(req.message):
         return response
 
     nota_region = _nota_region_invalida(file_set.files)
@@ -843,7 +867,11 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
                 ),
             })
 
-    yield {"type": "stage", "stage": "generating", "label": "Generando archivos Terraform…"}
+    tf_pedido = quiere_terraform(req.message)
+    if not tf_pedido:
+        maas_messages.append({"role": "system", "content": _SIN_TERRAFORM})
+    yield {"type": "stage", "stage": "generating",
+           "label": "Generando archivos Terraform…" if tf_pedido else "Redactando la respuesta…"}
 
     answer_parts: list[str] = []
     try:
@@ -865,6 +893,11 @@ async def handle_terraform_stream(db: Session, req: ChatRequest, user_id: int | 
     answer = agent_loop.limpiar_urls_inventadas(answer)
 
     file_set = terraform_executor.parse_file_output(answer)
+    if not tf_pedido:
+        # Aunque el modelo haya escrito HCL igual, sin pedido no se escribe ni
+        # se corre nada: la instrucción de arriba es para el texto, esto es la
+        # garantía. TFFileSet es frozen: se reemplaza, no se pisa el campo.
+        file_set = dataclasses.replace(file_set, files={})
     nota_region = _nota_region_invalida(file_set.files) if file_set.files else None
     if nota_region:
         yield {"type": "stage", "stage": "pipeline", "label": "Región inválida — pipeline no ejecutado"}

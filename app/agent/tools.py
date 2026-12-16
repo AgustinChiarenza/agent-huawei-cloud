@@ -10,7 +10,9 @@ Dos cosas que NO cambian al hacerlo:
   el modelo llega a ver, y `mcp_client.call_tool` la vuelve a chequear antes de
   ejecutar. Que el modelo no vea una tool de escritura no alcanza: podría
   pedirla igual, inventando el nombre.
-- La mutación de infra sigue yendo por Terraform (plan → aprobación → apply).
+- Las de escritura se piden aparte (`tools_de_escritura`) y sólo las listadas
+  en `api_tools.MCP_ESCRITURA`: el modelo las ve, pero ejecutarlas pasa por el
+  arnés de permisos (`api_tools.ejecutar`), no por `call_tool` directo.
 """
 from __future__ import annotations
 
@@ -79,6 +81,37 @@ async def tools_disponibles(url: str | None = None, refrescar: bool = False) -> 
     return definiciones
 
 
+_cache_escritura: dict[str, tuple[float, list[dict]]] = {}
+
+
+async def tools_de_escritura(url: str | None = None) -> list[dict]:
+    """Las tools de escritura del MCP que se exponen, en formato OpenAI.
+
+    Separadas de `tools_disponibles` a propósito: ese catálogo es el que reciben
+    los sub-agentes de consulta, y una tool que borra no tiene nada que hacer
+    adentro de "consultar el inventario".
+    """
+    from . import api_tools
+
+    url = url or mcp_client.MCP_HUAWEI_URL
+    if not url:
+        return []
+    ahora = time.monotonic()
+    hit = _cache_escritura.get(url)
+    if hit and ahora - hit[0] < _CACHE_TTL_SEC:
+        return hit[1]
+    try:
+        crudas = await mcp_client.list_tools(url)
+    except Exception as e:  # noqa: BLE001 — sin catálogo el agente sigue andando
+        logger.warning("agent.tools: no se pudo listar tools de escritura: %s", e)
+        return hit[1] if hit else []
+    definiciones = [d for d in (_a_formato_openai(t) for t in crudas
+                                if t.get("name") in api_tools.MCP_ESCRITURA) if d]
+    _cache_escritura[url] = (ahora, definiciones)
+    return definiciones
+
+
 def limpiar_cache() -> None:
     """Para tests y para cuando cambia la URL del MCP."""
     _cache.clear()
+    _cache_escritura.clear()

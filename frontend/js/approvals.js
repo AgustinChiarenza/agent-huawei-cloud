@@ -155,3 +155,61 @@ export async function ejecutarConAprobacion(contenedor, conversationId, command)
   }
   return r.resultado;
 }
+
+// -------------------------------------------------------------------------
+// Aprobación de operaciones por API pedidas desde el chat ("creá una ECS").
+//
+// El server ya resolvió todo al proponer —flavor, imagen, red—, así que lo que
+// se ve acá es exactamente lo que se va a ejecutar. Aprobar corre el mismo
+// approve → apply que las acciones FinOps y el terraform apply.
+// -------------------------------------------------------------------------
+export function appendApiApprovalCard(ev) {
+  const panel = document.createElement("div");
+  panel.className = "msg aprob-panel aprob-api";
+  const lineas = (ev.lines || []).map((l) => `<li>${esc(l)}</li>`).join("");
+  panel.innerHTML = `
+    <div class="aprob-head">Requires your approval</div>
+    <p class="aprob-sub"><b>${esc(ev.title || "Operation")}</b> — runs against your Huawei Cloud account through the API.</p>
+    ${lineas ? `<ul class="aprob-lineas">${lineas}</ul>` : ""}
+    <div class="aprob-acciones">
+      <button type="button" class="tf-btn tf-btn-apply" data-aprob="si">Approve and run</button>
+      <button type="button" class="tf-btn" data-aprob="no">Reject</button>
+    </div>
+    <div class="aprob-estado" aria-live="polite"></div>`;
+
+  const estado = panel.querySelector(".aprob-estado");
+  const botones = panel.querySelectorAll("[data-aprob]");
+  botones.forEach((b) => b.addEventListener("click", async () => {
+    botones.forEach((x) => { x.disabled = true; });
+    const id = ev.action_id;
+    try {
+      if (b.dataset.aprob !== "si") {
+        await fetch(`/api/actions/${id}/reject`, { method: "POST", headers: authHeaders() });
+        estado.textContent = "Rejected. Nothing was changed.";
+        return;
+      }
+      estado.textContent = "Running…";
+      await fetch(`/api/actions/${id}/approve`, { method: "POST", headers: authHeaders() });
+      const res = await fetch(`/api/actions/${id}/apply`, { method: "POST", headers: authHeaders() });
+      const data = await res.json().catch(() => null);
+      const r = data?.result || {};
+      if (!res.ok || !r.ok) {
+        const motivo = r.error || (typeof r.result === "string" ? r.result : "")
+          || data?.detail?.message || data?.detail || `HTTP ${res.status}`;
+        estado.textContent = `Not applied: ${String(motivo).slice(0, 300)}`;
+        botones.forEach((x) => { x.disabled = false; });
+        return;
+      }
+      const ids = (r.server_ids || []).join(", ");
+      estado.textContent = ids
+        ? `Done. Server ${ids} is being created (job ${r.job_id}). It takes about a minute.`
+        : "Done.";
+    } catch (err) {
+      estado.textContent = `Error: ${err.message}`;
+      botones.forEach((x) => { x.disabled = false; });
+    }
+  }));
+
+  document.getElementById("messages").appendChild(panel);
+  return panel;
+}

@@ -142,6 +142,8 @@ TOOL_KEYWORDS = [
     "más cara", "mas cara", "expensive", "ranking", "top ",
     # acciones (van al pipeline terraform local, no a hwc-ops)
     "deploy", "desplegar", "levantar", "crear", "necesito", "quiero",
+    # crear/borrar por API y enterprise projects
+    "creá", "crea ", "borr", "elimin", "apag", "prend", "reinici", "enterprise",
     # cotizar (tool local, no MCP): sin esto "cotizame 3 máquinas de 4 vCPU"
     # nunca llegaba al agente y el modelo contestaba un precio inventado.
     "cotiza", "cotizá", "cotizar", "cotización", "cotizacion", "quote",
@@ -564,11 +566,20 @@ def _pick_terraform_tool(query: str, tools: list[dict]) -> tuple[str, dict] | No
 
 _PROMPT_AGENTE = (
     "Sos un copiloto de operaciones de Huawei Cloud. Respondé la consulta del "
-    "usuario usando las herramientas disponibles, que son de SÓLO LECTURA sobre "
-    "su cuenta. Encadená las que necesites: podés consultar una y usar el "
-    "resultado para decidir la siguiente.\n"
-    "- Si el pedido es CREAR, MODIFICAR o BORRAR infraestructura, no uses "
-    "herramientas: eso va por Terraform. Decilo y no inventes que lo hiciste.\n"
+    "usuario usando las herramientas disponibles sobre su cuenta. Encadená las "
+    "que necesites: podés consultar una y usar el resultado para decidir la "
+    "siguiente.\n"
+    "- Si el pedido es CREAR, BORRAR, PRENDER, APAGAR o MODIFICAR un recurso, "
+    "hacelo POR API con las herramientas: `crear_ecs` para una máquina (completa "
+    "sola imagen, red y security group; si no te dijeron vCPU y RAM o un flavor, "
+    "preguntá), `ecs_delete_server` para borrar una (con delete_volume y "
+    "delete_public_ip en true salvo que pidan conservarlos), y las vpc_/evs_/eip_ "
+    "para el resto. NO generes Terraform salvo que el usuario lo pida con esa "
+    "palabra (Terraform, HCL, IaC). Esas herramientas suelen devolver "
+    "`pending_approval`: en ese caso decí que quedó para aprobar con el botón del "
+    "chat y NUNCA digas que ya se creó o se borró.\n"
+    "- Si preguntan por los recursos de un ENTERPRISE PROJECT (o qué enterprise "
+    "projects hay), usá `listar_recursos_enterprise_project`.\n"
     "- Si te piden un PRECIO o una COTIZACIÓN ('cuánto sale', 'cuánto costaría', "
     "'cotizame'), usá las tools de cotización. Cotizar NO es crear infra: "
     "no lo mandes a Terraform y NUNCA inventes precios de memoria.\n"
@@ -733,11 +744,16 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
     # barrera que existe para no mostrar infra ajena no protege nada.
     solo_local = not _hwc_ops_allowed()
     try:
-        from .agent import local_tools
+        from .agent import api_tools, local_tools
         from .agent import loop as agent_loop
         from .agent import tools as agent_tools
 
         catalogo_mcp = [] if solo_local else await agent_tools.tools_disponibles()
+        # Las de mutación van aparte del catálogo de lectura: así no terminan
+        # adentro de un sub-agente de consulta, y quedan al nivel donde el modelo
+        # ve el pedido del usuario tal cual.
+        mutaciones = [] if solo_local else (
+            api_tools.definiciones() + await agent_tools.tools_de_escritura())
         # Si el MCP está caído (no solo_local pero catalogo_mcp vacío), NO
         # retornar None — las herramientas locales (cotizar, facturar) siguen
         # siendo útiles sin el MCP. Antes se perdían todas las locales.
@@ -772,6 +788,10 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                 on_progress(ev)
 
         async def ejecutar_tool(nombre: str, args: dict) -> dict:
+            # Crear/borrar por API y los enterprise projects: el gate decide si
+            # corre, se propone o se rechaza según el modo de la conversación.
+            if api_tools.es_api(nombre) or api_tools.es_mutacion(nombre):
+                return await api_tools.ejecutar(nombre, args, on_artifact=_artefacto)
             if local_tools.es_local(nombre):
                 salida = await local_tools.ejecutar(nombre, args, on_artifact=_artefacto)
                 # Persistir ToolLog para tools locales: sin esto una cotización
@@ -812,7 +832,7 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                 # cantidades que dijo el usuario, y a un sub-agente sólo le
                 # llega una pregunta en texto. Las de finops no: van adentro
                 # del especialista, que es quien sabe leer la facturación.
-                herramientas = delegables + [
+                herramientas = delegables + mutaciones + [
                     d for d in local_tools.definiciones()
                     if not subagents.es_de_finops(d["function"]["name"])
                 ]
@@ -822,9 +842,9 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
                         return await subagents.delegar(nombre, args, catalogo, ejecutar_tool)
                     return await ejecutar_tool(nombre, args)
             else:
-                herramientas, ejecutar = catalogo, ejecutar_tool
+                herramientas, ejecutar = catalogo + mutaciones, ejecutar_tool
         else:
-            herramientas, ejecutar = catalogo, ejecutar_tool
+            herramientas, ejecutar = catalogo + mutaciones, ejecutar_tool
 
         mensajes = [{"role": "system", "content": _PROMPT_AGENTE}]
         if contexto_cuenta:
@@ -899,7 +919,7 @@ async def _correr_agente(user_message: str, on_progress=None) -> dict | None:
 
 
 async def call_tool(url: str, tool_name: str, arguments: dict | None = None,
-                    on_progress=None) -> dict:
+                    on_progress=None, permitir_escritura: bool = False) -> dict:
     """Call a tool on an MCP server.
 
     If tool_name is generic ("execute"), routes by intent:
@@ -951,7 +971,12 @@ async def call_tool(url: str, tool_name: str, arguments: dict | None = None,
         logger.warning("MCP guard: hwc-ops bloqueado (cuenta del request != cuenta del MCP)")
         return dict(_HWC_OPS_SKIP)
 
-    if url == MCP_HUAWEI_URL and tool_name not in _HWC_READONLY_TOOLS:
+    # `permitir_escritura` lo pasa únicamente `api_tools._correr`, que corre
+    # DESPUÉS del arnés de permisos (aprobación o apply_auto). El modelo no
+    # tiene forma de setearlo: le llega el nombre de la tool, no este flag.
+    from .agent import api_tools as _api_tools
+    escritura_autorizada = permitir_escritura and tool_name in _api_tools.MCP_ESCRITURA
+    if url == MCP_HUAWEI_URL and tool_name not in _HWC_READONLY_TOOLS and not escritura_autorizada:
         logger.warning("MCP guard: tool '%s' no es read-only → bloqueado", tool_name)
         return {
             "status": "skipped",

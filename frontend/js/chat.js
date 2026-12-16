@@ -4,6 +4,7 @@ import { truncate, esc, scrollToBottom, renderContent } from "./dom.js";
 import { appendMessage, appendProvenance, appendQuoteCard, renderContentWithFiles } from "./render.js";
 import { downloadXlsx } from "./quote.js?v=4";
 import { showTfActionBar } from "./terraform.js";
+import { appendApiApprovalCard } from "./approvals.js";
 import { saveDraft } from "./draft.js";
 import { buildMessage } from "./files.js";
 import { loadConversations } from "./conversations.js";
@@ -176,6 +177,10 @@ async function sendTerraformStream(rawText, text) {
             ? `${ev.label} — listo${ev.ms ? ` (${(ev.ms / 1000).toFixed(1)}s)` : ""}`
             : `${ev.label} — sin resultado`;
           renderLive(true);
+        } else if (ev.type === "approval") {
+          // Crear/borrar por API quedó propuesto: la tarjeta con el botón de
+          // aprobar va afuera de la burbuja, que se redibuja con cada token.
+          appendApiApprovalCard(ev);
         } else if (ev.type === "quote_ready") {
           // La cotización quedó guardada: el Excel se ofrece acá y no dentro
           // del texto del modelo, que puede reescribir la URL.

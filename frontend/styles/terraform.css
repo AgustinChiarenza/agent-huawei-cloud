@@ -175,3 +175,16 @@
   .tf-rail-step { flex: 0 0 auto; min-width: 96px; }
   .tf-file-code { font-size: 12px; max-height: 52vh; }
 }
+
+/* Tarjeta de aprobación de una operación por API dentro del chat. Mismo panel
+   que el de terraform apply; la lista muestra lo que se resolvió al proponer. */
+.aprob-api { max-width: 100%; }
+.aprob-lineas {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.aprob-api .aprob-acciones { flex-wrap: wrap; }

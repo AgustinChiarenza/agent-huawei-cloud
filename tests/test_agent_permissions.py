@@ -47,7 +47,11 @@ def test_un_comando_desconocido_no_esta_clasificado():
 
 def test_solo_las_tools_de_la_allowlist_son_lectura():
     assert efecto_de_tool("ecs_list_servers") is Efecto.LECTURA
-    assert efecto_de_tool("ecs_delete_server") is None, "sin clasificar = bloqueada"
+    # Borrar por API está habilitado, pero como APPLY: en modo plan pide
+    # aprobación. Antes era None (bloqueada siempre) y todo iba por Terraform.
+    assert efecto_de_tool("ecs_delete_server") is Efecto.APPLY
+    # La de crear del MCP (disco SAS, EIP que compra de más) sigue sin exponerse.
+    assert efecto_de_tool("ecs_create_server") is None, "sin clasificar = bloqueada"
     assert efecto_de_tool("inventada_por_el_modelo") is None
 
 

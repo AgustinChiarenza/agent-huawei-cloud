@@ -86,8 +86,13 @@ def efecto_de_tool(nombre: str) -> Efecto | None:
     esto la expresa en el mismo vocabulario que el resto del arnés.
     """
     from .. import mcp_client
+    from . import api_tools
 
-    return Efecto.LECTURA if nombre in mcp_client._HWC_READONLY_TOOLS else None
+    if api_tools.es_mutacion(nombre):
+        return Efecto.APPLY
+    if nombre in mcp_client._HWC_READONLY_TOOLS or nombre == api_tools.RECURSOS_EP:
+        return Efecto.LECTURA
+    return None
 
 
 def modo_de(valor: str | None) -> Modo:
